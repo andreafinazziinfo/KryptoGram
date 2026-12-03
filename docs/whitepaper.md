@@ -1,8 +1,17 @@
-# NEXA-S v2.0 — Whitepaper Tecnico
+# NEXA-S / KryptoGram — Whitepaper Tecnico
+
+> **Nota (v1.1.0).** Le sezioni su **NXS2** (formato v2, KEM ibrido ML-KEM-768 + X25519, BLAKE3, benchmark stimati)
+> sono **storiche**. La specifica [spec-nxs3.md](./spec-nxs3.md) le sostituisce ed è normativa.
+> In particolare: il supporto post-quantum **non è mai stato implementato** (la libreria `pqcrypto-kyber` citata non
+> esiste su PyPI), le firme Ed25519 di NXS2 non venivano verificate, e l'alfabeto a glifi non è cifratura.
+> NXS3 è cifratura simmetrica a passphrase (Argon2id + XChaCha20-Poly1305) con firma Ed25519 opzionale e verificata.
+> Il software è Alpha e non ha subito audit indipendente. Dove questo documento contraddice la spec NXS3 o il README, vale la spec.
 
 ## Abstract
 
-NEXA-S v2.0 è il primo sistema di scrittura simbolica + crittografia **post-quantum ready** pubblicamente disponibile e gratuito. Integra lo stack crittografico più avanzato possibile senza costi o restrizioni, posizionandosi come riferimento per dati che devono rimanere segreti per 30+ anni.
+KryptoGram è un sistema di cifratura simmetrica basata su passphrase (formato NXS3: Argon2id + XChaCha20-Poly1305,
+firme Ed25519 opzionali) affiancato da una notazione simbolica fonetica usata come offuscamento visivo (non cifratura).
+Non include crittografia post-quantum; un KEM ibrido è lavoro futuro. Stato: Alpha, non sottoposto ad audit indipendente.
 
 ---
 
@@ -10,11 +19,11 @@ NEXA-S v2.0 è il primo sistema di scrittura simbolica + crittografia **post-qua
 
 ### 1.1 Contesto
 
-L'avvento dei computer quantistici (previsto 15-30 anni) renderà obsoleti gli algoritmi asimmetrici attuali (RSA, ECC, X25519). Dati cifrati oggi e archiviati potrebbero essere decifrati in futuro con l'algoritmo di Shor.
+I computer quantistici sufficientemente grandi renderebbero insicuri gli algoritmi asimmetrici attuali (RSA, ECC, X25519, Ed25519) via algoritmo di Shor, mentre la cifratura simmetrica a 256 bit conserva circa 128 bit di sicurezza contro Grover. NXS3 usa solo primitive simmetriche per la riservatezza, ma **non offre** protezione post-quantum per le firme Ed25519.
 
 ### 1.2 Obiettivo
 
-NEXA-S v2.0 integra **crittografia post-quantum standardizzata NIST 2024** per proteggere dati a lungo termine, mantenendo compatibilità con stack classico per utenti che non necessitano di protezione quantum.
+Fornire una busta cifrata semplice, interoperabile (Python e Web) e verificabile, con parametri KDF dichiarati nell'header e autenticati. Il post-quantum (KEM ibrido) è un obiettivo futuro, non implementato.
 
 ---
 
@@ -25,8 +34,8 @@ NEXA-S v2.0 integra **crittografia post-quantum standardizzata NIST 2024** per p
 **Motivazione:**
 - AEAD (Authenticated Encryption with Associated Data)
 - Chiave 256 bit, nonce 192 bit (XChaCha20 riduce rischio nonce misuse)
-- Immune a timing attack (implementazione software pura)
-- Più sicuro di AES-GCM in assenza di hardware acceleration
+- Implementazione libsodium a tempo costante in software
+- Prestazioni solide anche senza accelerazione hardware AES
 
 **Parametri:**
 - Chiave: 256 bit (32 byte)
@@ -46,7 +55,9 @@ NEXA-S v2.0 integra **crittografia post-quantum standardizzata NIST 2024** per p
 - Parallelismo: 4 thread
 - Output: 256 bit (32 byte)
 
-### 2.3 Scambio Chiavi Ibrido: X25519 + ML-KEM-768
+### 2.3 (NON IMPLEMENTATO) Scambio Chiavi Ibrido: X25519 + ML-KEM-768
+
+> Sezione storica e di progetto: nessun codice NXS3/NXS2 implementa questo schema. Resta come ipotesi di roadmap.
 
 **Motivazione:**
 - **X25519**: Classico ECDH, veloce, sicuro contro attacchi classici
@@ -73,14 +84,16 @@ shared_secret = HKDF-SHA256(
 - Più veloce di RSA-4096 (10x firma, 100x verifica)
 - Chiavi corte (32 byte pubblica, 64 byte firma)
 - Deterministica (no rischio nonce reuse)
-- Parte di libsodium/PyNaCl (gratis, auditata)
+- Fornita da libsodium/PyNaCl (libreria largamente usata)
 
 **Uso in NEXA-S:**
 - Firma metadata (filename, timestamp, hash BLAKE3)
-- Rilevamento manomissioni prima della decifratura
-- Opzionale (flag `--sign`)
+- In NXS3: firma su `prefisso || ciphertext`, verificata prima della KDF (vedi spec); opzionale (`--sign-key`)
+- In NXS2 la firma non veniva verificata in decifratura (bug corretto con NXS3)
 
-### 2.5 Hash: BLAKE3
+### 2.5 (Storico) Hash: BLAKE3
+
+> NXS3 non usa BLAKE3.
 
 **Motivazione:**
 - 3-10x più veloce di SHA-256
@@ -93,7 +106,9 @@ shared_secret = HKDF-SHA256(
 
 ---
 
-## 3. Formato Contenitore v2
+## 3. Formato Contenitore v2 (STORICO, NXS2)
+
+> Superato da NXS3: layout e regole normative in [spec-nxs3.md](./spec-nxs3.md). Il diagramma seguente descrive NXS2, comprese sezioni PQ mai implementate.
 
 ### 3.1 Struttura
 
@@ -140,52 +155,36 @@ shared_secret = HKDF-SHA256(
 
 ## 4. Sicurezza e Threat Model
 
-### 4.1 Sicurezza Stimata
+### 4.1 Garanzie e limiti (NXS3)
 
-| Attacco | Sicurezza (bit) | Tempo Stimato |
-|---------|-----------------|---------------|
-| Classico (CPU/GPU) | 256 | > 10^77 anni |
-| Quantum (Grover) | 128 | > 10^38 anni |
-| Quantum (Shor su X25519) | 0 | Minuti (ma protetto da Kyber) |
+| Aspetto | Valutazione |
+|---------|-------------|
+| Riservatezza dei dati cifrati | Dipende dalla **forza della passphrase**: Argon2id rende costoso il brute force ma non lo impedisce |
+| Integrità/autenticità | AEAD sull'intera busta (header come AAD); firma Ed25519 opzionale |
+| Attaccante quantistico | Grover dimezza i bit simmetrici (256 -> ~128); le firme Ed25519 non sono post-quantum |
+| Forward secrecy | Assente (chiave derivata solo da passphrase) |
+| Analisi del traffico | Il padding a bucket nasconde la lunghezza esatta, non l'ordine di grandezza |
+| Alfabeto a glifi | **Nessuna** garanzia crittografica: sostituzione monoalfabetica, rotta dall'analisi delle frequenze |
 
-**Conclusione:** L'ibrido X25519+Kyber protegge contro entrambi gli scenari.
+Le stime di tempo "> 10^77 anni" riportate in versioni precedenti non sono una garanzia e sono state rimosse.
 
 ### 4.2 Vulnerabilità Residue
 
-1. **Computer quantistici più potenti del previsto**: Se scaling di qubit supera le stime attuali (10-15 anni invece di 30), Kyber-768 potrebbe essere vulnerabile. Mitigazione: usare Kyber-1024 (non standard NIST).
+1. **Computer quantistici**: le firme Ed25519 sarebbero falsificabili; NXS3 non ha componenti post-quantum.
 
-2. **Attacchi side-channel**: Implementazione software pura di XChaCha20 è immune, ma Argon2id potrebbe essere vulnerabile a cache-timing. Mitigazione: usare parametri conservativi.
+2. **Attacchi side-channel**: Argon2id (variante ibrida) ha una componente dipendente dai dati; nessuna garanzia contro side-channel locali.
 
-3. **Backdoor nelle librerie**: PyNaCl, argon2-cffi, pqcrypto sono open source e auditati. Rischio basso ma non nullo.
+3. **Backdoor nelle librerie**: PyNaCl, argon2-cffi (e libsodium nel web) sono open source e largamente usate, ma KryptoGram stesso non è stato auditato.
 
 4. **Endpoint compromesso**: Se il PC dell'utente è infetto (keylogger, malware), nessuna crittografia protegge. Fuori scope.
+
+5. **Memoria**: Python non può azzerare in modo affidabile i segreti in RAM.
 
 ---
 
 ## 5. Performance
 
-### 5.1 Benchmark (stimati, Intel i7-12700K)
-
-| Operazione | Tempo |
-|------------|-------|
-| Generazione chiave Kyber | 50 ms |
-| Encapsulation Kyber | 100 ms |
-| Decapsulation Kyber | 150 ms |
-| Cifratura XChaCha20 (1 MB) | 50 ms |
-| Argon2id (256 MB, 3 iter) | 200 ms |
-| Firma Ed25519 (1 KB) | 5 ms |
-| Verifica Ed25519 | 15 ms |
-| Hash BLAKE3 (1 MB) | 5 ms |
-
-### 5.2 Confronto con v1.3
-
-| Metrica | v1.3 (Legacy) | v2.0 (PQ) | Delta |
-|---------|---------------|-----------|-------|
-| Cifratura 1 MB | 50 ms | 55 ms | +10% |
-| Generazione chiave | 1 ms | 150 ms | +150x |
-| Overhead file | 200 byte | 2.5 KB | +12x |
-
-**Conclusione:** Overhead accettabile per sicurezza post-quantum.
+I benchmark e il confronto con v1.3 delle versioni precedenti erano stime non misurate e sono stati rimossi. Il costo dominante è Argon2id (profilo `desktop`: 256 MiB, t=3, p=4; `mobile`: 64 MiB, t=3, p=2); misura sul tuo hardware.
 
 ---
 
@@ -193,37 +192,30 @@ shared_secret = HKDF-SHA256(
 
 ### 6.1 Forward Compatibility
 
-- v2.0 legge file v1.3 (flag `--legacy`)
-- v1.3 NON legge file v2.0 (header "NXS2" vs "NXS1")
+- La CLI 1.1 legge NXS2 e NEXA1 (sola lettura) e scrive solo NXS3
+- Le versioni precedenti NON leggono NXS3 (magic `NXS3`)
+- Il vecchio Web Terminal scriveva un NXS2 incompatibile (AES-GCM/PBKDF2): non supportato
 
 ### 6.2 Migrazione Consigliata
 
 1. Decifrare tutti i file v1.3
-2. Ricifrare con v2.0 `--pq --sign`
-3. Archiviare chiavi Kyber in backup sicuro
+2. Ricifrare con NXS3 (`kryptogram encrypt`, opzionalmente `--sign-key`)
+3. Eliminare in modo sicuro i vecchi file e conservare le chiavi di firma in backup
 
 ---
 
 ## 7. Conclusioni
 
-NEXA-S v2.0 rappresenta lo **stato dell'arte della crittografia gratuita e pubblicamente disponibile** (2026):
-
-- ✅ Post-quantum ready (NIST FIPS 203)
-- ✅ AEAD moderno (XChaCha20-Poly1305)
-- ✅ KDF memory-hard (Argon2id)
-- ✅ Firma digitale veloce (Ed25519)
-- ✅ Hash ultra-veloce (BLAKE3)
-
-**Nessun algoritmo più sicuro è disponibile senza costi o restrizioni.**
+NXS3 combina primitive standard e ben studiate (Argon2id, XChaCha20-Poly1305, Ed25519) in un formato semplice, con header autenticato, parametri KDF validati e padding a bucket. Limiti: nessuna protezione post-quantum, nessuna forward secrecy, dipendenza dalla passphrase, software Alpha senza audit indipendente. Il glifo-conlang è una notazione visiva, non una misura di sicurezza.
 
 ---
 
 ## 8. Riferimenti
 
 1. NIST FIPS 203: ML-KEM (Kyber) - https://csrc.nist.gov/pubs/fips/203/final
-2. RFC 8439: XChaCha20-Poly1305 - https://datatracker.ietf.org/doc/html/rfc8439
+2. RFC 8439: ChaCha20-Poly1305 (XChaCha20: draft-irtf-cfrg-xchacha) - https://datatracker.ietf.org/doc/html/rfc8439
 3. RFC 8032: Ed25519 - https://datatracker.ietf.org/doc/html/rfc8032
-4. Argon2: https://github.com/P-H-C/phc-winner-argon2
+4. RFC 9106: Argon2 - https://datatracker.ietf.org/doc/html/rfc9106
 5. BLAKE3: https://github.com/BLAKE3-team/BLAKE3
 
 ---
