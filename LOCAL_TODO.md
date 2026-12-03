@@ -110,7 +110,17 @@ Prerequisito: branch `feature/yubikey-fido2`. Specifica: `docs/spec-nxs3-fido2.m
 ### Samsung Android
 - [ ] Nessuna verifica in questa fase (la CLI Python non gira su Android; NFC verra' con la Web Terminal).
 
-## 9. Decisioni aperte
+## 9. Nuovi strumenti (scan, migrate, passgen, calibrate, armatura)
 
-- [ ] **Roadmap PQ**: decidere se serve una modalità a chiave pubblica. Opzioni: `liboqs-python` (binding a liboqs, richiede libreria nativa) oppure `cryptography` con ML-KEM (se la versione installata lo espone). Domanda per il proprietario: ti serve davvero un modo a chiave pubblica (cifrare per un destinatario senza passphrase condivisa)? Se no, resta simmetrico e si evita complessità.
+- [ ] `kryptogram scan` sulle tue cartelle reali su Windows 11. Atteso: ogni file con formato e rischio; i testi solo in glifi segnati come **esposto**.
+- [ ] `kryptogram migrate --out-dir ...` su una copia dei vecchi file NXS2/NEXA1. Atteso: file `.nxs3` nuovi, verifica superata, originali intatti. Elimina i vecchi solo dopo aver aperto qualche file nuovo a mano.
+- [ ] Terminale interattivo: `kryptogram encrypt` chiede la passphrase due volte senza mostrarla. `echo pw | kryptogram decrypt ...` deve fallire senza `--passphrase-stdin` e funzionare con il flag.
+- [ ] `kryptogram calibrate` sul PC (e, quando ci sarà, sul telefono): annota memoria e iterazioni scelte.
+- [ ] Estensione VS Code e GUI Tkinter dopo l'aggiunta di `--passphrase-stdin`: cifra e decifra una selezione/un file.
+- [ ] `kryptogram armor --kind env` e `dearmor` di una busta reale; stampa e ricopia a mano una riga per provare la segnalazione degli errori. Verifica che i glifi si vedano bene nel font del tuo terminale (Windows Terminal).
+- [ ] `pip install .` in un ambiente pulito: `kryptogram passgen` deve funzionare (la lista di parole va in `<venv>/share/kryptogram`).
+
+## 10. Decisioni aperte
+
+- [x] **Roadmap PQ** (decisa il 3 dicembre 2026): firma ibrida ML-DSA-87 + ECDSA P-384; la Web Terminal solo verifica; i file firmati solo Ed25519 restano leggibili e vengono segnalati, mai rifiutati. Modalità a chiave pubblica ML-KEM-1024 + P-384 con `cryptography >= 47` (Fase C del piano).
 - [ ] **Audit**: commissionare una revisione crittografica indipendente prima di rimuovere "Alpha" o di dichiarare il progetto "sicuro".

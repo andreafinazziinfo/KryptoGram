@@ -48,7 +48,7 @@ kryptogram --help
 # Genera una coppia di chiavi Ed25519: chiave_firma.sk (segreta, 0600) e chiave_firma.pk (pubblica)
 kryptogram keygen --out chiave_firma
 
-# Cifra (la passphrase viene chiesta in modo interattivo, o letta da stdin)
+# Cifra (la passphrase viene chiesta solo dal terminale; per gli script serve --passphrase-stdin)
 kryptogram encrypt --in nota.txt --out nota.nxs3 --profile desktop
 
 # Cifra e firma
@@ -101,6 +101,58 @@ kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt
 (ogni chiave riceve il proprio slot). Una chiave registrata dopo, o non presente in quel momento, non aprirà quella
 busta: la CLI avvisa quali chiavi sono rimaste escluse. Se perdi tutte le chiavi con slot, la busta è irrecuperabile.
 Attenzione al PIN: un PIN errato consuma i tentativi residui prima del blocco.
+
+## Strumenti per i tuoi file
+
+```bash
+# Scansione senza passphrase: formato, rischio (ok / migrare / esposto), parametri KDF
+kryptogram scan ~/Documenti --json
+
+# Migrazione dei file legacy (NXS2, NEXA1) a NXS3, con verifica byte per byte; gli originali non vengono toccati
+kryptogram migrate ~/Documenti/vecchi --out-dir ~/Documenti/nxs3 --reuse-passphrase
+
+# Passphrase casuale: 7 parole da una lista fissa di 8192 = 91 bit (generatore crittografico del sistema)
+kryptogram passgen --words 7 --show-glyphs
+# ...oppure con dadi fisici (6 lanci per parola, i lanci scartati vanno ripetuti)
+kryptogram dice --words 7
+
+# Calibra Argon2id sul tuo computer (~2 s) e usa il profilo salvato
+kryptogram calibrate --target-seconds 2 --name pc
+kryptogram encrypt --in nota.txt --out nota.nxs3 --profile pc
+```
+
+- `scan` segnala come **esposto** il testo protetto solo dai glifi: è leggibile da chiunque.
+- Le buste NXS2 della vecchia Web Terminal (AES-GCM/PBKDF2) non si migrano: vanno aperte con la versione precedente.
+- La lista di parole (`kryptogram_wordlist.txt`) è riproducibile con `python scripts/make_wordlist.py --check`.
+
+### Gestione dei segreti
+
+Le passphrase si leggono **solo** dal terminale (senza eco). Per automazioni (estensione VS Code, GUI, script)
+serve il flag esplicito `--passphrase-stdin`; le passphrase non vengono mai accettate da argomenti o variabili
+d'ambiente. `encrypt` interattivo chiede la passphrase due volte.
+
+## Armatura kg32 e Sigillo KryptoGram
+
+Strato di presentazione sopra NXS3: **non è cifratura**, la riservatezza viene solo da NXS3.
+
+```bash
+kryptogram armor   --in busta.nxs3 --out busta.kg32 --kind env   # glifi; --ascii per bech32m puro
+kryptogram dearmor --in busta.kg32 --out busta.nxs3              # valida ogni riga e indica quella sbagliata
+kryptogram sigil   --pubkey firmatario.pk                         # randomart + nome pronunciabile + impronta
+kryptogram sigil   --in busta.nxs3                                # sigillo della chiave che ha firmato
+```
+
+Tipi: `env` (busta), `pk` (chiave pubblica), `share` (quota di recupero, file 0600). Ogni riga ha un checksum
+bech32m e una riga finale controlla l'insieme; con un solo simbolo sbagliato `dearmor` propone la correzione.
+Il nome pronunciabile del Sigillo è un aiuto rapido (24 bit): per confrontare due chiavi usa l'impronta completa.
+Dettagli in `docs/spec-kg32.md`.
+
+## Post-quantum (sperimentale)
+
+`pip install ".[pq]"` abilita il prototipo di firma ibrida **ML-DSA-87 + ECDSA P-384** (`kryptogram_pq.py`,
+progetto in `docs/pq-design.md`). Non è ancora usato nel formato delle buste: NXS3 resta invariato. Dopo l'avviso
+NSA del 2 dicembre 2026 le firme solo Ed25519 sono considerate non più sufficienti da sole: i file esistenti restano
+leggibili e verranno segnalati, mai rifiutati. La Web Terminal verificherà le firme post-quantum ma non firmerà.
 
 ## Web Terminal
 

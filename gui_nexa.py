@@ -11,7 +11,8 @@ CLI = str(Path(__file__).resolve().parent / "nexa_cli_v2.py")
 
 def run_encrypt(in_path, out_path, passphrase, pad, use_nexa):
     # La scelta del file di output e' gia' confermata dal dialogo di salvataggio: --force.
-    cmd = [sys.executable, CLI, "encrypt", "--in", str(in_path), "--out", str(out_path), "--force"]
+    cmd = [sys.executable, CLI, "encrypt", "--in", str(in_path), "--out", str(out_path),
+           "--force", "--passphrase-stdin"]
     if pad:
         cmd += ["--pad", str(pad)]
     if use_nexa:
@@ -20,7 +21,8 @@ def run_encrypt(in_path, out_path, passphrase, pad, use_nexa):
     return proc.returncode == 0, proc.stderr
 
 def run_decrypt(in_path, out_path, passphrase, use_nexa):
-    cmd = [sys.executable, CLI, "decrypt", "--in", str(in_path), "--out", str(out_path), "--force"]
+    cmd = [sys.executable, CLI, "decrypt", "--in", str(in_path), "--out", str(out_path),
+           "--force", "--passphrase-stdin"]
     if use_nexa:
         cmd.append("--nexa")
     proc = subprocess.run(cmd, input=f"{passphrase}\n", text=True, capture_output=True, check=False)  # noqa: S603

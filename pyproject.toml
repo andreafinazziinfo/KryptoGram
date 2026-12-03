@@ -25,13 +25,14 @@ classifiers = [
 dependencies = [
     "PyNaCl>=1.5,<2",
     "argon2-cffi>=23.1",
-    # Usata solo per la lettura legacy (NEXA1 / NXS2); NXS3 non ne dipende.
 ]
 
 [project.optional-dependencies]
 yubikey = ["fido2>=2.0,<3"]
+pq = ["cryptography>=47,<52"]
 dev = [
     "fido2>=2.0,<3",
+    "cryptography>=47,<52",
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "hypothesis>=6.88",
@@ -54,7 +55,13 @@ py-modules = [
     "cyclelab_bridge",
     "gui_nexa",
     "nexa_fido2",
+    "kryptogram_tools",
+    "kryptogram_glyphs",
+    "kryptogram_pq",
 ]
+
+[tool.setuptools.data-files]
+"share/kryptogram" = ["kryptogram_wordlist.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
