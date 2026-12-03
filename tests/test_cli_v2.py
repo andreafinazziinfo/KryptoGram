@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import getpass
+import io
 import os
 import stat
 import subprocess
@@ -12,6 +14,7 @@ from typing import Any
 
 import pytest
 
+import nexa_cli_v2
 from nexa_lib import italian_to_nexa, nexa_to_italian
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,9 +23,15 @@ PW = "passphrase-cli-test"
 TEXT = "Andrea conferma l'appuntamento per domani alle 18:30."
 
 
+_SECRET_COMMANDS = ("encrypt", "decrypt", "migrate", "transliterate")
+
+
 def run(
-    *args: str, stdin: str | None = f"{PW}\n", env: dict[str, str] | None = None
+    *args: str, stdin: str | None = f"{PW}\n", env: dict[str, str] | None = None, flag: bool = True
 ) -> subprocess.CompletedProcess[str]:
+    """Esegue la CLI. Se si passa stdin, i comandi che leggono segreti ricevono --passphrase-stdin (``flag``)."""
+    if flag and stdin is not None and args and args[0] in _SECRET_COMMANDS:
+        args = (*args, "--passphrase-stdin")
     full_env = {**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1", "PYTHONIOENCODING": "utf-8"}
     full_env.pop("KRYPTOGRAM_ALPHABET_KEY", None)
     full_env.update(env or {})
@@ -251,3 +260,96 @@ def test_fast_kdf_hook_warns(tmp_path: Path, plain: Path) -> None:
     # senza hook: nessun avviso (si usa il profilo reale; profilo mobile per rapidita')
     r = enc(plain, tmp_path / "e2.kg", "--profile", "mobile", env={"KRYPTOGRAM_TEST_FAST_KDF": "0"})
     assert r.returncode == 0 and "INSICURA" not in r.stderr
+
+
+# --------------------------------------------------------------------------------------
+# Input dei segreti: solo terminale, stdin solo con --passphrase-stdin, mai argv/ambiente
+# --------------------------------------------------------------------------------------
+def test_stdin_passphrase_refused_without_explicit_flag(tmp_path: Path, plain: Path) -> None:
+    e = tmp_path / "e.kg"
+    r = enc(plain, e, flag=False)
+    assert r.returncode != 0 and "--passphrase-stdin" in r.stderr and "Traceback" not in r.stderr
+    assert not e.exists()
+    assert enc(plain, e).returncode == 0
+    r = dec(e, tmp_path / "o.txt", flag=False)
+    assert r.returncode != 0 and "--passphrase-stdin" in r.stderr and not (tmp_path / "o.txt").exists()
+
+
+def test_passphrase_never_from_argv(tmp_path: Path, plain: Path) -> None:
+    for opt in ("--passphrase", "--password", "--pass"):
+        r = enc(plain, tmp_path / "e.kg", opt, "segreto", flag=False)
+        assert r.returncode != 0 and not (tmp_path / "e.kg").exists()
+    helptext = run("encrypt", "--help", stdin=None).stdout
+    assert "--passphrase-stdin" in helptext and "--passphrase " not in helptext
+
+
+def test_passphrase_never_from_environment(tmp_path: Path, plain: Path) -> None:
+    env = {"KRYPTOGRAM_PASSPHRASE": "dall-ambiente", "NEXA_PASSPHRASE": "dall-ambiente"}
+    r = enc(plain, tmp_path / "e.kg", stdin="", env=env, flag=False)
+    assert r.returncode != 0 and "IGNORATA" in r.stderr and not (tmp_path / "e.kg").exists()
+    # con il flag si usa SOLO stdin, non l'ambiente
+    assert enc(plain, tmp_path / "e.kg", env=env).returncode == 0
+    r = dec(tmp_path / "e.kg", tmp_path / "o.txt", stdin="dall-ambiente\n", env=env)
+    assert r.returncode != 0 and not (tmp_path / "o.txt").exists()
+
+
+def test_stdin_eof_is_clean_error(tmp_path: Path, plain: Path) -> None:
+    r = enc(plain, tmp_path / "e.kg", stdin="")
+    assert r.returncode != 0 and "Traceback" not in r.stderr
+
+
+class _FakeTty(io.StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+class _Terminal:
+    """Terminale simulato: ``answers`` = segreti restituiti da getpass in ordine; ``prompts`` = prompt visti."""
+
+    def __init__(self) -> None:
+        self.answers: list[str] = []
+        self.prompts: list[str] = []
+
+    def getpass(self, prompt: str = "") -> str:
+        self.prompts.append(prompt)
+        return self.answers.pop(0)
+
+
+@pytest.fixture
+def interactive(monkeypatch: pytest.MonkeyPatch) -> _Terminal:
+    monkeypatch.setenv("KRYPTOGRAM_TEST_FAST_KDF", "1")
+    monkeypatch.setattr("sys.stdin", _FakeTty())
+    term = _Terminal()
+    monkeypatch.setattr(getpass, "getpass", term.getpass)
+    return term
+
+
+def test_interactive_encrypt_asks_confirmation_twice(
+    tmp_path: Path, plain: Path, interactive: _Terminal, capsys: pytest.CaptureFixture[str]
+) -> None:
+    interactive.answers += [PW, PW]
+    out = tmp_path / "e.kg"
+    assert nexa_cli_v2.main(["encrypt", "--in", str(plain), "--out", str(out)]) == 0
+    assert len(interactive.prompts) == 2 and "Conferma" in interactive.prompts[1]
+    assert out.exists()
+    interactive.prompts.clear()  # decifratura: una sola richiesta
+    interactive.answers.append(PW)
+    assert nexa_cli_v2.main(["decrypt", "--in", str(out), "--out", str(tmp_path / "o.txt")]) == 0
+    assert len(interactive.prompts) == 1
+    assert (tmp_path / "o.txt").read_text(encoding="utf-8") == TEXT
+    capsys.readouterr()
+
+
+def test_interactive_encrypt_mismatch_refused(
+    tmp_path: Path, plain: Path, interactive: _Terminal, capsys: pytest.CaptureFixture[str]
+) -> None:
+    interactive.answers += [PW, PW + "x"]
+    out = tmp_path / "e.kg"
+    assert nexa_cli_v2.main(["encrypt", "--in", str(plain), "--out", str(out)]) == 1
+    assert "non coincidono" in capsys.readouterr().err and not out.exists()
+
+
+def test_profile_unknown_is_clean_error(tmp_path: Path, plain: Path) -> None:
+    r = enc(plain, tmp_path / "e.kg", "--profile", "inesistente", env={"KRYPTOGRAM_TEST_FAST_KDF": "0",
+                                                                      "KRYPTOGRAM_CONFIG_DIR": str(tmp_path / "cfg")})
+    assert r.returncode != 0 and "sconosciuto" in r.stderr and "Traceback" not in r.stderr

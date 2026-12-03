@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MAIN_MODULES: kryptogram.py nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py nexa_encrypt.py cyclelab_bridge.py gui_nexa.py nexa_fido2.py
+  MAIN_MODULES: kryptogram.py nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py nexa_encrypt.py cyclelab_bridge.py gui_nexa.py nexa_fido2.py kryptogram_tools.py kryptogram_glyphs.py kryptogram_pq.py
 
 jobs:
   lint:
@@ -108,6 +108,8 @@ jobs:
       - run: pip install -e .[dev]
       # I vettori in tests/vectors/nxs3_vectors.json devono essere riproducibili da Python...
       - run: python tests/vectors/generate_vectors.py --check
+      - run: python tests/vectors/make_sigil_vectors.py --check
+      - run: python scripts/make_wordlist.py --check
       - run: pytest -q -k vectors
       # ...e verificati dall'implementazione web.
       - run: npm ci

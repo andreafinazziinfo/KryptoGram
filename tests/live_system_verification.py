@@ -60,7 +60,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
         "--in", str(in_file),
         "--out", str(enc_file),
         "--pad", "4096",
-        "--profile", "desktop"
+        "--profile", "desktop", "--passphrase-stdin"
     ], input=f"{passphrase}\n{passphrase}\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
     t1 = time.perf_counter()
 
@@ -87,7 +87,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
     res_dec = subprocess.run([
         sys.executable, str(ROOT_DIR / "nexa_cli_v2.py"), "decrypt",
         "--in", str(enc_file),
-        "--out", str(dec_file),
+        "--out", str(dec_file), "--passphrase-stdin",
     ], input=f"{passphrase}\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
     t3 = time.perf_counter()
 
@@ -112,7 +112,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
     res_tamper = subprocess.run([
         sys.executable, str(ROOT_DIR / "nexa_cli_v2.py"), "decrypt",
         "--in", str(corrupted_file),
-        "--out", str(tmpdir / "out_tamper.txt"),
+        "--out", str(tmpdir / "out_tamper.txt"), "--passphrase-stdin",
     ], input=f"{passphrase}\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
 
     assert res_tamper.returncode != 0, "FALLIMENTO SICUREZZA: Il pacchetto manomesso è stato accettato!"
