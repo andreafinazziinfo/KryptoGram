@@ -4,35 +4,38 @@
 Modulo connettore per CycleLab Terminal (FastAPI backend / Quant Engine):
 1. Protezione Confine IP "Matassa Frozen": Cifratura e firma Ed25519 di pesi Fourier,
    coefficienti di cicli dominanti e costanti dei pivot non-repainting.
-2. Iniezione Sicura in RAM: Caricamento e decifratura a runtime con bonifica automatica
-   dei buffer volatili (`secure_zero`).
+2. Caricamento in RAM: decifratura a runtime del pacchetto. Python non permette di azzerare
+   `bytes`/`str`/`dict`: nessuna bonifica della memoria e' garantita (vedi `secure_zero`).
 3. Signal Bus Autenticato: Firma crittografica e verifica dei segnali di trading
    per scongiurare order-injection attacks tra quant-engine ed esecutore ordini.
 4. Vault API Exchange: Custodia protetta delle chiavi Binance, Bybit e IBKR.
 """
 
 from __future__ import annotations
+
+import contextlib
 import ctypes
-from enum import Enum
 import hashlib
 import hmac
 import json
-import os
-from pathlib import Path
 import secrets
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from collections.abc import Callable
+from enum import Enum
+from pathlib import Path
+from typing import Any
 
 from nexa_crypto_v2 import (
+    EnvelopeError,
+    KDFParams,
     KDFProfile,
-    pack_nxs2_envelope,
-    unpack_nxs2_envelope,
     generate_ed25519_keypair,
+    hash_blake2b,
+    pack_nxs3_envelope,
     sign_data,
+    unpack_envelope,
     verify_signature,
-    secure_zero,
-    hash_blake3,
 )
 from nexa_lib import italian_to_nexa
 
@@ -46,17 +49,19 @@ class VaultMode(Enum):
 class CycleLabNexaBridge:
     """Connettore di sicurezza ad alta integrità per CycleLab Terminal."""
 
-    def __init__(self, master_passphrase: Optional[str] = None) -> None:
+    def __init__(self, master_passphrase: str | None = None, kdf_params: KDFParams | None = None) -> None:
+        """``kdf_params`` sostituisce il profilo desktop (es. parametri ridotti nei test)."""
         self._passphrase = master_passphrase
-        self._signing_key: Optional[bytes] = None
-        self._verify_key: Optional[bytes] = None
+        self._kdf_params = kdf_params
+        self._signing_key: bytes | None = None
+        self._verify_key: bytes | None = None
 
     def set_identity(self, signing_key: bytes, verify_key: bytes) -> None:
         """Imposta la coppia di chiavi crittografiche Ed25519 per la firma dei segnali."""
         self._signing_key = signing_key
         self._verify_key = verify_key
 
-    def generate_trading_identity(self) -> Tuple[bytes, bytes]:
+    def generate_trading_identity(self) -> tuple[bytes, bytes]:
         """Genera una nuova identità asimmetrica Ed25519 per il terminale o per i bot."""
         vk, sk = generate_ed25519_keypair()
         self.set_identity(sk, vk)
@@ -67,27 +72,30 @@ class CycleLabNexaBridge:
     # --------------------------------------------------------------------------
     def export_matassa_package(
         self,
-        model_payload: Dict[str, Any],
-        passphrase: Optional[str] = None,
+        model_payload: dict[str, Any],
+        passphrase: str | None = None,
         target_padding: int = 8192,
-        out_path: Optional[Union[str, Path]] = None,
+        out_path: str | Path | None = None,
     ) -> bytes:
-        """Cifra ed esporta il modello proprietario Matassa Frozen in busta NXS2.
+        """Cifra ed esporta il modello proprietario Matassa Frozen in busta NXS3.
 
-        Applica padding a 8192 byte per offuscare la dimensione del modello e
-        utilizza il profilo DESKTOP_VAULT (256 MB Argon2id) per massima sicurezza.
+        ``target_padding`` e' il padding minimo (potenza di 2 >= 256): sopra tale soglia la
+        lunghezza e' arrotondata alla potenza di 2 successiva. Profilo KDF DESKTOP_VAULT
+        (Argon2id 256 MiB) salvo ``kdf_params`` nel costruttore. Se e' impostata un'identita'
+        la busta e' firmata Ed25519.
         """
         key = passphrase or self._passphrase
         if not key:
             raise ValueError("Passphrase richiesta per l'esportazione del pacchetto Matassa")
 
         raw_bytes = json.dumps(model_payload, separators=(",", ":")).encode("utf-8")
-        envelope = pack_nxs2_envelope(
-            payload_data=raw_bytes,
-            passphrase=key,
-            target_pad=target_padding,
-            signing_key=self._signing_key,
+        envelope = pack_nxs3_envelope(
+            raw_bytes,
+            key,
             profile=KDFProfile.DESKTOP_VAULT,
+            kdf_params=self._kdf_params,
+            min_pad=target_padding,
+            signing_key=self._signing_key,
         )
 
         if out_path:
@@ -99,13 +107,16 @@ class CycleLabNexaBridge:
 
     def load_matassa_package_to_ram(
         self,
-        envelope_data: Union[bytes, str, Path],
-        passphrase: Optional[str] = None,
-        expected_checksum: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Decifra e carica il modello Matassa Frozen direttamente in memoria RAM.
+        envelope_data: bytes | str | Path,
+        passphrase: str | None = None,
+        expected_checksum: str | None = None,
+    ) -> dict[str, Any]:
+        """Decifra e carica il modello Matassa Frozen in memoria.
 
-        Bonifica immediatamente i byte intermedi per prevenire residui nello swap.
+        Se e' configurata una verify key, la busta DEVE essere firmata da quella chiave.
+        Limite: il plaintext decifrato e il dict restituito sono oggetti Python immutabili/non
+        azzerabili; nessuna garanzia contro residui in RAM/swap (usare `MemoryLock` e cifratura
+        del swap a livello di sistema operativo).
         """
         key = passphrase or self._passphrase
         if not key:
@@ -116,35 +127,25 @@ class CycleLabNexaBridge:
         else:
             raw_envelope = envelope_data
 
-        decrypted_bytes, metadata = unpack_nxs2_envelope(
-            envelope=raw_envelope,
-            passphrase=key,
-            verify_key=self._verify_key,
-        )
-
-        # Buffer di sicurezza modificabile per zeroing successivo
-        mem_buffer = bytearray(decrypted_bytes)
-        try:
-            model_dict = json.loads(decrypted_bytes.decode("utf-8"))
-            if expected_checksum:
-                calc = hash_blake3(decrypted_bytes).hex()
-                if calc != expected_checksum:
-                    raise ValueError(f"Checksum mismatch: atteso {expected_checksum}, calcolato {calc}")
-            return dict(model_dict)
-        finally:
-            secure_zero(mem_buffer)
+        decrypted_bytes = unpack_envelope(raw_envelope, key, expected_signer=self._verify_key).payload
+        if expected_checksum:
+            calc = hash_blake2b(decrypted_bytes).hex()  # BLAKE2b-256 esadecimale del JSON decifrato
+            if not hmac.compare_digest(calc, expected_checksum):
+                raise ValueError("Checksum non corrispondente")
+        return dict(json.loads(decrypted_bytes.decode("utf-8")))
 
     # --------------------------------------------------------------------------
     # 2. Signal Bus Autenticato (Anti-Order-Injection)
     # --------------------------------------------------------------------------
-    def sign_trade_signal(self, signal_dict: Dict[str, Any]) -> bytes:
-        """Firma un ordine di trading o segnale ciclico con Ed25519."""
+    def sign_trade_signal(self, signal_dict: dict[str, Any]) -> bytes:
+        """Firma un ordine/segnale con Ed25519. Nessuna protezione anti-replay: includere nel segnale
+        un timestamp/nonce e verificarlo lato esecutore."""
         if not self._signing_key:
             raise ValueError("Chiave di firma Ed25519 non configurata nel Bridge")
         raw_signal = json.dumps(signal_dict, sort_keys=True).encode("utf-8")
         return sign_data(self._signing_key, raw_signal)
 
-    def verify_trade_signal(self, signed_signal: bytes, verify_key: Optional[bytes] = None) -> Dict[str, Any]:
+    def verify_trade_signal(self, signed_signal: bytes, verify_key: bytes | None = None) -> dict[str, Any]:
         """Verifica la firma Ed25519 del segnale e restituisce il dizionario validato."""
         vk = verify_key or self._verify_key
         if not vk:
@@ -174,7 +175,7 @@ class ProofOfWorkChallenge:
     """
 
     @staticmethod
-    def generate_challenge(difficulty: int = 4, ttl_seconds: int = 300) -> Dict[str, Any]:
+    def generate_challenge(difficulty: int = 4, ttl_seconds: int = 300) -> dict[str, Any]:
         salt = secrets.token_hex(16)
         timestamp = int(time.time())
         return {
@@ -206,34 +207,36 @@ class CanaryTripwireManager:
     """Pilastro 2: Gestore Honeypot & Canary Tokens per allarme silenzioso e auto-purge RAM."""
 
     def __init__(self) -> None:
-        self._canary_tokens: Set[str] = set()
-        self._callbacks: List[Callable[[Dict[str, Any]], None]] = []
+        self._canary_tokens: set[str] = set()
+        self._callbacks: list[Callable[[dict[str, Any]], None]] = []
 
-    def register_canary_token(self, token: Optional[str] = None) -> str:
+    def register_canary_token(self, token: str | None = None) -> str:
         tok = token or f"CY-CANARY-BINANCE-KEY-{secrets.token_hex(16).upper()}"
         self._canary_tokens.add(tok)
         return tok
 
-    def register_emergency_callback(self, cb: Callable[[Dict[str, Any]], None]) -> None:
+    def register_emergency_callback(self, cb: Callable[[dict[str, Any]], None]) -> None:
         self._callbacks.append(cb)
 
     def is_canary(self, token: str) -> bool:
         return token in self._canary_tokens
 
-    def trigger_if_canary(self, token: str, incident_metadata: Optional[Dict[str, Any]] = None) -> bool:
+    def trigger_if_canary(self, token: str, incident_metadata: dict[str, Any] | None = None) -> bool:
         if token in self._canary_tokens:
             meta = incident_metadata or {}
             for cb in self._callbacks:
-                try:
+                with contextlib.suppress(Exception):  # un callback difettoso non deve bloccare gli altri
                     cb(meta)
-                except Exception:
-                    pass
             return True
         return False
 
 
 class MemoryLock:
-    """Pilastro 3: Blocca buffer sensibili in RAM fisica contro il paging su disco (swap/pagefile)."""
+    """Pilastro 3: mlock/VirtualLock su un `bytearray` per evitarne il paging su disco.
+
+    Limiti: protegge solo quel buffer (non le copie Python), e' soggetto a RLIMIT_MEMLOCK / working
+    set, e non impedisce dump di memoria o hibernation. Restituisce False se il lock fallisce.
+    """
 
     @staticmethod
     def lock_memory(data: bytearray) -> bool:
@@ -254,7 +257,7 @@ class MemoryLock:
             try:
                 libc = ctypes.CDLL(None)
                 ret = libc.mlock(ctypes.c_void_p(address), ctypes.c_size_t(size))
-                return ret == 0
+                return bool(ret == 0)
             except Exception:
                 return False
 
@@ -277,44 +280,69 @@ class MemoryLock:
             try:
                 libc = ctypes.CDLL(None)
                 ret = libc.munlock(ctypes.c_void_p(address), ctypes.c_size_t(size))
-                return ret == 0
+                return bool(ret == 0)
             except Exception:
                 return False
 
 
 class DuressVaultManager:
-    """Pilastro 4: Gestore caveau anti-coercizione fisica con modalità Duress/Panic."""
+    """Pilastro 4: caveau con due buste NXS3 (reale e decoy) selezionate dalla passphrase.
+
+    Alla costruzione i due payload sono cifrati ciascuno con la propria passphrase; passphrase e
+    plaintext NON sono conservati nell'oggetto (restano pero' nei riferimenti del chiamante).
+    `unlock` tenta SEMPRE entrambe le decifrature (tempo simile per passphrase reale, duress o
+    errata) e poi decide. Limiti: la presenza di due buste e' osservabile da chi ispeziona l'oggetto/i
+    file, quindi non e' negazione plausibile forte; il padding a bucket nasconde solo l'ordine di
+    grandezza della dimensione.
+    """
 
     def __init__(
         self,
-        real_payload: Dict[str, Any],
-        decoy_payload: Dict[str, Any],
+        real_payload: dict[str, Any],
+        decoy_payload: dict[str, Any],
         real_passphrase: str,
         duress_passphrase: str,
+        *,
+        profile: KDFProfile = KDFProfile.MOBILE_TERMINAL,
+        kdf_params: KDFParams | None = None,
+        min_pad: int = 8192,
     ) -> None:
-        self._real_payload = real_payload
-        self._decoy_payload = decoy_payload
-        self._real_passphrase = real_passphrase
-        self._duress_passphrase = duress_passphrase
+        if hmac.compare_digest(real_passphrase.encode("utf-8"), duress_passphrase.encode("utf-8")):
+            raise ValueError("Le passphrase reale e duress devono essere diverse")
+        self._real_envelope = self._seal(real_payload, real_passphrase, profile, kdf_params, min_pad)
+        self._decoy_envelope = self._seal(decoy_payload, duress_passphrase, profile, kdf_params, min_pad)
         self.panic_triggered: bool = False
+
+    @staticmethod
+    def _seal(
+        payload: dict[str, Any], passphrase: str, profile: KDFProfile, kdf_params: KDFParams | None, min_pad: int
+    ) -> bytes:
+        raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        return pack_nxs3_envelope(raw, passphrase, profile=profile, kdf_params=kdf_params, min_pad=min_pad)
+
+    @staticmethod
+    def _try_open(envelope: bytes, passphrase: str) -> dict[str, Any] | None:
+        try:
+            return dict(json.loads(unpack_envelope(envelope, passphrase).payload.decode("utf-8")))
+        except EnvelopeError:
+            return None
 
     def unlock(
         self,
         passphrase: str,
-        panic_alert_callback: Optional[Callable[[], None]] = None,
-    ) -> Tuple[VaultMode, Dict[str, Any]]:
-        if hmac.compare_digest(passphrase, self._real_passphrase):
-            return VaultMode.REAL, dict(self._real_payload)
-        elif hmac.compare_digest(passphrase, self._duress_passphrase):
+        panic_alert_callback: Callable[[], None] | None = None,
+    ) -> tuple[VaultMode, dict[str, Any]]:
+        real = self._try_open(self._real_envelope, passphrase)
+        decoy = self._try_open(self._decoy_envelope, passphrase)
+        if real is not None:
+            return VaultMode.REAL, real
+        if decoy is not None:
             self.panic_triggered = True
             if panic_alert_callback:
-                try:
+                with contextlib.suppress(Exception):
                     panic_alert_callback()
-                except Exception:
-                    pass
-            return VaultMode.DURESS, dict(self._decoy_payload)
-        else:
-            raise ValueError("Passphrase non valida")
+            return VaultMode.DURESS, decoy
+        raise ValueError("Passphrase non valida")
 
 
 class AuditTrailChain:
@@ -323,13 +351,13 @@ class AuditTrailChain:
     def __init__(self, signing_key: bytes, verify_key: bytes) -> None:
         self._signing_key = signing_key
         self._verify_key = verify_key
-        self._chain: List[Dict[str, Any]] = []
+        self._chain: list[dict[str, Any]] = []
 
     @property
-    def chain(self) -> List[Dict[str, Any]]:
+    def chain(self) -> list[dict[str, Any]]:
         return list(self._chain)
 
-    def append_event(self, event_type: str, details: Dict[str, Any]) -> Dict[str, Any]:
+    def append_event(self, event_type: str, details: dict[str, Any]) -> dict[str, Any]:
         idx = len(self._chain)
         prev_hash = self._chain[-1]["block_hash"] if self._chain else "0" * 64
         timestamp = time.time()
@@ -378,7 +406,7 @@ class WebSecurityHeaders:
     """Pilastro 6: Intestazioni di sicurezza HTTP e Content Security Policy per CycleLab Web / Vue."""
 
     @staticmethod
-    def get_hardened_headers() -> Dict[str, str]:
+    def get_hardened_headers() -> dict[str, str]:
         return {
             "Content-Security-Policy": (
                 "default-src 'self'; "
@@ -400,12 +428,18 @@ class WebSecurityHeaders:
         }
 
 
+def _demo_check(condition: bool) -> None:
+    """Verifica per la demo (non usa `assert`, che con -O sparirebbe)."""
+    if not condition:
+        raise SystemExit("Demo FALLITA")
+
+
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     print("CycleLab Terminal // NEXA-S Bridge Connector v2.0")
 
-    bridge = CycleLabNexaBridge(master_passphrase="CycleLabMasterSecurityKey2026!")
+    bridge = CycleLabNexaBridge(master_passphrase="CycleLabMasterSecurityKey2026!")  # noqa: S106 - demo
     vk, sk = bridge.generate_trading_identity()
     print(f"Identità Ed25519 Terminale generata (Verify Key: {vk.hex()[:16]}...) ✓")
 
@@ -418,10 +452,10 @@ if __name__ == "__main__":
         "non_repainting_window": 14,
     }
     pkg = bridge.export_matassa_package(mock_model)
-    print(f"Pacchetto Matassa Frozen esportato: {len(pkg)} byte (confermato padding >8192B) ✓")
+    print(f"Pacchetto Matassa Frozen esportato: {len(pkg)} byte (padding a bucket, min 8192 B) ✓")
 
     restored = bridge.load_matassa_package_to_ram(pkg)
-    assert restored["dominant_cycle"] == 42.5
+    _demo_check(restored["dominant_cycle"] == 42.5)
     print(f"Modello Matassa Frozen caricato in RAM con successo: {restored['model_id']} ✓")
 
     # Demo 2: Signal Bus Autenticato
@@ -434,7 +468,7 @@ if __name__ == "__main__":
     }
     signed_order = bridge.sign_trade_signal(order_signal)
     verified_order = bridge.verify_trade_signal(signed_order)
-    assert verified_order["action"] == "BUY"
+    _demo_check(verified_order["action"] == "BUY")
     print(f"Segnale di trading verificato e autorizzato (Ed25519): {verified_order['symbol']} ✓")
 
     # Demo 3: Tactical Mobile HUD
@@ -444,23 +478,27 @@ if __name__ == "__main__":
     # Demo 4: PoW Challenge
     pow_chal = ProofOfWorkChallenge.generate_challenge(difficulty=3)
     sol_nonce = ProofOfWorkChallenge.solve_challenge(pow_chal["challenge"], pow_chal["difficulty"])
-    assert ProofOfWorkChallenge.verify_solution(pow_chal["challenge"], sol_nonce, pow_chal["difficulty"], pow_chal["timestamp"])
+    _demo_check(
+        ProofOfWorkChallenge.verify_solution(
+            pow_chal["challenge"], sol_nonce, pow_chal["difficulty"], pow_chal["timestamp"]
+        )
+    )
     print(f"Pilastro 1 (PoW Anti-DoS Challenge): Superato (Nonce: {sol_nonce}) ✓")
 
     # Demo 5: Canary Honeypot
     canary = CanaryTripwireManager()
     honey_tok = canary.register_canary_token()
-    tripped_events: List[Dict[str, Any]] = []
+    tripped_events: list[dict[str, Any]] = []
     canary.register_emergency_callback(lambda meta: tripped_events.append(meta))
-    assert canary.trigger_if_canary(honey_tok, {"ip": "192.168.1.100"})
-    assert len(tripped_events) == 1
+    _demo_check(canary.trigger_if_canary(honey_tok, {"ip": "192.168.1.100"}))
+    _demo_check(len(tripped_events) == 1)
     print("Pilastro 2 (Canary Honeypot & Auto-Purge): Superato ✓")
 
     # Demo 6: Audit Trail
     audit = AuditTrailChain(sk, vk)
     audit.append_event("LOGIN_ADMIN", {"user": "andrea", "ip": "10.0.0.1"})
     audit.append_event("ORDER_SUBMITTED", {"order_id": "ORD-9912"})
-    assert audit.verify_integrity()
+    _demo_check(audit.verify_integrity())
     print("Pilastro 5 (Audit Trail Immutabile Ed25519): Superato ✓")
 
-    print("CycleLab Bridge: Tutti i Pilastri Verificati al 100% ✓")
+    print("CycleLab Bridge: demo completata ✓")

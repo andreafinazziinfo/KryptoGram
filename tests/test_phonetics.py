@@ -1,12 +1,10 @@
 """Unit test suite per il motore fonetico NEXA-S (nexa_lib.py)."""
 
 from nexa_lib import (
+    VOWEL_MAP,
     italian_to_nexa,
     nexa_to_italian,
     validate_nexa,
-    normalize_text,
-    VOWEL_MAP,
-    CONSONANT_MAP,
 )
 
 

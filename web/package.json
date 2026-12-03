@@ -1,0 +1,17 @@
+{
+  "name": "kryptogram-web",
+  "version": "1.1.0",
+  "private": true,
+  "description": "KryptoGram Web Terminal: NXS3 implementation and tests",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "vectors": "node scripts/generate_web_vectors.js"
+  },
+  "dependencies": {
+    "hash-wasm": "4.12.0",
+    "libsodium-wrappers-sumo": "0.7.15"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  }
+}

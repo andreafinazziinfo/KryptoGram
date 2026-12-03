@@ -1,45 +1,61 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "kryptogram"
-version = "1.0.0"
-description = "KryptoGram: Sovereign Post-Quantum Cryptographic Envelope & Keyed Phonetic Conlang"
+version = "1.1.0"
+description = "KryptoGram: cifratura simmetrica a passphrase (NXS3: XChaCha20-Poly1305 + Argon2id, firme Ed25519 opzionali) e conlang fonetico a glifi come notazione visiva"
 readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
 authors = [{name = "Andrea Finazzi"}]
-keywords = ["cryptography", "phonetic", "conlang", "post-quantum", "kyber", "xchacha20", "kryptogram"]
+keywords = ["cryptography", "encryption", "xchacha20", "argon2id", "ed25519", "conlang", "obfuscation", "kryptogram"]
 classifiers = [
-    "Development Status :: 5 - Production/Stable",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Topic :: Security :: Cryptography",
 ]
 dependencies = [
-    "PyNaCl>=1.5.0",
-    "argon2-cffi>=23.1.0",
-    "cryptography>=41.0.0",
+    "PyNaCl>=1.5,<2",
+    "argon2-cffi>=23.1",
+    # Usata solo per la lettura legacy (NEXA1 / NXS2); NXS3 non ne dipende.
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=7.4.0",
-    "hypothesis>=6.88.0",
-    "mypy>=1.5.0",
-    "ruff>=0.0.290",
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+    "hypothesis>=6.88",
+    "ruff>=0.5",
+    "mypy>=1.5",
+    "bandit>=1.7",
 ]
 
 [project.scripts]
 kryptogram = "kryptogram:main"
-nexa-s = "kryptogram:main"
 nexa-gui = "gui_nexa:main"
 
+[tool.setuptools]
+py-modules = [
+    "kryptogram",
+    "nexa_lib",
+    "nexa_crypto_v2",
+    "nexa_cli_v2",
+    "nexa_encrypt",
+    "cyclelab_bridge",
+    "gui_nexa",
+]
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["nexa*", "kryptogram*"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "conftest.py", "run_ci.py"]
