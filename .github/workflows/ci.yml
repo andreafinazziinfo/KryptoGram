@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MAIN_MODULES: kryptogram.py nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py nexa_encrypt.py cyclelab_bridge.py gui_nexa.py
+  MAIN_MODULES: kryptogram.py nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py nexa_encrypt.py cyclelab_bridge.py gui_nexa.py nexa_fido2.py
 
 jobs:
   lint:

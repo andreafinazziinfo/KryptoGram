@@ -29,7 +29,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+yubikey = ["fido2>=2.0,<3"]
 dev = [
+    "fido2>=2.0,<3",
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "hypothesis>=6.88",
@@ -51,6 +53,7 @@ py-modules = [
     "nexa_encrypt",
     "cyclelab_bridge",
     "gui_nexa",
+    "nexa_fido2",
 ]
 
 [tool.pytest.ini_options]

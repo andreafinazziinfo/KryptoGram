@@ -24,7 +24,7 @@ Tutti gli interi sono big-endian.
 | --- | --- | --- | --- |
 | 0 | 4 | magic | `NXS3` (0x4E 0x58 0x53 0x33) |
 | 4 | 1 | version | 0x03 |
-| 5 | 1 | flags | bit 0 = SIGNED; bit 1..7 DEVONO essere 0 |
+| 5 | 1 | flags | bit 0 = SIGNED; bit 1 = FIDO2 (estensione opzionale, vedi `docs/spec-nxs3-fido2.md`); bit 2..7 riservati, DEVONO essere 0 |
 | 6 | 1 | kdf_id | 0x01 = Argon2id (unico valore ammesso) |
 | 7 | 1 | parallelism | Argon2 `p`, 1..16 |
 | 8 | 4 | m_cost_kib | Argon2 memoria in KiB, 8192..1048576 |
@@ -35,13 +35,14 @@ Tutti gli interi sono big-endian.
 | 56 o 88 | N | ciphertext | output AEAD (include tag Poly1305 di 16 byte) |
 | fine-64 | 64 | signature | **solo se SIGNED**: firma Ed25519 |
 
-`HEADER` = byte 0..55. `PREFIX` = `HEADER` più `signer_pk` se presente (56 o 88 byte).
+`HEADER` = byte 0..55. `PREFIX` = `HEADER` più `signer_pk` se presente (56 o 88 byte), più il blocco slot se
+FIDO2 è impostato (vedi `docs/spec-nxs3-fido2.md`; senza il flag il formato è quello descritto qui, invariato).
 
 ### Regole
 
 1. **AAD** dell'AEAD = `PREFIX` intero. Ogni bit dell'header è quindi autenticato.
 2. **Firma**: messaggio firmato = `b"KRYPTOGRAM-NXS3-SIG\x00" || PREFIX || ciphertext`.
-3. Il parser DEVE rifiutare: magic/versione errati, flag riservati ≠ 0, `kdf_id` ≠ 1, parametri KDF fuori
+3. Il parser DEVE rifiutare: magic/versione errati, flag riservati (bit 2..7) ≠ 0, `kdf_id` ≠ 1, parametri KDF fuori
    intervallo (difesa DoS), busta più corta di `PREFIX + 16` (+64 se firmata).
 4. **Ordine di verifica in decifratura**: (a) parsing e controllo limiti; (b) se SIGNED, verifica firma *prima*
    della KDF; (c) policy del chiamante; (d) KDF + AEAD.
