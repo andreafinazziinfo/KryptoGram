@@ -58,7 +58,59 @@ Prerequisito: checkout di questo branch (contiene `web/` con le librerie già ve
 - [ ] **Ruota i segreti**: se nel `.env` reale o nello storico git sono mai comparsi valori veri (passphrase CycleLab, chiavi OmniRoute/API, pepper), considerali compromessi e sostituiscili. Controlla anche `git log -p -- .env*`.
 - [ ] Ricifra con passphrase nuove i dati protetti con quelle passphrase.
 
-## 8. Decisioni aperte
+## 8. YubiKey 5C NFC (secondo fattore FIDO2)
+
+Codice e test automatici passano con una chiavetta simulata; **quanto segue si può verificare solo con la YubiKey reale**.
+Prerequisito: branch `feature/yubikey-fido2`. Specifica: `docs/spec-nxs3-fido2.md`.
+
+### Windows 11 Pro (desktop)
+
+- [ ] **Terminale NON amministratore** (PowerShell normale, non "Esegui come amministratore"): con i privilegi di
+  admin la CLI userebbe l'accesso HID diretto invece dell'API WebAuthn di Windows. Su Windows non serve nessuna
+  regola udev.
+- [ ] Installa: `pip install ".[yubikey]"` dalla radice del repo, poi `kryptogram --help` e `kryptogram fido2 list`
+  (atteso: "Nessuna YubiKey registrata.").
+- [ ] **Firmware**: apri Yubico Authenticator, collega la chiave, verifica il firmware. Per PRF/hmac-secret serve
+  una YubiKey 5 (firmware >= 5.2): la 5C NFC e' ok. Annota la versione.
+- [ ] **PIN FIDO2**: in Yubico Authenticator > Passkeys/FIDO2 imposta un PIN se non c'e' (minimo 4 caratteri, meglio 8+).
+  Annota dove tieni il PIN. Attenzione: dopo **8 PIN errati** la parte FIDO2 si blocca e serve il reset (cancella le
+  credenziali, quindi le buste restano illeggibili); dopo 3 errori consecutivi serve scollegare e ricollegare la chiave.
+  **Non provare PIN a caso**: la CLI non ripete mai il tentativo da sola.
+- [ ] **Registra la principale**: `kryptogram fido2 enroll --name principale`. Atteso: finestra di Windows Security
+  (PIN, poi tocco). La CLI stampa "YubiKey 'principale' registrata". Se compare "non supporta PRF", annota il firmware.
+- [ ] **Registra la riserva** (seconda YubiKey, se ne hai una): `kryptogram fido2 enroll --name riserva`.
+  Con una sola porta USB-C: registra una chiave alla volta, scambiandole quando richiesto.
+- [ ] `kryptogram fido2 list`: atteso elenco con entrambi i nomi (file `%APPDATA%\kryptogram\fido2.json`, senza segreti).
+- [ ] **Cifra con entrambe**: `kryptogram encrypt --in prova.txt --out prova.nxs3 --fido2`. Atteso: per ogni chiave
+  prompt "Inserisci la YubiKey 'NOME' e premi Invio (s = salta)": collega la chiave A, Invio, PIN + tocco; poi
+  scambia con la B e ripeti. Atteso a fine comando: "2 slot YubiKey". Se salti la riserva la CLI avvisa che
+  **non potra' aprire** quella busta.
+- [ ] **Decifra**: `kryptogram decrypt --in prova.nxs3 --out prova_out.txt` con la sola chiave A, poi con la sola
+  chiave B. Atteso: passphrase + PIN + tocco, testo identico, "YubiKey verificata".
+- [ ] **Casi negativi**: (1) passphrase errata + chiave giusta -> "Autenticazione fallita"; (2) nessuna chiave collegata
+  -> errore "nessuna chiavetta..." / operazione annullata dopo il timeout (90 s); (3) un'altra YubiKey non registrata
+  -> errore, nessun traceback; (4) tocco non dato -> annullata. In nessun caso devono comparire PIN o chiavi nell'output.
+- [ ] **PIN errato (una sola volta!)**: atteso "PIN errato (attenzione: ogni errore riduce i tentativi residui...)".
+  Controlla i tentativi residui in Yubico Authenticator prima di proseguire.
+- [ ] Prova anche con terminale amministratore: deve funzionare (via HID) oppure dare un errore chiaro; annota l'esito.
+
+### Proxmox mini PC (Linux)
+
+- Raccomandazione: **non usare la YubiKey sul server**. I server non dovrebbero richiedere un tocco umano; in una fase
+  successiva (modalita' a chiave pubblica, "Fase C") i server cifreranno soltanto con chiavi pubbliche e la YubiKey
+  servira' solo sul desktop per decifrare.
+- Se vuoi comunque provarla (es. dopo aver passato la chiave a una VM): `pip install ".[yubikey]"` in un venv; servono i
+  permessi su `/dev/hidraw*`: installa le regole udev di Yubico (`libfido2`/`yubikey-manager` forniscono
+  `70-u2f.rules` / `69-yubikey.rules`) oppure aggiungi l'utente al gruppo con accesso hidraw; poi scollega e ricollega.
+  Atteso: `kryptogram fido2 enroll --name server-test` chiede PIN su terminale e tocco; senza permessi la CLI
+  segnala "controlla le regole udev / i permessi su /dev/hidraw".
+- Le credenziali sono legate a `rp_id` (`kryptogram.local`) e all'ID della chiave, non alla macchina: una busta creata
+  su Windows si apre su Linux con la stessa chiave e lo stesso `rp_id`.
+
+### Samsung Android
+- [ ] Nessuna verifica in questa fase (la CLI Python non gira su Android; NFC verra' con la Web Terminal).
+
+## 9. Decisioni aperte
 
 - [ ] **Roadmap PQ**: decidere se serve una modalità a chiave pubblica. Opzioni: `liboqs-python` (binding a liboqs, richiede libreria nativa) oppure `cryptography` con ML-KEM (se la versione installata lo espone). Domanda per il proprietario: ti serve davvero un modo a chiave pubblica (cifrare per un destinatario senza passphrase condivisa)? Se no, resta simmetrico e si evita complessità.
 - [ ] **Audit**: commissionare una revisione crittografica indipendente prima di rimuovere "Alpha" o di dichiarare il progetto "sicuro".

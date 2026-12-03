@@ -76,6 +76,32 @@ pytest -q
 ruff check .
 ```
 
+## YubiKey (secondo fattore)
+
+Opzionale: per aprire la busta servono la passphrase **e** una YubiKey (FIDO2) registrata, con PIN e tocco. Usa
+l'estensione WebAuthn PRF (`hmac-secret`); specifica in [docs/spec-nxs3-fido2.md](./docs/spec-nxs3-fido2.md).
+
+```bash
+pip install .[yubikey]                     # installa anche il pacchetto fido2
+
+# Registra la chiave principale e una di riserva (PIN + tocco per ciascuna)
+kryptogram fido2 enroll --name principale
+kryptogram fido2 enroll --name riserva
+kryptogram fido2 list
+
+# Cifra con tutte le chiavi registrate (se hai una sola porta, la CLI chiede di scambiarle: "s" salta)
+kryptogram encrypt --in nota.txt --out nota.nxs3 --fido2
+kryptogram encrypt --in nota.txt --out nota.nxs3 --fido2-name principale    # solo alcune
+
+# Decifra: la YubiKey viene richiesta in automatico (passphrase + PIN + tocco)
+kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt
+```
+
+**Limite importante**: le chiavi che dovranno aprire il file devono essere collegate **durante la cifratura**
+(ogni chiave riceve il proprio slot). Una chiave registrata dopo, o non presente in quel momento, non aprirà quella
+busta: la CLI avvisa quali chiavi sono rimaste escluse. Se perdi tutte le chiavi con slot, la busta è irrecuperabile.
+Attenzione al PIN: un PIN errato consuma i tentativi residui prima del blocco.
+
 ## Web Terminal
 
 Apri [index.html](./index.html) nel browser: cifra/decifra NXS3 interamente lato client (libsodium + Argon2id in WebAssembly,
