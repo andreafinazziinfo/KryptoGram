@@ -13,9 +13,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  MAIN_MODULES: kryptogram.py nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py nexa_encrypt.py cyclelab_bridge.py gui_nexa.py nexa_fido2.py kryptogram_tools.py kryptogram_glyphs.py kryptogram_pq.py
-
 jobs:
   lint:
     name: Lint (ruff)
@@ -40,7 +37,7 @@ jobs:
           cache: pip
       - run: python -m pip install --upgrade pip
       - run: pip install -e .[dev]
-      - run: mypy --config-file mypy.ini $MAIN_MODULES
+      - run: mypy --config-file mypy.ini -p kryptogram
 
   security:
     name: Security (bandit, pip-audit)
@@ -52,7 +49,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install --upgrade pip bandit pip-audit
-      - run: bandit -ll $MAIN_MODULES
+      - run: bandit -ll -r kryptogram
       - run: pip-audit -r requirements.txt
 
   test-matrix:

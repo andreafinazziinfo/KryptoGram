@@ -4,6 +4,28 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Rinominato
+- Il progetto si chiama solo **KryptoGram**: i vecchi nomi (NEXA-S, Nexa, `nexa_*`) sono ritirati. Il formato su disco
+  non cambia (magic `NXS3`, `NXS2`, `NEXA1` in sola lettura; vettori di test invariati byte per byte): ora si descrive
+  come "formato KryptoGram NXS3".
+- Nuovo pacchetto Python `kryptogram/` al posto dei moduli di primo livello: `nexa_crypto_v2` -> `kryptogram.crypto`,
+  `nexa_cli_v2` -> `kryptogram.cli`, `nexa_fido2` -> `kryptogram.fido2`, `nexa_lib` -> `kryptogram.alphabet`,
+  `kryptogram_glyphs` -> `kryptogram.glyphs`, `kryptogram_tools` -> `kryptogram.tools`, `kryptogram_pq` -> `kryptogram.pq`,
+  `nexa_encrypt` -> `kryptogram.legacy_encrypt`, `cyclelab_bridge` -> `kryptogram.cyclelab`, `gui_nexa` -> `kryptogram.gui`.
+  Esecuzione con `python -m kryptogram`. La lista parole e' ora una risorsa del pacchetto (`kryptogram/data/wordlist.txt`,
+  stessi byte e stesso SHA-256), caricata con `importlib.resources`: rimossi il ripiego in `sys.prefix/share` e i `data-files`.
+- Funzioni: `italian_to_nexa` / `nexa_to_italian` / `validate_nexa` -> `italian_to_glyphs` / `glyphs_to_italian` /
+  `validate_glyphs`; `CycleLabNexaBridge` -> `CycleLabBridge` (i vecchi nomi restano come alias con `DeprecationWarning`).
+- CLI: l'opzione `--nexa` e' ora `--glyphs`; `--nexa` resta come alias nascosto e deprecato (avviso su stderr).
+  `NEXA_PASSPHRASE` resta nell'elenco delle variabili d'ambiente ignorate con avviso (controllo di sicurezza).
+- Script: `nexa-gui` -> `kryptogram-gui`. Versione `1.2.0.dev0`.
+- Estensione VS Code: cartella `vscode-kryptogram`, id `kryptogram`, comandi `kryptogram.*`, impostazioni `kryptogram.cliPath|pythonPath|profile`
+  (le vecchie `nexaS.*` sono lette come ripiego con un avviso unico). Plugin Obsidian: cartella `obsidian-kryptogram`, id `kryptogram`,
+  blocchi ```` ```kryptogram ```` (il vecchio ```` ```nexa ```` resta alias).
+- **Compatibilita'**: i vecchi moduli di primo livello restano come shim che emettono `DeprecationWarning`
+  ("modulo rinominato: usa kryptogram.X (rimosso nella 1.3)"); `python nexa_cli_v2.py ...` continua a funzionare.
+  Gli shim e gli alias saranno rimossi nella 1.3.
+
 ### Aggiunto
 - **Secondo fattore FIDO2 / YubiKey** (estensione NXS3 opzionale, `docs/spec-nxs3-fido2.md`): flag `FIDO2` (bit 1),
   blocco slot autenticato (AAD, coperto dalla firma), chiave dati casuale (DEK) avvolta per ogni chiavetta con

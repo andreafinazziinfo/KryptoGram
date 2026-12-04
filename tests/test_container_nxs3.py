@@ -5,8 +5,8 @@ import os
 import pytest
 from nacl.bindings import crypto_aead_chacha20poly1305_ietf_encrypt
 
-import nexa_crypto_v2 as nc
-from nexa_crypto_v2 import (
+from kryptogram import crypto as nc
+from kryptogram.crypto import (
     AuthenticationError,
     KDFParams,
     KDFProfile,

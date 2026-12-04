@@ -1,4 +1,4 @@
-"""Test di kryptogram_tools e dei comandi scan, migrate, passgen, dice, calibrate."""
+"""Test di kryptogram.tools e dei comandi scan, migrate, passgen, dice, calibrate."""
 
 from __future__ import annotations
 
@@ -23,10 +23,11 @@ from typing import Any
 import pytest
 from nacl.bindings import crypto_aead_chacha20poly1305_ietf_encrypt
 
-import kryptogram_tools as kt
-import nexa_cli_v2
-import nexa_crypto_v2 as nc
-from nexa_crypto_v2 import (
+import kryptogram.cli as kg_cli
+from kryptogram import crypto as nc
+from kryptogram import tools as kt
+from kryptogram.alphabet import CONSONANT_MAP, VOWEL_MAP, italian_to_glyphs
+from kryptogram.crypto import (
     KDFParams,
     KDFProfile,
     ed25519_keypair_from_seed,
@@ -35,14 +36,13 @@ from nexa_crypto_v2 import (
     sign_detached,
     unpack_envelope,
 )
-from nexa_fido2 import Credential, CredentialStore, FakePrfProvider, Fido2EncryptParams
-from nexa_lib import CONSONANT_MAP, VOWEL_MAP, italian_to_nexa
+from kryptogram.fido2 import Credential, CredentialStore, FakePrfProvider, Fido2EncryptParams
 
 ROOT = Path(__file__).resolve().parent.parent
-WORDLIST = ROOT / "kryptogram_wordlist.txt"
+WORDLIST = ROOT / "kryptogram" / "data" / "wordlist.txt"
 FAST = KDFParams(8192, 1, 1)
 PW = "passphrase-tools-test"
-CLI = str(ROOT / "nexa_cli_v2.py")
+CLI = str(ROOT / "kg_cli.py")
 
 
 # --------------------------------------------------------------------------------------
@@ -96,7 +96,7 @@ class _Cli:
 
     def __call__(self, *argv: str, stdin: str = "") -> tuple[int, str, str]:
         self.mp.setattr("sys.stdin", io.StringIO(stdin))
-        code = nexa_cli_v2.main(list(argv))
+        code = kg_cli.main(list(argv))
         out = self.capsys.readouterr()
         return code, out.out, out.err
 
@@ -155,7 +155,7 @@ def test_wordlist_is_pronounceable_cv_and_consistent_with_phonetics(words: list[
                 assert ch in vowels
     # ogni consonante usata ha un glifo distinto: due parole non possono apparire uguali nella vista a glifi
     assert len({CONSONANT_MAP[c] for c in used_cons}) == len(used_cons)
-    glyph_views = {italian_to_nexa(w, wrap_blocks=False) for w in words}
+    glyph_views = {italian_to_glyphs(w, wrap_blocks=False) for w in words}
     assert len(glyph_views) == len(words)
 
 
@@ -241,7 +241,7 @@ def test_passgen_cli(cli: _Cli) -> None:
     assert "91 bit" in err and "7 parole x 13 bit" in err
     code, out, err = cli("passgen", "--words", "3", "--show-glyphs")
     assert code == 0 and len(out.split()) == 3 and "39 bit" in err and "debole" in err
-    assert italian_to_nexa(out.strip(), wrap_blocks=False) in err and "NON fanno parte" in err
+    assert italian_to_glyphs(out.strip(), wrap_blocks=False) in err and "NON fanno parte" in err
     code, out, err = cli("passgen", "--min-bits", "100")
     assert code == 0 and len(out.split()) == 8 and "104 bit" in err
     code, out, err = cli("passgen", "--words", "5", "--min-bits", "100")
@@ -337,10 +337,10 @@ def corpus(tmp_path: Path, fast_legacy: None) -> Path:
     (d / "sub" / "webterminal.kg").write_bytes(b64u(make_nxs2(b"web", PW, web_flag=True)))
     (d / "sub" / "deep" / "v1.bin").write_bytes(make_nexa1(b"v1", PW))
     (d / "sub" / "deep" / "v1.txt").write_bytes(b64u(make_nexa1(b"v1", PW)))
-    (d / "glyphs.txt").write_text(italian_to_nexa("Andrea conferma l'appuntamento per domani alle 18:30."),
+    (d / "glyphs.txt").write_text(italian_to_glyphs("Andrea conferma l'appuntamento per domani alle 18:30."),
                                   encoding="utf-8")
     (d / "glyphs_key.txt").write_text(
-        italian_to_nexa("Il gatto dorme sul divano tutto il giorno", alphabet_key="chiave"), encoding="utf-8")
+        italian_to_glyphs("Il gatto dorme sul divano tutto il giorno", alphabet_key="chiave"), encoding="utf-8")
     (d / "note.txt").write_text("Appunti qualunque: la riunione e' alle 18, portare i documenti.", encoding="utf-8")
     (d / "random.bin").write_bytes(os.urandom(300))
     (d / "empty").write_bytes(b"")
@@ -585,7 +585,7 @@ def test_migrate_with_signature_and_profile(cli: _Cli, legacy_dir: Path, tmp_pat
 
 def test_migrate_with_fido2(cli: _Cli, legacy_dir: Path, cfg: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("KRYPTOGRAM_TEST_FAKE_FIDO2", "1")
-    provider = FakePrfProvider(nexa_cli_v2._FAKE_FIDO2_SEED)
+    provider = FakePrfProvider(kg_cli._FAKE_FIDO2_SEED)
     cred = provider.enroll("kryptogram.local", "principale")
     CredentialStore().add(cred)
     code, out, err = cli("migrate", str(legacy_dir / "sub" / "b.bin"), "--fido2", "--passphrase-stdin",
@@ -623,7 +623,7 @@ def test_migrate_real_legacy_kdf_via_subprocess(tmp_path: Path) -> None:
     """Parametri legacy reali (64 MiB), nessun monkeypatch: percorso completo come lo usa l'utente."""
     src = tmp_path / "vecchia.kg"
     src.write_bytes(b64u(make_nxs2(b"reale", PW)))
-    r = subprocess.run([sys.executable, CLI, "migrate", str(src), "--passphrase-stdin"], input=f"{PW}\n",
+    r = subprocess.run([sys.executable, "-m", "kryptogram", "migrate", str(src), "--passphrase-stdin"], input=f"{PW}\n",
                        capture_output=True, text=True, encoding="utf-8", cwd=ROOT, check=False,
                        env={**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1", "PYTHONIOENCODING": "utf-8"})
     assert r.returncode == 0, r.stdout + r.stderr
@@ -773,12 +773,12 @@ def test_fast_kdf_hook_still_wins_over_profile(cli: _Cli, cfg: Path, tmp_path: P
 # Segreti e integrazioni
 # --------------------------------------------------------------------------------------
 def test_vscode_extension_passes_stdin_flag() -> None:
-    js = (ROOT / "vscode_nexa_s" / "extension.js").read_text(encoding="utf-8")
+    js = (ROOT / "vscode-kryptogram" / "extension.js").read_text(encoding="utf-8")
     assert "'--passphrase-stdin'" in js and "stdio: ['pipe', 'pipe', 'pipe']" in js
 
 
 def test_no_secret_options_in_any_command_help() -> None:
-    parser = nexa_cli_v2.build_parser()
+    parser = kg_cli.build_parser()
     helptext = parser.format_help()
     sub = next(a for a in parser._actions if a.dest == "cmd")
     texts = [helptext] + [p.format_help() for p in sub.choices.values()]  # type: ignore[attr-defined]
@@ -793,6 +793,6 @@ def _iter_commands() -> Iterator[str]:
 
 @pytest.mark.parametrize("name", list(_iter_commands()))
 def test_new_commands_are_registered(name: str) -> None:
-    assert name in nexa_cli_v2._COMMANDS
-    assert nexa_cli_v2.build_parser().parse_args([name, *(["x"] if name in ("scan", "migrate") else []),
+    assert name in kg_cli._COMMANDS
+    assert kg_cli.build_parser().parse_args([name, *(["x"] if name in ("scan", "migrate") else []),
                                                    *(["--words", "1"] if name == "dice" else [])]).cmd == name

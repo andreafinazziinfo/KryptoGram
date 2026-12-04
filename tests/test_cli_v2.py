@@ -14,11 +14,11 @@ from typing import Any
 
 import pytest
 
-import nexa_cli_v2
-from nexa_lib import italian_to_nexa, nexa_to_italian
+import kryptogram.cli as kg_cli
+from kryptogram.alphabet import glyphs_to_italian, italian_to_glyphs
 
 ROOT = Path(__file__).resolve().parent.parent
-CLI = str(ROOT / "nexa_cli_v2.py")
+CLI = str(ROOT / "kg_cli.py")
 PW = "passphrase-cli-test"
 TEXT = "Andrea conferma l'appuntamento per domani alle 18:30."
 
@@ -35,7 +35,7 @@ def run(
     full_env = {**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1", "PYTHONIOENCODING": "utf-8"}
     full_env.pop("KRYPTOGRAM_ALPHABET_KEY", None)
     full_env.update(env or {})
-    return subprocess.run([sys.executable, CLI, *args], input=stdin, capture_output=True, text=True,
+    return subprocess.run([sys.executable, "-m", "kryptogram", *args], input=stdin, capture_output=True, text=True,
                           encoding="utf-8", env=full_env, cwd=ROOT, check=False)
 
 
@@ -183,60 +183,75 @@ def test_bad_key_files_clean_errors(tmp_path: Path, plain: Path) -> None:
         assert r.returncode != 0 and "Traceback" not in r.stderr
 
 
+def test_legacy_flag_is_deprecated_alias_of_glyphs(tmp_path: Path, plain: Path) -> None:
+    """``--nexa`` (nascosto) funziona come ``--glyphs`` ma avvisa su stderr; ``--glyphs`` non avvisa."""
+    e_old, e_new, o_old, o_new = (tmp_path / n for n in ("old.kg", "new.kg", "o_old.txt", "o_new.txt"))
+    r_old = enc(plain, e_old, "--nexa", "--no-lossless")
+    r_new = enc(plain, e_new, "--glyphs", "--no-lossless")
+    assert r_old.returncode == 0 and r_new.returncode == 0
+    assert "--nexa" in r_old.stderr and "--glyphs" in r_old.stderr and "deprecata" in r_old.stderr
+    assert "deprecata" not in r_new.stderr
+    assert dec(e_old, o_old).returncode == 0 and dec(e_new, o_new).returncode == 0
+    assert o_old.read_text(encoding="utf-8") == o_new.read_text(encoding="utf-8") == italian_to_glyphs(TEXT)
+    r = dec(e_old, tmp_path / "o3.txt", "--nexa")
+    assert r.returncode == 0 and "deprecata" in r.stderr
+    assert "--nexa" not in run("encrypt", "--help", stdin=None).stdout
+
+
 def test_lossless_default_and_no_lossless(tmp_path: Path, plain: Path) -> None:
-    glyphs = italian_to_nexa(TEXT)
+    glyphs = italian_to_glyphs(TEXT)
     e1, o1 = tmp_path / "e1.kg", tmp_path / "o1.txt"
-    assert enc(plain, e1, "--nexa").returncode == 0
+    assert enc(plain, e1, "--glyphs").returncode == 0
     assert dec(e1, o1).returncode == 0
     assert o1.read_text(encoding="utf-8") == TEXT  # lossless: testo originale esatto
 
     e2, o2, o3 = tmp_path / "e2.kg", tmp_path / "o2.txt", tmp_path / "o3.txt"
-    assert enc(plain, e2, "--nexa", "--no-lossless").returncode == 0
+    assert enc(plain, e2, "--glyphs", "--no-lossless").returncode == 0
     assert dec(e2, o2).returncode == 0
     assert o2.read_text(encoding="utf-8") == glyphs  # nessun testo originale nella busta
-    assert dec(e2, o3, "--nexa").returncode == 0
-    assert o3.read_text(encoding="utf-8") == nexa_to_italian(glyphs)
+    assert dec(e2, o3, "--glyphs").returncode == 0
+    assert o3.read_text(encoding="utf-8") == glyphs_to_italian(glyphs)
     assert o3.read_text(encoding="utf-8") != TEXT  # la traslitterazione e' lossy: per questo esiste --lossless
 
 
 def test_alphabet_key_sources_and_warning(tmp_path: Path, plain: Path) -> None:
     key = "chiave-alfabeto"
-    expected = nexa_to_italian(italian_to_nexa(TEXT, alphabet_key=key), alphabet_key=key)
+    expected = glyphs_to_italian(italian_to_glyphs(TEXT, alphabet_key=key), alphabet_key=key)
     keyfile = tmp_path / "ak.txt"
     keyfile.write_text(key + "\n", encoding="utf-8")
 
     # file
     e = tmp_path / "e.kg"
-    assert enc(plain, e, "--nexa", "--no-lossless", "--alphabet-key-file", str(keyfile)).returncode == 0
+    assert enc(plain, e, "--glyphs", "--no-lossless", "--alphabet-key-file", str(keyfile)).returncode == 0
     o = tmp_path / "o.txt"
-    r = dec(e, o, "--nexa", "--alphabet-key-file", str(keyfile))
+    r = dec(e, o, "--glyphs", "--alphabet-key-file", str(keyfile))
     assert r.returncode == 0 and o.read_text(encoding="utf-8") == expected and "Avviso" not in r.stderr
 
     # variabile d'ambiente
     o2 = tmp_path / "o2.txt"
-    assert dec(e, o2, "--nexa", "--force", env={"KRYPTOGRAM_ALPHABET_KEY": key}).returncode == 0
+    assert dec(e, o2, "--glyphs", "--force", env={"KRYPTOGRAM_ALPHABET_KEY": key}).returncode == 0
     assert o2.read_text(encoding="utf-8") == expected
 
     # prompt (da stdin non interattivo: seconda riga)
     o3 = tmp_path / "o3.txt"
-    r = dec(e, o3, "--nexa", "--alphabet-key-prompt", stdin=f"{PW}\n{key}\n")
+    r = dec(e, o3, "--glyphs", "--alphabet-key-prompt", stdin=f"{PW}\n{key}\n")
     assert r.returncode == 0 and o3.read_text(encoding="utf-8") == expected
 
     # flag diretto: funziona ma avvisa su stderr
     o4 = tmp_path / "o4.txt"
-    r = dec(e, o4, "--nexa", "--alphabet-key", key)
+    r = dec(e, o4, "--glyphs", "--alphabet-key", key)
     assert r.returncode == 0 and o4.read_text(encoding="utf-8") == expected
     assert "history" in r.stderr
 
     # chiave sbagliata -> testo diverso (offuscamento, non cifratura)
     o5 = tmp_path / "o5.txt"
-    assert dec(e, o5, "--nexa", "--alphabet-key", "altra").returncode == 0
+    assert dec(e, o5, "--glyphs", "--alphabet-key", "altra").returncode == 0
     assert o5.read_text(encoding="utf-8") != expected
 
 
 def test_transliterate_command_and_key_warning() -> None:
     r = run("transliterate", "--text", "ciao", stdin=None)
-    assert r.returncode == 0 and r.stdout.strip() == italian_to_nexa("ciao")
+    assert r.returncode == 0 and r.stdout.strip() == italian_to_glyphs("ciao")
     r = run("transliterate", "--text", "ciao", "--alphabet-key", "k", stdin=None)
     assert r.returncode == 0 and "history" in r.stderr
 
@@ -329,12 +344,12 @@ def test_interactive_encrypt_asks_confirmation_twice(
 ) -> None:
     interactive.answers += [PW, PW]
     out = tmp_path / "e.kg"
-    assert nexa_cli_v2.main(["encrypt", "--in", str(plain), "--out", str(out)]) == 0
+    assert kg_cli.main(["encrypt", "--in", str(plain), "--out", str(out)]) == 0
     assert len(interactive.prompts) == 2 and "Conferma" in interactive.prompts[1]
     assert out.exists()
     interactive.prompts.clear()  # decifratura: una sola richiesta
     interactive.answers.append(PW)
-    assert nexa_cli_v2.main(["decrypt", "--in", str(out), "--out", str(tmp_path / "o.txt")]) == 0
+    assert kg_cli.main(["decrypt", "--in", str(out), "--out", str(tmp_path / "o.txt")]) == 0
     assert len(interactive.prompts) == 1
     assert (tmp_path / "o.txt").read_text(encoding="utf-8") == TEXT
     capsys.readouterr()
@@ -345,7 +360,7 @@ def test_interactive_encrypt_mismatch_refused(
 ) -> None:
     interactive.answers += [PW, PW + "x"]
     out = tmp_path / "e.kg"
-    assert nexa_cli_v2.main(["encrypt", "--in", str(plain), "--out", str(out)]) == 1
+    assert kg_cli.main(["encrypt", "--in", str(plain), "--out", str(out)]) == 1
     assert "non coincidono" in capsys.readouterr().err and not out.exists()
 
 

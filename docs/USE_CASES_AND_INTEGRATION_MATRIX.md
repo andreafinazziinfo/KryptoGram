@@ -29,14 +29,14 @@ Non utile per: segretezza contro un avversario motivato, OCR/crawler/LLM, cold s
 | File e note personali | Cifrare documenti prima di caricarli su cloud | `kryptogram encrypt/decrypt` | Passphrase lunga e casuale; backup della passphrase |
 | Scambio file su canali non sicuri | Inviare una busta NXS3 (Base64url) via email/chat | CLI o Web Terminal | La passphrase va scambiata su un canale separato; nessuna forward secrecy |
 | Integrità e provenienza | Verificare che una busta provenga da una chiave nota | `keygen`, `--sign-key`, `--verify-key`, `--require-signature` | Le firme Ed25519 non sono post-quantum; custodire la chiave privata |
-| Editor (VS Code) | Cifrare/decifrare selezioni | Estensione `vscode_nexa_s` (usa la CLI installata) | Testo in chiaro transita brevemente in un temp privato |
-| Obsidian | Visualizzare glifi e conservare buste NXS3 | Plugin `obsidian_nexa_s` | Il plugin non cifra né decifra |
+| Editor (VS Code) | Cifrare/decifrare selezioni | Estensione `vscode-kryptogram` (usa la CLI installata) | Testo in chiaro transita brevemente in un temp privato |
+| Obsidian | Visualizzare glifi e conservare buste NXS3 | Plugin `obsidian-kryptogram` | Il plugin non cifra né decifra |
 | Cold storage fisico | Se serve segretezza, incidere/stampare una **busta NXS3** o usare metodi dedicati (es. BIP-39 con passphrase, Shamir) | CLI | **Non** affidare seed phrase ai soli glifi |
 | Backup a lungo termine | Archiviare buste NXS3 insieme alla specifica | `docs/spec-nxs3.md` | Conservare anche i vettori di test e la versione del software |
 
 ## Integrazione con CycleLab Terminal
 
-`cyclelab_bridge.py` è un connettore sperimentale per il progetto CycleLab dell'autore: cifra pacchetti di dati (ad es. modelli o
+`kryptogram/cyclelab.py` è un connettore sperimentale per il progetto CycleLab dell'autore: cifra pacchetti di dati (ad es. modelli o
 configurazioni) con NXS3 e li carica in memoria al momento dell'uso.
 
 - Cifratura at-rest di file con la stessa busta NXS3 (passphrase + Argon2id).
