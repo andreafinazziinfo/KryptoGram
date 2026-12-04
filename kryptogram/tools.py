@@ -31,7 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import alphabet
+from . import alphabet, pq
+from . import v4 as kryptogram_v4
 from .crypto import (
     FLAG_FIDO2,
     FLAG_SIGNED,
@@ -59,6 +60,7 @@ from .fido2 import Fido2EncryptParams, PrfProvider, config_dir
 SCAN_READ_LIMIT = 64 * 1024
 RISK_OK, RISK_MIGRATE, RISK_EXPOSED = "ok", "migrare", "esposto"
 
+KIND_KRG4 = "KRG4"
 KIND_NXS3 = "NXS3"
 KIND_NXS2 = "NXS2"
 KIND_NXS2_WEB = "NXS2-WEB"
@@ -67,6 +69,7 @@ KIND_GLYPH = "GLIFI"
 KIND_UNKNOWN = "SCONOSCIUTO"
 KIND_ERROR = "ILLEGGIBILE"
 MIGRATABLE_KINDS = frozenset({KIND_NXS2, KIND_NEXA1})
+MIGRATABLE_TO_V4 = MIGRATABLE_KINDS | {KIND_NXS3}  # con --to v4 anche NXS3 si converte in KRG4
 
 WORDLIST_FILENAME = "wordlist.txt"
 WORDLIST_SIZE = 8192
@@ -105,12 +108,16 @@ class ScanEntry:
     signed: bool | None = None
     fido2: bool | None = None
     kdf: dict[str, int] | None = None
+    chunk_size: int | None = None  # solo KRG4
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "path": self.path, "size": self.size, "kind": self.kind, "container": self.container,
             "risk": self.risk, "signed": self.signed, "fido2": self.fido2, "kdf": self.kdf, "note": self.note,
         }
+        if self.chunk_size is not None:
+            out["chunk_size"] = self.chunk_size
+        return out
 
 
 @functools.lru_cache(maxsize=1)
@@ -127,6 +134,8 @@ def _glyph_chars() -> frozenset[str]:
 
 def _classify_binary(data: bytes, container: str, size: int) -> ScanEntry | None:
     """Classifica una busta (gia' decodificata) dai soli primi byte. ``None`` se il magic non e' noto."""
+    if data.startswith(kryptogram_v4.MAGIC_KRG4):
+        return _classify_krg4(data, container, size)
     if data.startswith(MAGIC_NXS3):
         return _classify_nxs3(data, container, size)
     if data.startswith(MAGIC_NXS2):
@@ -151,7 +160,7 @@ def _classify_nxs3(data: bytes, container: str, size: int) -> ScanEntry:
     signed, fido2 = bool(flags & FLAG_SIGNED), bool(flags & FLAG_FIDO2)
     notes = [f"Argon2id m={m_cost // 1024} MiB t={t_cost} p={par}"]
     if signed:
-        notes.append("firmata Ed25519")
+        notes.append(f"firmata Ed25519 ({pq.SignatureStrength.LEGACY_ED25519.message})")
     if fido2:
         slot_off = 56 + (32 if signed else 0)
         notes.append(f"FIDO2 ({data[slot_off]} slot)" if len(data) > slot_off else "FIDO2")
@@ -159,6 +168,46 @@ def _classify_nxs3(data: bytes, container: str, size: int) -> ScanEntry:
         notes.append("ATTENZIONE: KDF sotto il profilo mobile (64 MiB)")
     return ScanEntry("", size, KIND_NXS3, container, RISK_OK, "; ".join(notes), signed, fido2,
                      {"m_cost_kib": m_cost, "t_cost": t_cost, "parallelism": par})
+
+
+def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
+    """KRG4: valida intestazione, TLV e (per il binario) la coerenza della dimensione. Nessuna crittografia."""
+
+    def bad(why: str) -> ScanEntry:
+        return ScanEntry("", size, KIND_KRG4, container, None, f"intestazione KRG4 non valida: {why}")
+
+    try:
+        flags, params, _salt, chunk_size, ext_len = kryptogram_v4._parse_fixed_header(data)
+    except ValueError as exc:
+        return bad(str(exc))
+    signed, fido2 = bool(flags & kryptogram_v4.FLAG_SIGNED), bool(flags & kryptogram_v4.FLAG_FIDO2)
+    notes = [f"Argon2id m={params.m_cost_kib // 1024} MiB t={params.t_cost} p={params.parallelism}",
+             f"blocchi da {chunk_size // 1024} KiB"]
+    n_slots: int | None = None
+    try:
+        info = kryptogram_v4.inspect_header(data)
+    except RuntimeError:  # backend PQ assente: la chiave del firmatario non e' validabile, il resto si'
+        info = None
+    except ValueError as exc:
+        if kryptogram_v4.FIXED_HEADER_LEN + ext_len <= len(data):
+            return bad(str(exc))
+        info = None  # estensioni oltre i primi 64 KiB letti
+    if info is not None:
+        n_slots = len(info.slots)
+        if container == "raw":
+            try:
+                kryptogram_v4.stream_layout(info, size)
+            except ValueError as exc:
+                return bad(str(exc))
+    if signed:
+        notes.append(pq.SignatureStrength.HYBRID_PQ.message)
+    if fido2:
+        notes.append(f"FIDO2 ({n_slots} slot)" if n_slots is not None else "FIDO2")
+    if params.m_cost_kib < KDF_PARAMS[KDFProfile.MOBILE_TERMINAL].m_cost_kib:
+        notes.append("ATTENZIONE: KDF sotto il profilo mobile (64 MiB)")
+    return ScanEntry("", size, KIND_KRG4, container, RISK_OK, "; ".join(notes), signed, fido2,
+                     {"m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism},
+                     chunk_size)
 
 
 def _classify_nxs2(data: bytes, container: str, size: int) -> ScanEntry:
@@ -175,15 +224,24 @@ def _classify_nxs2(data: bytes, container: str, size: int) -> ScanEntry:
                      "NXS2 legacy (Python, header non autenticato): migrare a NXS3", bool(flags & 2))
 
 
-def _decode_text_envelope(head: bytes) -> tuple[bytes, str] | None:
-    """Se ``head`` e' Base64/Base64url (testo), restituisce ``(byte_decodificati, "base64"|"base64url")``."""
+def _decode_text_envelope(head: bytes, complete: bool = False) -> tuple[bytes, str] | None:
+    """Se ``head`` e' Base64/Base64url (testo), restituisce ``(byte_decodificati, "base64"|"base64url")``.
+
+    ``complete=False`` (scan): ``head`` e' solo l'inizio del file, l'ultimo gruppo incompleto si scarta.
+    ``complete=True``: ``head`` e' tutto il file, il gruppo finale si completa con il padding mancante.
+    """
     text = b"".join(head.split()).rstrip(b"=")
     if len(text) < 8 or not re.fullmatch(rb"[A-Za-z0-9+/_-]+", text):
         return None
     std, url = (b"+" in text or b"/" in text), (b"-" in text or b"_" in text)
     if std and url:
         return None
-    text = text[: len(text) - len(text) % 4]
+    if complete:
+        if len(text) % 4 == 1:
+            return None
+        text += b"=" * (-len(text) % 4)
+    else:
+        text = text[: len(text) - len(text) % 4]
     try:
         raw = base64.b64decode(text, validate=True) if std else base64.urlsafe_b64decode(text)
     except (binascii.Error, ValueError):
@@ -270,9 +328,9 @@ class MigrationError(ValueError):
 
 def decode_text_or_raw(raw: bytes) -> tuple[bytes, str]:
     """Busta binaria o testo Base64/Base64url -> ``(byte busta, contenitore)``. ``ValueError`` se non riconoscibile."""
-    if raw.startswith((MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY)):
+    if raw.startswith((MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY, kryptogram_v4.MAGIC_KRG4)):
         return raw, "raw"
-    decoded = _decode_text_envelope(raw)
+    decoded = _decode_text_envelope(raw, complete=True)
     if decoded is None:
         raise ToolError("formato busta non riconosciuto")
     return decoded[0], decoded[1]
@@ -304,11 +362,46 @@ def migrate_envelope(
     return new
 
 
-def migrated_name(src: Path, out_dir: Path | None, root: Path | None) -> Path:
-    """``<nome>.nxs3`` accanto all'originale o in ``out_dir`` (struttura relativa a ``root`` se e' una cartella)."""
-    name = src.with_suffix(".nxs3")
+def migrate_to_v4(
+    envelope: bytes,
+    passphrase: str,
+    *,
+    kdf_params: KDFParams | None = None,
+    profile: KDFProfile = KDFProfile.DESKTOP_VAULT,
+    min_pad: int = 4096,
+    chunk_size: int = kryptogram_v4.CHUNK_DEFAULT,
+    signing_key: pq.CompositeSecretKey | None = None,
+    fido2: Fido2EncryptParams | None = None,
+    prf_provider: PrfProvider | None = None,
+) -> bytes:
+    """Converte una busta legacy o NXS3 in KRG4 e verifica che payload e testo originale coincidano byte per byte.
+
+    ``prf_provider`` apre le sorgenti NXS3 con slot FIDO2 (e verifica le nuove buste con slot). Il file sorgente e'
+    in memoria (come per la migrazione verso NXS3): il limite pratico e' la RAM.
+    """
+    if envelope.startswith(kryptogram_v4.MAGIC_KRG4):
+        raise MigrationError("la busta e' gia' KRG4")
+    if not envelope.startswith((MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY)):
+        raise MigrationError("non e' una busta NXS3 o legacy NXS2/NEXA1")
+    old = unpack_envelope(envelope, passphrase, prf_provider=prf_provider)
+    orig = old.metadata.get("orig")
+    orig_text = orig if isinstance(orig, str) else None
+    new = kryptogram_v4.pack_krg4(
+        old.payload, passphrase, profile=profile, kdf_params=kdf_params, min_pad=min_pad, chunk_size=chunk_size,
+        lossless_orig_text=orig_text, fido2=fido2, signing_key=signing_key,
+    )
+    expected = signing_key.public_key() if signing_key is not None else None
+    check = kryptogram_v4.unpack_krg4(new, passphrase, expected_signer=expected, prf_provider=prf_provider)
+    if check.payload != old.payload or check.metadata.get("orig") != orig_text:
+        raise MigrationError("verifica fallita: il contenuto ricifrato non coincide con l'originale")
+    return new
+
+
+def migrated_name(src: Path, out_dir: Path | None, root: Path | None, suffix: str = ".nxs3") -> Path:
+    """``<nome>.nxs3`` (o ``suffix``) accanto all'originale o in ``out_dir`` (struttura relativa a ``root``)."""
+    name = src.with_suffix(suffix)
     if name == src:
-        name = src.with_name(src.name + ".nxs3")
+        name = src.with_name(src.name + suffix)
     if out_dir is None:
         return name
     return out_dir / (name.relative_to(root) if root is not None else Path(name.name))

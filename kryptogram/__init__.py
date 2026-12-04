@@ -1,8 +1,9 @@
-"""KryptoGram - cifratura a passphrase NXS3 e conlang fonetico a glifi.
+"""KryptoGram - cifratura a passphrase NXS3 (e KRG4, anteprima) e conlang fonetico a glifi.
 (dal greco: Kryptos = Nascosto, Gramma = Scrittura)
 
 Entrypoint del pacchetto:
 - API crittografiche NXS3 (Argon2id + XChaCha20-Poly1305, firme Ed25519 opzionali)
+- Formato KRG4 (anteprima, ``docs/spec-krg4.md``): streaming a blocchi, padding Padme, firma ibrida post-quantum
 - Motore di traslitterazione fonetica (notazione visiva/offuscamento, NON cifratura)
 - Secondo fattore FIDO2 / YubiKey opzionale (`kryptogram fido2 ...`, `pip install kryptogram[yubikey]`)
 - CLI unificata (`kryptogram encrypt|decrypt|keygen|fido2|transliterate`)
@@ -60,6 +61,16 @@ from .fido2 import (
     PrfProvider,
     YubikeyPrfProvider,
 )
+from .v4 import (
+    MAGIC_KRG4,
+    V4Result,
+    decrypt_file,
+    decrypt_stream,
+    encrypt_file,
+    encrypt_stream,
+    pack_krg4,
+    unpack_krg4,
+)
 
 __all__ = [
     "italian_to_glyphs",
@@ -105,6 +116,14 @@ __all__ = [
     "BLAKE3_AVAILABLE",
     "MAGIC_NXS3",
     "MAGIC_NXS2",
+    "MAGIC_KRG4",  # KRG4: anteprima (docs/spec-krg4.md)
+    "V4Result",
+    "pack_krg4",
+    "unpack_krg4",
+    "encrypt_stream",
+    "decrypt_stream",
+    "encrypt_file",
+    "decrypt_file",
     "main",
 ]
 

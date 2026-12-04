@@ -105,6 +105,7 @@ jobs:
       - run: pip install -e .[dev]
       # I vettori in tests/vectors/nxs3_vectors.json devono essere riproducibili da Python...
       - run: python tests/vectors/generate_vectors.py --check
+      - run: python tests/vectors/make_krg4_vectors.py --check
       - run: python tests/vectors/make_sigil_vectors.py --check
       - run: python scripts/make_wordlist.py --check
       - run: pytest -q -k vectors
