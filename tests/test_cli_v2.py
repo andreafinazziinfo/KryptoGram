@@ -262,11 +262,14 @@ def test_pq_flag_is_unsupported(tmp_path: Path, plain: Path) -> None:
     assert "--pq" not in run("encrypt", "--help", stdin=None).stdout
 
 
-def test_pad_validation_and_help_has_no_pq_claims(tmp_path: Path, plain: Path) -> None:
+def test_pad_validation_and_help_has_no_false_claims(tmp_path: Path, plain: Path) -> None:
     r = enc(plain, tmp_path / "e.kg", "--pad", "1000")
     assert r.returncode != 0 and "Traceback" not in r.stderr
     helptext = run("--help", stdin=None).stdout.lower()
-    assert "post-quantum" not in helptext and "26!" not in helptext
+    assert "26!" not in helptext
+    # il post-quantum esiste solo in KRG4 (anteprima): NXS3 non lo dichiara mai
+    enc_help = run("encrypt", "--help", stdin=None).stdout.lower()
+    assert "anteprima" in enc_help and "post-quantum" in " ".join(enc_help.split())
 
 
 def test_fast_kdf_hook_warns(tmp_path: Path, plain: Path) -> None:
