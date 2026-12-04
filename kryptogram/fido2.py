@@ -25,6 +25,7 @@ import hmac
 import importlib
 import json
 import os
+import re
 import sys
 import tempfile
 from abc import ABC, abstractmethod
@@ -99,6 +100,107 @@ def _now_iso() -> str:
 def _check_rp_id(rp_id: str) -> None:
     if not 1 <= len(rp_id) <= 253 or not rp_id.isascii():
         raise Fido2Error("rp_id non valido (1..253 caratteri ASCII)")
+
+
+# --------------------------------------------------------------------------------------
+# Descrittore di credenziale registrata dal browser (import / export)
+# --------------------------------------------------------------------------------------
+DESCRIPTOR_VERSION = 1
+DESCRIPTOR_MAX_BYTES = 8192
+MAX_NAME_LEN = 64
+MAX_CRED_ID_LEN = 1023
+_DESCRIPTOR_KEYS = ("version", "name", "rp_id", "cred_id", "created")
+_LABEL_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+_B64U_RE = re.compile(r"[A-Za-z0-9_-]+")
+_CREATED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def validate_hostname_rp_id(rp_id: Any) -> str:
+    """Valida un ``rp_id`` di una credenziale importata: hostname minuscolo, senza schema/porta/percorso/IP."""
+    if not isinstance(rp_id, str) or not 1 <= len(rp_id) <= 253 or not rp_id.isascii():
+        raise Fido2Error("rp_id non valido (1..253 caratteri ASCII)")
+    if rp_id != rp_id.lower():
+        raise Fido2Error("rp_id non valido: deve essere minuscolo")
+    if any(ch in rp_id for ch in ":/?#@[] \\"):
+        raise Fido2Error("rp_id non valido: niente schema, porta, percorso o indirizzi IP (solo il nome dell'host)")
+    labels = rp_id.split(".")
+    if not all(_LABEL_RE.fullmatch(label) for label in labels):
+        raise Fido2Error("rp_id non valido: ammesse solo lettere, cifre, trattini e punti (nome host)")
+    if labels[-1].isdigit():
+        raise Fido2Error("rp_id non valido: gli indirizzi IP non sono ammessi come rp_id WebAuthn")
+    return rp_id
+
+
+def validate_credential_name(name: Any) -> str:
+    """Nome credenziale: stringa non vuota, al massimo 64 caratteri, senza caratteri di controllo."""
+    if not isinstance(name, str) or not 1 <= len(name) <= MAX_NAME_LEN or not name.isprintable():
+        raise Fido2Error(f"nome non valido (1..{MAX_NAME_LEN} caratteri stampabili)")
+    return name
+
+
+def credential_descriptor(cred: Credential) -> str:
+    """Descrittore JSON (stesso formato esportato dal browser): 2 spazi di indentazione e a capo finale."""
+    payload = {
+        "version": DESCRIPTOR_VERSION,
+        "name": cred.name,
+        "rp_id": cred.rp_id,
+        "cred_id": b64u_encode(cred.cred_id),
+        "created": cred.created,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def parse_credential_descriptor(text: str, name_override: str | None = None) -> Credential:
+    """Valida in modo rigoroso un descrittore JSON e restituisce la :class:`Credential`.
+
+    Solleva :class:`Fido2Error` (messaggio italiano, senza dati segreti) per ogni campo non valido.
+    """
+    if len(text.encode("utf-8", "replace")) > DESCRIPTOR_MAX_BYTES:
+        raise Fido2Error("descrittore troppo grande")
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise Fido2Error("descrittore non valido: JSON non leggibile") from exc
+    if not isinstance(data, dict):
+        raise Fido2Error("descrittore non valido: atteso un oggetto JSON")
+    version = data.get("version")
+    if type(version) is not int or version != DESCRIPTOR_VERSION:
+        raise Fido2Error(f"versione del descrittore non supportata (attesa {DESCRIPTOR_VERSION})")
+    if set(data) != set(_DESCRIPTOR_KEYS):
+        raise Fido2Error("descrittore non valido: campi mancanti o sconosciuti "
+                         f"(attesi: {', '.join(_DESCRIPTOR_KEYS)})")
+    name = validate_credential_name(name_override if name_override is not None else data["name"])
+    rp_id = validate_hostname_rp_id(data["rp_id"])
+    cid_text, created = data["cred_id"], data["created"]
+    if not isinstance(cid_text, str) or not _B64U_RE.fullmatch(cid_text):
+        raise Fido2Error("cred_id non valido: atteso Base64url senza padding")
+    try:
+        cred_id = b64u_decode(cid_text)
+    except ValueError as exc:
+        raise Fido2Error("cred_id non valido: Base64url non decodificabile") from exc
+    if b64u_encode(cred_id) != cid_text:
+        raise Fido2Error("cred_id non valido: Base64url non canonico")
+    if not 1 <= len(cred_id) <= MAX_CRED_ID_LEN:
+        raise Fido2Error(f"cred_id non valido: lunghezza 1..{MAX_CRED_ID_LEN} byte")
+    if not isinstance(created, str) or not _CREATED_RE.fullmatch(created):
+        raise Fido2Error("created non valido: atteso formato AAAA-MM-GGThh:mm:ssZ (UTC)")
+    try:
+        datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError as exc:
+        raise Fido2Error("created non valido: data o ora inesistente") from exc
+    return Credential(rp_id, cred_id, name, created)
+
+
+def origin_for_rp_id(rp_id: str) -> str:
+    """Origine usata nei client data della CLI per una credenziale con questo ``rp_id``.
+
+    ``https://<rp_id>``; ``localhost`` (e ``*.localhost``) usano ``http://`` perche' python-fido2 e l'API WebAuthn
+    di Windows accettano origini non-https solo per localhost. Nessuna porta: l'origine non e' mai vista
+    dall'autenticatore (vedi docs/spec-nxs3-fido2.md, "Credenziali registrate dal browser").
+    """
+    if rp_id == "localhost" or rp_id.endswith(".localhost"):
+        return f"http://{rp_id}"
+    return f"https://{rp_id}"
 
 
 class PrfProvider(ABC):
@@ -276,7 +378,7 @@ class YubikeyPrfProvider(PrfProvider):
     @staticmethod
     def _collector(rp_id: str) -> Any:
         client_mod = importlib.import_module("fido2.client")
-        return client_mod.DefaultClientDataCollector(f"https://{rp_id}")
+        return client_mod.DefaultClientDataCollector(origin_for_rp_id(rp_id))
 
     def _make_windows_client(self, rp_id: str) -> Any:
         win = importlib.import_module("fido2.client.windows")

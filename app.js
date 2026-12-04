@@ -6,8 +6,12 @@
  * - Phonetic Transliteration Engine (Italiano <-> Glifi KryptoGram)
  * - Keyed alphabet permutation (sostituzione monoalfabetica: OFFUSCAMENTO VISIVO, non cifratura)
  * - Tactile Virtual Glyph Keyboard
- * - Vault NXS3 (web/nxs3.js): Argon2id + XChaCha20-Poly1305, firma Ed25519 opzionale
+ * - Vault NXS3 (web/nxs3.js): Argon2id + XChaCha20-Poly1305; firme Ed25519 solo VERIFICATE (mai create nel browser)
  *   (docs/spec-nxs3.md). Nessuna componente post-quantum.
+ * - Argon2id in un Web Worker (web/kdf-worker.js, web/kdf-client.js): l'interfaccia non si blocca.
+ * - YubiKey / FIDO2 (docs/spec-nxs3-fido2.md): decifratura di buste con secondo fattore via WebAuthn PRF
+ *   e registrazione di una credenziale per questo sito (la cifratura con YubiKey e' solo CLI).
+ * - Etichette di robustezza della firma (web/siglabels.js): solo stato in sola verifica.
  * - Padding a bucket & Base64url
  * - Web Audio API Synthesizer Feedback
  * - Canonical Hex Dump & Byte Inspector
@@ -205,7 +209,7 @@
   /* ==========================================================================
      3. MOTORE DI TRASLITTERAZIONE FONETICA KRYPTOGRAM
      ========================================================================== */
-  function transliterateItalianToNexa(text, wrapBlocks = true, dynamicTable = null) {
+  function transliterateItalianToGlifi(text, wrapBlocks = true, dynamicTable = null) {
     if (!text) return { result: '', breakdown: [] };
     const clean = text.normalize('NFC');
     const output = [];
@@ -382,22 +386,22 @@
     return { result, breakdown };
   }
 
-  function transliterateNexaToItalian(nexaText, dynamicTable = null) {
-    if (!nexaText) return '';
+  function transliterateGlifiToItalian(glifiText, dynamicTable = null) {
+    if (!glifiText) return '';
     const output = [];
-    const n = nexaText.length;
+    const n = glifiText.length;
     let i = 0;
 
     const revMap = (dynamicTable && dynamicTable.rev) ? dynamicTable.rev : REVERSE_GLYPH_MAP;
 
     while (i < n) {
-      const char = nexaText[i];
+      const char = glifiText[i];
 
       // Blocco numerico ⟪...⟫
       if (char === '⟪') {
-        const end = nexaText.indexOf('⟫', i);
+        const end = glifiText.indexOf('⟫', i);
         if (end !== -1) {
-          output.push(nexaText.slice(i + 1, end));
+          output.push(glifiText.slice(i + 1, end));
           i = end + 1;
           continue;
         }
@@ -422,7 +426,7 @@
     return output.join('').replace(/\s+/g, ' ').trim();
   }
 
-  function validateNexaSyntax(text) {
+  function validateGlifiSyntax(text) {
     const stack = [];
     for (let idx = 0; idx < text.length; idx++) {
       const c = text[idx];
@@ -477,8 +481,6 @@
     return {
       envelopeBytes: res.envelope,
       b64url: res.b64url,
-      isSigned: res.info.signed,
-      signerPk: res.info.signerPk,
       kdf: res.info.kdf,
       profile: res.info.profile,
       hasOrig: typeof res.info.meta.orig === 'string',
@@ -490,6 +492,7 @@
 
   async function nxs3Decrypt(envelopeBytes, passphrase, policy) {
     await NXS3.ready();
+    // Magic dei formati LEGACY (solo riconoscimento per un errore chiaro): NXS2 e NEXA1.
     if (startsWithAscii(envelopeBytes, 'NXS2') || startsWithAscii(envelopeBytes, 'NEXA1')) {
       throw new Error('Formato legacy (NXS2/NEXA1) non supportato dal Web Terminal: il vecchio formato web non era compatibile con Python. Usa la CLI Python per la migrazione.');
     }
@@ -507,7 +510,166 @@
       signerPk: res.signerPk,
       meta: res.meta,
       kdf: res.kdf,
+      fido2: !!res.fido2,
+      credId: res.credId || null,
     };
+  }
+
+  /* ==========================================================================
+     4.1 WEBAUTHN / YUBIKEY (PRF): docs/spec-nxs3-fido2.md
+     Il Web Terminal DECIFRA buste FIDO2 e registra credenziali; non cifra mai con YubiKey (solo CLI).
+     ========================================================================== */
+  class Fido2UiError extends Error {
+    constructor(code, message) {
+      super(message);
+      this.name = 'Fido2UiError';
+      this.code = code;
+    }
+  }
+
+  const getRpId = () => (window.location && window.location.hostname) || '';
+  const isIpHost = (h) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.includes(':');
+  const bytesEqual = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const asBytes = (x) => Uint8Array.from(ArrayBuffer.isView(x) ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength) : new Uint8Array(x));
+  const randomBytes = (n) => { const b = new Uint8Array(n); window.crypto.getRandomValues(b); return b; };
+  const WEBAUTHN_TIMEOUT_MS = 120000;
+
+  /** Controlla contesto sicuro e API WebAuthn; solleva Fido2UiError con messaggio italiano chiaro. */
+  function assertWebAuthnAvailable() {
+    const host = getRpId();
+    if (!window.isSecureContext || !host) {
+      throw new Fido2UiError('insecure', 'WebAuthn (YubiKey) richiede un contesto sicuro: apri la pagina da https:// oppure da http://localhost (non da file://). L\'rp_id della credenziale è il nome host della pagina.');
+    }
+    if (isIpHost(host)) {
+      throw new Fido2UiError('insecure', `WebAuthn non accetta un indirizzo IP (${host}) come rp_id: usa un nome host, ad esempio http://localhost.`);
+    }
+    if (!navigator.credentials || typeof navigator.credentials.get !== 'function' || typeof window.PublicKeyCredential === 'undefined') {
+      throw new Fido2UiError('unsupported', 'Questo browser non supporta WebAuthn (navigator.credentials): usa una versione recente di Chrome o Edge (Windows 11) o Chrome su Android.');
+    }
+    return host;
+  }
+
+  function mapWebAuthnError(err, host) {
+    if (err instanceof Fido2UiError) return err;
+    const name = err && err.name;
+    if (name === 'NotAllowedError') {
+      return new Fido2UiError('cancelled', 'Operazione annullata o scaduta: PIN o tocco della chiavetta non completati, oppure la chiavetta collegata non contiene una credenziale di questa busta.');
+    }
+    if (name === 'SecurityError') {
+      return new Fido2UiError('insecure', `Il browser rifiuta l'rp_id "${host}": WebAuthn richiede https oppure http://localhost e un nome host valido (non un indirizzo IP).`);
+    }
+    if (name === 'NotSupportedError') {
+      return new Fido2UiError('unsupported', 'La chiavetta o il browser non supportano gli algoritmi o le estensioni richieste (serve una YubiKey 5 con PRF/hmac-secret).');
+    }
+    if (name === 'InvalidStateError') {
+      return new Fido2UiError('state', 'La chiavetta risulta già registrata per questo sito o è in uno stato non valido.');
+    }
+    if (name === 'AbortError') {
+      return new Fido2UiError('cancelled', 'Operazione interrotta.');
+    }
+    return new Fido2UiError('error', `Errore WebAuthn${name ? ' (' + name + ')' : ''}: ${(err && err.message) || err}`);
+  }
+
+  const PRF_UNSUPPORTED_MSG = 'Il browser o la chiavetta non supportano l\'estensione PRF (hmac-secret): servono Chrome/Edge recenti (116 o successivi) e una YubiKey 5 con firmware recente. Su Windows 11 il PIN della chiavetta deve essere impostato.';
+
+  /**
+   * Fornitore PRF reale (WebAuthn) per NXS3.decrypt(..., { prf }). Considera SOLO gli slot con rp_id === hostname.
+   * @param {(text:string)=>void} [onStage] aggiornamento testo di stato
+   */
+  function createWebAuthnPrf(onStage) {
+    return async function webauthnPrf(slots) {
+      const host = assertWebAuthnAvailable();
+      const mine = slots.filter((sl) => sl.rpId === host);
+      if (mine.length === 0) {
+        const others = [...new Set(slots.map((sl) => sl.rpId))].join(', ');
+        throw new Fido2UiError('no-slot', `Questa busta non ha nessuno slot YubiKey per questo sito (${host}); gli slot sono per: ${others}. Una credenziale funziona solo con il dominio con cui è stata creata: registra una credenziale per questo sito con "Registra YubiKey per questo sito" e fai aggiungere lo slot con la CLI, oppure apri questa pagina dal dominio degli slot.`);
+      }
+      if (onStage) onStage('Collega la YubiKey (USB o NFC), inserisci il PIN e tocca la chiavetta...');
+      const evalByCredential = {};
+      for (const sl of mine) evalByCredential[NXS3.toB64url(sl.credId)] = { first: sl.prfInput };
+      let assertion;
+      try {
+        assertion = await navigator.credentials.get({
+          publicKey: {
+            challenge: randomBytes(32),
+            rpId: host,
+            allowCredentials: mine.map((sl) => ({ type: 'public-key', id: sl.credId })),
+            userVerification: 'required',
+            timeout: WEBAUTHN_TIMEOUT_MS,
+            extensions: { prf: { evalByCredential } },
+          },
+        });
+      } catch (err) {
+        throw mapWebAuthnError(err, host);
+      }
+      if (!assertion) throw new Fido2UiError('cancelled', 'Operazione annullata.');
+      let ext = {};
+      try { ext = assertion.getClientExtensionResults() || {}; } catch (e) { ext = {}; }
+      const first = ext.prf && ext.prf.results && ext.prf.results.first;
+      if (!first) throw new Fido2UiError('prf-unsupported', PRF_UNSUPPORTED_MSG);
+      const prfOut = asBytes(first);
+      if (prfOut.length !== 32) throw new Fido2UiError('prf-unsupported', PRF_UNSUPPORTED_MSG);
+      const raw = asBytes(assertion.rawId);
+      const slot = mine.find((sl) => bytesEqual(sl.credId, raw));
+      if (!slot) throw new Fido2UiError('wrong-credential', 'La chiavetta ha risposto con una credenziale che non appartiene a questa busta.');
+      return { credId: slot.credId, rpId: slot.rpId, prfOut };
+    };
+  }
+
+  /** Registra una credenziale non discoverable con PRF per questo sito. Restituisce il descrittore (non segreto). */
+  async function enrollCredential(name) {
+    const host = assertWebAuthnAvailable();
+    if (typeof navigator.credentials.create !== 'function') {
+      throw new Fido2UiError('unsupported', 'Questo browser non supporta la creazione di credenziali WebAuthn.');
+    }
+    let cred;
+    try {
+      cred = await navigator.credentials.create({
+        publicKey: {
+          rp: { id: host, name: 'KryptoGram' },
+          user: { id: randomBytes(16), name, displayName: name },
+          challenge: randomBytes(32),
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -8 }],
+          authenticatorSelection: { residentKey: 'discouraged', requireResidentKey: false, userVerification: 'required' },
+          attestation: 'none',
+          timeout: WEBAUTHN_TIMEOUT_MS,
+          extensions: { prf: {} },
+        },
+      });
+    } catch (err) {
+      throw mapWebAuthnError(err, host);
+    }
+    if (!cred) throw new Fido2UiError('cancelled', 'Operazione annullata.');
+    let ext = {};
+    try { ext = cred.getClientExtensionResults() || {}; } catch (e) { ext = {}; }
+    if (!(ext.prf && ext.prf.enabled === true)) throw new Fido2UiError('prf-unsupported', PRF_UNSUPPORTED_MSG);
+    return {
+      version: 1,
+      name,
+      rp_id: host,
+      cred_id: NXS3.toB64url(asBytes(cred.rawId)),
+      created: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    };
+  }
+
+  /* ==========================================================================
+     4.2 ARGON2ID IN WEB WORKER (web/kdf-worker.js) e ETICHETTE DI FIRMA (web/siglabels.js)
+     ========================================================================== */
+  const SigLabels = window.SigLabels || {
+    describeSignature: () => ({ level: 'amber', cls: 'badge-amber', text: 'etichette di firma non caricate (web/siglabels.js)' }),
+  };
+
+  function setupKdfWorker(onNote) {
+    if (!NXS3 || !window.KdfClient) return null;
+    const client = window.KdfClient.createKdfClient({
+      workerFactory: typeof window.Worker === 'function' ? () => new window.Worker('web/kdf-worker.js') : null,
+      mainKdf: (password, salt, kdf) => window.hashwasm.argon2id({
+        password, salt, parallelism: kdf.p, iterations: kdf.t, memorySize: kdf.m, hashLength: 32, outputType: 'binary',
+      }),
+      onNote,
+    });
+    NXS3.setKdfProvider(client.derive);
+    return client;
   }
 
   /* ==========================================================================
@@ -604,16 +766,23 @@
     // Vault NXS3 Controls
     const vaultKdfProfileSelect = document.getElementById('vaultKdfProfileSelect');
     const vaultLosslessCheck = document.getElementById('vaultLosslessCheck');
-    const vaultSignCheck = document.getElementById('vaultSignCheck');
-    const genSigningKeyBtn = document.getElementById('genSigningKeyBtn');
-    const signKeyFingerprint = document.getElementById('signKeyFingerprint');
-    const signerPkOutput = document.getElementById('signerPkOutput');
     const expectedSignerInput = document.getElementById('expectedSignerInput');
     const requireSigCheck = document.getElementById('requireSigCheck');
 
+    // FIDO2 / YubiKey + nota KDF
+    const fido2EnrollBtn = document.getElementById('fido2EnrollBtn');
+    const fido2NameInput = document.getElementById('fido2NameInput');
+    const fido2Status = document.getElementById('fido2Status');
+    const fido2RpIdLabel = document.getElementById('fido2RpIdLabel');
+    const fido2DescriptorBox = document.getElementById('fido2DescriptorBox');
+    const fido2DescriptorOutput = document.getElementById('fido2DescriptorOutput');
+    const fido2DownloadBtn = document.getElementById('fido2DownloadBtn');
+    const fido2CopyBtn = document.getElementById('fido2CopyBtn');
+    const kdfNote = document.getElementById('kdfNote');
+
     // CycleLab Tactical Buttons
     const clFreezeMatassaBtn = document.getElementById('clFreezeMatassaBtn');
-    const clSignOrderBtn = document.getElementById('clSignOrderBtn');
+    const clOrderBtn = document.getElementById('clOrderBtn');
     const clMobileHudBtn = document.getElementById('clMobileHudBtn');
 
     // Inspector
@@ -629,10 +798,9 @@
     const quickPresetBtn = document.getElementById('quickPresetBtn');
     const launchCycleLabDemoBtn = document.getElementById('launchCycleLabDemoBtn');
 
-    let currentDirection = 'ITA_TO_NEXA'; // o 'NEXA_TO_ITA'
+    let currentDirection = 'ITA_TO_GLIFI'; // o 'GLIFI_TO_ITA'
     let currentEnvelopeBytes = null;
     let keyboardBufferText = '';
-    let signingKey = null; // { seed, publicKey } solo in memoria, mai persistita
 
     // Preset Data
     const PRESETS = {
@@ -679,13 +847,13 @@
         }
       }
 
-      if (currentDirection === 'ITA_TO_NEXA') {
+      if (currentDirection === 'ITA_TO_GLIFI') {
         const wrap = wrapBlocksCheck.checked;
-        const { result, breakdown } = transliterateItalianToNexa(raw, wrap, dynamicTable);
+        const { result, breakdown } = transliterateItalianToGlifi(raw, wrap, dynamicTable);
         outputGlyphs.value = result;
         outputGlyphCount.textContent = `${result.length} glifi`;
 
-        const isValid = validateNexaSyntax(result);
+        const isValid = validateGlifiSyntax(result);
         syntaxStatus.textContent = isValid ? 'VALIDA' : 'ATTENZIONE BLOCCHI';
         syntaxStatus.className = isValid ? 'text-emerald' : 'text-rose';
 
@@ -695,7 +863,7 @@
         // Render Breakdown
         renderPhoneticBreakdown(breakdown);
       } else {
-        const italianDecoded = transliterateNexaToItalian(raw, dynamicTable);
+        const italianDecoded = transliterateGlifiToItalian(raw, dynamicTable);
         outputGlyphs.value = italianDecoded;
         outputGlyphCount.textContent = `${italianDecoded.length} caratteri`;
         syntaxStatus.textContent = 'DECODIFICATO';
@@ -783,12 +951,12 @@
     // Inversione Direzione
     swapDirectionBtn.addEventListener('click', () => {
       audio.playClick(750, 0.05);
-      if (currentDirection === 'ITA_TO_NEXA') {
-        currentDirection = 'NEXA_TO_ITA';
+      if (currentDirection === 'ITA_TO_GLIFI') {
+        currentDirection = 'GLIFI_TO_ITA';
         swapLabel.textContent = 'GLIFI → ITA';
         inputText.placeholder = "Incolla o digita glifi KryptoGram (es: '⟦∧⋒∆⌿≋⊕⟧')...";
       } else {
-        currentDirection = 'ITA_TO_NEXA';
+        currentDirection = 'ITA_TO_GLIFI';
         swapLabel.textContent = 'ITA → GLIFI';
         inputText.placeholder = "Digita o incolla testo in italiano...";
       }
@@ -919,6 +1087,23 @@
     }
 
     const nextPaint = () => new Promise(r => setTimeout(r, 50));
+
+    // Argon2id in Web Worker: se il worker non parte, nota VISIBILE e KDF sul thread principale
+    const kdfClient = setupKdfWorker((text) => {
+      if (kdfNote) { kdfNote.textContent = text; kdfNote.hidden = false; }
+    });
+    if (kdfClient) kdfClient.start();
+
+    const kdfWhere = () => (kdfClient && kdfClient.mode === 'worker' ? ' in un Web Worker (la pagina resta reattiva)' : ' nel thread principale (la pagina può restare ferma)');
+
+    /** Mostra stato + secondi trascorsi finche' non viene fermato. Restituisce la funzione di stop. */
+    function startProgress(getText) {
+      const t0 = Date.now();
+      const render = () => setStatus('text-amber', document.createTextNode(`${getText()}... ${Math.floor((Date.now() - t0) / 1000)} s`));
+      render();
+      const id = setInterval(render, 500);
+      return () => clearInterval(id);
+    }
     const toHexStr = (b) => NXS3.toHex(b);
 
     function describeKdfWork(kdf) {
@@ -930,40 +1115,6 @@
         return 'Memoria insufficiente per il profilo KDF scelto: prova il profilo "mobile".';
       }
       return err && err.message ? err.message : String(err);
-    }
-
-    function updateSigningKeyUi() {
-      if (!signingKey) {
-        signerPkOutput.value = '';
-        signKeyFingerprint.textContent = 'Nessuna chiave di firma in sessione.';
-        return;
-      }
-      signerPkOutput.value = toHexStr(signingKey.publicKey);
-      signKeyFingerprint.textContent = `Impronta: ${NXS3.fingerprint(signingKey.publicKey)}`;
-    }
-
-    async function ensureSigningKey() {
-      await NXS3.ready();
-      if (!signingKey) {
-        signingKey = NXS3.generateSigningKey();
-        updateSigningKeyUi();
-      }
-      return signingKey;
-    }
-
-    if (genSigningKeyBtn) {
-      genSigningKeyBtn.addEventListener('click', async () => {
-        audio.playClick(800, 0.04);
-        try {
-          await NXS3.ready();
-          signingKey = NXS3.generateSigningKey();
-          updateSigningKeyUi();
-          vaultSignCheck.checked = true;
-          setStatus('text-emerald', document.createTextNode('Nuova chiave di firma Ed25519 generata in memoria. Condividi la chiave pubblica con chi dovrà verificare le tue buste.'));
-        } catch (err) {
-          setStatus('text-rose', document.createTextNode(`Errore: ${explainError(err)}`));
-        }
-      });
     }
 
     function parseExpectedSigner() {
@@ -995,27 +1146,27 @@
       const minPad = parseInt(vaultPaddingSelect.value, 10);
       const profile = vaultKdfProfileSelect ? vaultKdfProfileSelect.value : 'desktop';
       const lossless = vaultLosslessCheck ? vaultLosslessCheck.checked : false;
-      const wantSign = vaultSignCheck ? vaultSignCheck.checked : false;
       const originalText = inputText.value.trim();
 
       encryptActionBtn.disabled = true;
       setButton(encryptActionBtn, '', 'Derivazione chiave...', true);
 
+      let stopProgress = () => {};
       try {
         const prof = NXS3.profiles[profile];
-        setStatus('text-amber', document.createTextNode(`Derivazione chiave in corso (${describeKdfWork(prof)})... la pagina può restare ferma qualche secondo.`));
+        stopProgress = startProgress(() => `Derivazione chiave in corso (${describeKdfWork(prof)})${kdfWhere()}`);
         await nextPaint();
 
         const opts = { profile, minPad };
         if (lossless && originalText) opts.orig = originalText;
-        if (wantSign) opts.signingSeed = (await ensureSigningKey()).seed;
 
         const result = await nxs3Encrypt(dataToEncrypt, pass, opts);
+        stopProgress();
         currentEnvelopeBytes = result.envelopeBytes;
 
         vaultEnvelopeOutput.value = result.b64url;
         envelopeByteCount.textContent = `${result.envelopeBytes.length} byte`;
-        const sigText = result.isSigned ? `firmata Ed25519 (impronta ${NXS3.fingerprint(result.signerPk)})` : 'non firmata';
+        const sigText = 'non firmata (le firme si creano solo con la CLI)';
         setStatus('text-emerald', document.createTextNode(
           `✓ Cifratura NXS3 completata: ${result.envelopeBytes.length} B • ${describeKdfWork(result.kdf)} • bucket ${result.paddedLength} B • testo originale: ${result.hasOrig ? 'incluso' : 'no'} • ${sigText}`
         ));
@@ -1024,8 +1175,10 @@
         audio.playSuccess();
       } catch (err) {
         audio.playError();
+        stopProgress();
         setStatus('text-rose', document.createTextNode(`Errore cifratura: ${explainError(err)}`));
       } finally {
+        stopProgress();
         encryptActionBtn.disabled = false;
         setButton(encryptActionBtn, '🔒', 'Cifra e Genera Busta (NXS3)', false);
       }
@@ -1056,6 +1209,7 @@
       decryptActionBtn.disabled = true;
       setButton(decryptActionBtn, '', 'Verifica e decifratura...', true);
 
+      let stopProgress = () => {};
       try {
         let envelopeBytes;
         try {
@@ -1068,10 +1222,13 @@
         if (expectedSigner) policy.expectedSigner = expectedSigner;
         if (requireSigCheck && requireSigCheck.checked) policy.requireSignature = true;
 
-        setStatus('text-amber', document.createTextNode('Verifica busta e derivazione chiave (Argon2id) in corso...'));
+        let stage = `Verifica busta e derivazione chiave (Argon2id) in corso${kdfWhere()}`;
+        stopProgress = startProgress(() => stage);
+        policy.prf = createWebAuthnPrf((text) => { stage = text; });
         await nextPaint();
 
         const dec = await nxs3Decrypt(envelopeBytes, pass, policy);
+        stopProgress();
 
         if (dec.recoveredOriginal) {
           vaultEnvelopeOutput.value = `[RIPRISTINO LOSSLESS ORTOGRAFIA ORIGINALE]:\n${dec.recoveredOriginal}\n\n[PAYLOAD GLIFI DECIFRATO]:\n${dec.text}`;
@@ -1082,31 +1239,103 @@
         }
 
         const parts = [document.createTextNode('✓ Busta NXS3 decifrata: integrità autenticata (XChaCha20-Poly1305).')];
+        if (dec.fido2) {
+          parts.push(makeBadge('badge-emerald', `Secondo fattore YubiKey verificato (credenziale ${NXS3.toB64url(dec.credId).slice(0, 12)}…)`));
+        }
         if (dec.signed) {
           const fp = NXS3.fingerprint(dec.signerPk);
-          if (expectedSigner) {
-            // la firma e' stata verificata E il firmatario coincide con quello atteso (controllo a tempo costante)
-            parts.push(makeBadge('badge-emerald', `Firma Ed25519 verificata ✓ firmatario atteso ${fp}`));
-          } else {
-            parts.push(makeBadge('badge-amber', `Firma valida, firmatario NON verificato (impronta ${fp})`));
-          }
+          // Ed25519: mai rifiutata, sempre ambra (avviso NSA dic. 2026). signerVerified = firmatario atteso coincidente
+          // (la firma e' gia' stata verificata e il confronto e' a tempo costante in NXS3.decrypt).
+          const lab = SigLabels.describeSignature({ scheme: 'ed25519', signerVerified: !!expectedSigner, fingerprint: fp });
+          parts.push(makeBadge(lab.cls, lab.text));
           const pk = document.createElement('div');
           pk.className = 'mono-small';
           pk.textContent = `Chiave pubblica firmatario: ${toHexStr(dec.signerPk)}`;
           parts.push(pk);
         } else {
-          parts.push(makeBadge('badge-amber', 'Busta non firmata'));
+          const lab = SigLabels.describeSignature({ scheme: 'none' });
+          parts.push(makeBadge(lab.cls, lab.text));
         }
         setStatus('text-emerald', ...parts);
         audio.playSuccess();
       } catch (err) {
+        stopProgress();
         audio.playError();
-        setStatus('text-rose', document.createTextNode(`Rifiutato: ${explainError(err)}`));
+        const prefix = err instanceof Fido2UiError ? 'YubiKey' : 'Rifiutato';
+        setStatus('text-rose', document.createTextNode(`${prefix}: ${explainError(err)}`));
       } finally {
+        stopProgress();
         decryptActionBtn.disabled = false;
         setButton(decryptActionBtn, '🔓', 'Decifra Busta (NXS3)', false);
       }
     });
+
+    // ---- YubiKey / FIDO2: registrazione credenziale per questo sito ----
+    function setFidoStatus(cls, text) {
+      if (!fido2Status) return;
+      fido2Status.textContent = text;
+      fido2Status.className = `fido-status ${cls}`;
+    }
+
+    if (fido2RpIdLabel) {
+      const host = getRpId();
+      fido2RpIdLabel.textContent = `rp_id di questo sito: ${host || '(nessuno: pagina aperta da file://)'}`;
+    }
+
+    if (fido2EnrollBtn) {
+      fido2EnrollBtn.addEventListener('click', async () => {
+        audio.playClick(800, 0.04);
+        const name = ((fido2NameInput && fido2NameInput.value) || '').trim();
+        if (!name || name.length > 64) {
+          setFidoStatus('text-rose', 'Inserisci un nome per la credenziale (1-64 caratteri).');
+          return;
+        }
+        fido2EnrollBtn.disabled = true;
+        fido2DescriptorBox.hidden = true;
+        setFidoStatus('text-amber', 'Collega la YubiKey (USB o NFC), inserisci il PIN e tocca la chiavetta quando richiesto...');
+        try {
+          const desc = await enrollCredential(name);
+          fido2DescriptorOutput.value = JSON.stringify(desc, null, 2) + '\n';
+          fido2DescriptorBox.hidden = false;
+          setFidoStatus('text-emerald', `✓ Credenziale "${desc.name}" registrata per ${desc.rp_id} (PRF abilitato). Salva il descrittore: serve alla CLI per aggiungere lo slot di questo sito alle buste. Non contiene segreti.`);
+          audio.playSuccess();
+        } catch (err) {
+          audio.playError();
+          setFidoStatus('text-rose', explainError(err));
+        } finally {
+          fido2EnrollBtn.disabled = false;
+        }
+      });
+    }
+
+    if (fido2DownloadBtn) {
+      fido2DownloadBtn.addEventListener('click', () => {
+        audio.playClick(850, 0.05);
+        if (!fido2DescriptorOutput.value) return;
+        let safe = 'credenziale';
+        try { safe = JSON.parse(fido2DescriptorOutput.value).name.replace(/[^A-Za-z0-9_.-]+/g, '_') || safe; } catch (e) { /* nome di default */ }
+        const blob = new Blob([fido2DescriptorOutput.value], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `kryptogram-fido2-${safe}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+    }
+
+    if (fido2CopyBtn) {
+      fido2CopyBtn.addEventListener('click', async () => {
+        audio.playClick(900, 0.04);
+        try {
+          await navigator.clipboard.writeText(fido2DescriptorOutput.value);
+          fido2CopyBtn.textContent = 'Copiato ✓';
+        } catch (e) {
+          fido2CopyBtn.textContent = 'Copia non riuscita';
+        }
+        setTimeout(() => { fido2CopyBtn.textContent = 'Copia'; }, 1500);
+      });
+    }
 
     // Test di Manomissione (Chaos & Resilience Test - Pilastro 6)
     tamperTestBtn.addEventListener('click', () => {
@@ -1151,7 +1380,7 @@
       inspTotalSize.textContent = `${encResult.envelopeBytes.length} Byte`;
       inspPayloadSize.textContent = `${encResult.payloadLength} Byte`;
       inspPaddingSize.textContent = `${encResult.paddingLength} Byte`;
-      inspTagStatus.textContent = encResult.isSigned ? 'CIFRATO (AEAD) + FIRMATO (Ed25519)' : 'CIFRATO (AEAD), NON FIRMATO';
+      inspTagStatus.textContent = 'CIFRATO (AEAD), NON FIRMATO';
       inspTagStatus.className = 's-val text-emerald';
     }
 
@@ -1161,7 +1390,7 @@
       const text = PRESETS[presetKey];
       if (!text) return;
       inputText.value = text;
-      currentDirection = 'ITA_TO_NEXA';
+      currentDirection = 'ITA_TO_GLIFI';
       swapLabel.textContent = 'ITA → GLIFI';
       updateTransliteration();
       switchTab('studio');
@@ -1183,7 +1412,7 @@
       clFreezeMatassaBtn.addEventListener('click', () => {
         audio.playClick(900, 0.06);
         inputText.value = "Matassa Core IP: Ciclo Dominante 42.5 giorni. Pivot non-repainting. Matrice pesi ciclici confermata. Accesso RAM volatile protetto.";
-        currentDirection = 'ITA_TO_NEXA';
+        currentDirection = 'ITA_TO_GLIFI';
         updateTransliteration();
         vaultPaddingSelect.value = "8192";
         if (vaultKdfProfileSelect) vaultKdfProfileSelect.value = "desktop";
@@ -1192,14 +1421,13 @@
       });
     }
 
-    if (clSignOrderBtn) {
-      clSignOrderBtn.addEventListener('click', () => {
+    if (clOrderBtn) {
+      clOrderBtn.addEventListener('click', () => {
         audio.playClick(950, 0.06);
         inputText.value = "[CYCLELAB-ORDER-BUS] ACTION: BUY | SYMBOL: BTCUSDT | QTY: 0.50 | PRICE: 64500.00 | SL: 63200.00 | TP: 68000.00";
-        currentDirection = 'ITA_TO_NEXA';
+        currentDirection = 'ITA_TO_GLIFI';
         updateTransliteration();
         vaultPaddingSelect.value = "4096";
-        if (vaultSignCheck) vaultSignCheck.checked = true;
         switchTab('vault');
         setTimeout(() => encryptActionBtn.click(), 250);
       });
@@ -1209,7 +1437,7 @@
       clMobileHudBtn.addEventListener('click', () => {
         audio.playClick(1100, 0.08);
         inputText.value = "SEGNALE CYCLELAB: BUY BTCUSDT A 64500 CONFERMATO DAI CICLI 10D E 40D";
-        currentDirection = 'ITA_TO_NEXA';
+        currentDirection = 'ITA_TO_GLIFI';
         wrapBlocksCheck.checked = true;
         updateTransliteration();
         switchTab('studio');

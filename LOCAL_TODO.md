@@ -108,7 +108,9 @@ Prerequisito: branch `feature/yubikey-fido2`. Specifica: `docs/spec-nxs3-fido2.m
   su Windows si apre su Linux con la stessa chiave e lo stesso `rp_id`.
 
 ### Samsung Android
-- [ ] Nessuna verifica in questa fase (la CLI Python non gira su Android; NFC verra' con la Web Terminal).
+- [ ] **PC, Chrome o Edge su `http://localhost:8000`** (avvia `python -m http.server 8000` nella cartella della repo; usa `localhost`, non `127.0.0.1`): «Registra YubiKey per questo sito» → PIN e tocco → scarica il descrittore → `kryptogram fido2 import <file>` → `kryptogram encrypt --fido2` con la chiavetta collegata → incolla la busta nella pagina e decifra. Atteso: badge «Secondo fattore YubiKey verificato» e testo in chiaro. Senza chiavetta: messaggio «Operazione annullata o scaduta». Busta senza slot per `localhost`: messaggio «nessuno slot YubiKey per questo sito».
+- [ ] **Telefono Samsung, Chrome, NFC**: WebAuthn richiede https, quindi pubblica la Web Terminal su un host https (es. GitHub Pages: l'rp_id diventa `<utente>.github.io`). Ripeti la registrazione su quell'host, importa il descrittore nella CLI, cifra con `--fido2`, poi sul telefono decifra avvicinando la YubiKey all'antenna NFC. Con il profilo `desktop` (256 MiB) il telefono può esaurire la memoria: per i file da aprire in mobilità usa il profilo `mobile`.
+- [ ] Durante Argon2id la pagina resta reattiva (Web Worker attivo); aprendo da `file://` compare invece la nota gialla sul thread principale.
 
 ## 9. Nuovi strumenti (scan, migrate, passgen, calibrate, armatura)
 

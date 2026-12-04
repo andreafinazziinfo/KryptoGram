@@ -7,9 +7,10 @@
   <!--
     CSP rigorosa: nessuna risorsa esterna, nessuno script/stile inline, nessuna connessione di rete.
     'wasm-unsafe-eval' serve solo a compilare i moduli WebAssembly di libsodium e hash-wasm (Argon2id);
-    NON abilita eval() / new Function(). style-src 'self' senza 'unsafe-inline': gli stili sono in style.css.
+    NON abilita eval() / new Function(). worker-src 'self': Argon2id gira in web/kdf-worker.js (nessun worker blob:).
+    WebAuthn (YubiKey) non richiede direttive CSP dedicate ma funziona solo in contesto sicuro (https o localhost). style-src 'self' senza 'unsafe-inline': gli stili sono in style.css.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="description" content="Terminale interattivo per KryptoGram (dal greco Kryptós + Grámma): alfabeto simbolico (offuscamento visivo), busta NXS3 (Argon2id + XChaCha20-Poly1305, firma Ed25519 opzionale) e connettore CycleLab.">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -186,7 +187,7 @@
         <div class="panel-header">
           <div class="panel-title-wrap">
             <span class="badge badge-purple">MATRICE TATTICA</span>
-            <h2>Tastiera Virtuale Glifi NEXA-S</h2>
+            <h2>Tastiera Virtuale Glifi KryptoGram</h2>
           </div>
           <div class="panel-controls">
             <span class="text-muted">Clicca sui tasti per inserire glifi nell'editor attivo o ascoltare la frequenza fonetica</span>
@@ -301,7 +302,7 @@
               </div>
               <div class="form-group col-6">
                 <label>Formato busta</label>
-                <span class="mono-small">NXS3 (solo passphrase simmetrica; nessuna componente post-quantum)</span>
+                <span class="mono-small">NXS3 (passphrase simmetrica, YubiKey FIDO2 opzionale in decifratura; nessuna componente post-quantum)</span>
               </div>
             </div>
 
@@ -317,32 +318,47 @@
               <span class="strength-hint" id="passStrengthHint">Forza: Richiesta passphrase</span>
             </div>
 
-            <!-- Opzioni busta: testo originale e firma Ed25519 reale -->
+            <!-- Opzioni busta: testo originale (il Web Terminal NON firma: solo verifica) -->
             <div class="form-row form-row-spaced">
               <div class="form-group col-6 check-row">
                 <input type="checkbox" id="vaultLosslessCheck" checked>
                 <label for="vaultLosslessCheck">Includi testo originale (ripristino lossless ortografia)</label>
               </div>
-              <div class="form-group col-6 check-row check-emerald">
-                <input type="checkbox" id="vaultSignCheck">
-                <label for="vaultSignCheck">Firma Ed25519 (chiave di sessione)</label>
-              </div>
             </div>
 
             <div class="sign-panel">
-              <div class="sign-actions">
-                <button type="button" class="btn btn-secondary" id="genSigningKeyBtn">Genera chiave di firma</button>
-                <span class="sign-note" id="signKeyFingerprint">Nessuna chiave di firma in sessione.</span>
-              </div>
-              <label for="signerPkOutput">Chiave pubblica del firmatario (hex)</label>
-              <input type="text" id="signerPkOutput" class="cyber-input mono-small" readonly placeholder="Genera una chiave per ottenere la chiave pubblica da condividere">
+              <span class="sign-note" id="verifyOnlyNote">Le firme si creano solo con la CLI (kryptogram encrypt --sign-key). Qui si verificano soltanto.</span>
               <label for="expectedSignerInput">Firmatario atteso in decifratura (chiave pubblica hex, 64 caratteri)</label>
               <input type="text" id="expectedSignerInput" class="cyber-input mono-small" spellcheck="false" autocomplete="off" placeholder="Opzionale: se presente la busta DEVE essere firmata da questa chiave">
               <div class="check-row">
                 <input type="checkbox" id="requireSigCheck">
                 <label for="requireSigCheck">Richiedi una firma valida (qualsiasi firmatario)</label>
               </div>
-              <span class="sign-note">La chiave privata resta solo in memoria e si perde alla chiusura della pagina. La firma prova l'integrità e l'identità della chiave, non chi la possiede: verifica l'impronta per altra via.</span>
+              <span class="sign-note honest-note" id="sigStrengthNote">Firma Ed25519: non più sufficiente da sola (avviso NSA dic. 2026). Le buste firmate solo Ed25519 restano valide ma sono segnalate in ambra.</span>
+              <span class="sign-note">La firma prova l'integrità e l'identità della chiave, non chi la possiede: verifica l'impronta della chiave pubblica per altra via.</span>
+            </div>
+
+            <!-- FIDO2 / YubiKey: decifratura di buste con secondo fattore; registrazione credenziale per questo sito -->
+            <div class="fido-panel" id="fido2Panel">
+              <label>Chiave di sicurezza FIDO2 / YubiKey (secondo fattore)</label>
+              <span class="fido-note">Le buste con YubiKey si creano solo con la CLI. Qui puoi <strong>decifrarle</strong>: serve la passphrase più una chiavetta registrata per <strong>questo sito</strong> (PIN e tocco). Una credenziale vale solo per il dominio con cui è stata creata. WebAuthn richiede https oppure localhost.</span>
+              <span class="mono-small" id="fido2RpIdLabel">rp_id di questo sito: ...</span>
+              <div class="form-group">
+                <label for="fido2NameInput">Nome della credenziale</label>
+                <input type="text" id="fido2NameInput" class="cyber-input" maxlength="64" value="yubikey-web" spellcheck="false" autocomplete="off">
+              </div>
+              <div class="fido-actions">
+                <button type="button" class="btn btn-secondary" id="fido2EnrollBtn">Registra YubiKey per questo sito</button>
+              </div>
+              <div class="fido-status" id="fido2Status" role="status">Nessuna operazione YubiKey in corso.</div>
+              <div id="fido2DescriptorBox" hidden>
+                <label for="fido2DescriptorOutput">Descrittore della credenziale (non segreto): importalo nella CLI</label>
+                <textarea id="fido2DescriptorOutput" class="cyber-textarea mono-font fido-descriptor" readonly spellcheck="false"></textarea>
+                <div class="fido-actions">
+                  <button type="button" class="btn btn-secondary" id="fido2DownloadBtn">Scarica descrittore (.json)</button>
+                  <button type="button" class="btn btn-secondary" id="fido2CopyBtn">Copia</button>
+                </div>
+              </div>
             </div>
 
             <div class="form-row">
@@ -361,6 +377,7 @@
               </div>
             </div>
 
+            <span class="kdf-note" id="kdfNote" hidden></span>
             <div class="vault-action-buttons">
               <button class="btn btn-primary btn-large glow-btn-cyan" id="encryptActionBtn">
                 <span class="btn-icon">🔒</span>
@@ -441,6 +458,7 @@
           <span class="legend-chip legend-salt"><span class="legend-color"></span> Salt KDF (16B)</span>
           <span class="legend-chip legend-nonce"><span class="legend-color"></span> Nonce XChaCha20 (24B)</span>
           <span class="legend-chip legend-len"><span class="legend-color"></span> Chiave pubblica firmatario (32B, se firmata)</span>
+          <span class="legend-chip legend-len"><span class="legend-color"></span> Blocco slot FIDO2 (se presente: solo CLI)</span>
           <span class="legend-chip legend-data"><span class="legend-color"></span> Ciphertext (meta + payload + padding); firma Ed25519 (64B) in fondo se firmata</span>
           <span class="legend-chip legend-tag"><span class="legend-color"></span> Tag Poly1305 (16B, in coda al ciphertext)</span>
         </div>
@@ -576,7 +594,7 @@
             <div class="pillar-num">03</div>
             <div class="pillar-content">
               <h4>Blast Radius Isolation</h4>
-              <p>Totale disaccoppiamento tra parser fonetico (nexa_lib) e layer crittografico (nexa_encrypt). Eventuali errori testuali non alterano il tag AEAD.</p>
+              <p>Totale disaccoppiamento tra parser fonetico (glifi) e layer crittografico (NXS3). Eventuali errori testuali non alterano il tag AEAD.</p>
               <span class="p-status tag-pass">ISOLATO</span>
             </div>
           </div>
@@ -682,12 +700,12 @@
         <div class="cyclelab-action-banner banner-column">
           <div class="banner-text">
             <h4>Simulatore Interattivo Enclave CycleLab &bull; Protocollo NXS3</h4>
-            <p>Esegui in tempo reale le operazioni di protezione IP Matassa, firma Ed25519 degli ordini e generazione HUD tattico mobile.</p>
+            <p>Esegui in tempo reale le operazioni di protezione IP Matassa, cifratura degli ordini (le firme si creano solo con la CLI) e generazione HUD tattico mobile.</p>
           </div>
           <div class="cl-actions">
             <button class="btn btn-primary" id="launchCycleLabDemoBtn">⚡ Carica Regola Quant</button>
             <button class="btn btn-secondary" id="clFreezeMatassaBtn">❄️ Congela IP Matassa (8192B Pad)</button>
-            <button class="btn btn-secondary" id="clSignOrderBtn">✍️ Firma Ordine (chiave di sessione)</button>
+            <button class="btn btn-secondary" id="clOrderBtn">📨 Cifra Ordine (busta non firmata)</button>
             <button class="btn btn-secondary" id="clMobileHudBtn">📱 Genera HUD Glifi Mobile</button>
           </div>
         </div>
@@ -715,6 +733,8 @@
   <script src="web/vendor/libsodium-wrappers.js"></script>
   <script src="web/vendor/hashwasm-argon2.umd.min.js"></script>
   <script src="web/nxs3.js"></script>
+  <script src="web/kdf-client.js"></script>
+  <script src="web/siglabels.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

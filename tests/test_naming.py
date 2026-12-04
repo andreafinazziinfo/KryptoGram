@@ -30,6 +30,7 @@ EXCLUDED_FILES = {
     "CHANGELOG.md",  # storia: le voci passate non si riscrivono
     ".gitignore",  # pattern del vecchio suffisso di file
     "tests/test_naming.py",  # questo file
+    "web/test/naming.test.js",  # controllo equivalente lato web: deve contenere i nomi che cerca
     "tests/test_package_layout.py",  # collaudo degli shim: nomina per forza i vecchi moduli
     "kryptogram/_deprecated.py",  # tabella degli alias deprecati dei nomi pubblici
     # Shim di compatibilita' dei vecchi moduli (rimossi nella 1.3)
@@ -39,8 +40,8 @@ EXCLUDED_FILES = {
 
 # TODO(Fase R, web): file del Web Terminal ancora ESCLUSI dalla guardia perche' li rinomina un altro lavoro.
 # Quando saranno ripuliti, svuotare questa lista (e il prefisso) per attivare il controllo.
-TODO_EXCLUDED_WEB_FILES = {"app.js", "index.html", "style.css"}
-TODO_EXCLUDED_WEB_PREFIXES = ("web/",)
+TODO_EXCLUDED_WEB_FILES: set[str] = set()  # Web Terminal inclusa nel controllo dalla PR #5
+TODO_EXCLUDED_WEB_PREFIXES: tuple[str, ...] = ()
 
 # --- Identificatori di formato / sicurezza ammessi ovunque (rimossi dalla riga prima del controllo) ---
 ALLOWED_TOKENS = (
@@ -119,7 +120,9 @@ def test_old_project_names_are_gone() -> None:
 def test_guard_scans_the_expected_tree() -> None:
     rels = {p.relative_to(ROOT).as_posix() for p in _iter_files()}
     assert {"README.md", "kryptogram/crypto.py", "kryptogram/cli.py", "pyproject.toml"} <= rels
-    assert not any(r.startswith(("web/", "docs/archive/", "tests/vectors/")) for r in rels)
+    # Dalla PR #5 la Web Terminal e' controllata; restano escluse solo le librerie vendorizzate.
+    assert {"app.js", "index.html", "style.css", "web/nxs3.js"} <= rels
+    assert not any(r.startswith(("web/vendor/", "docs/archive/", "tests/vectors/")) for r in rels)
 
 
 def test_guard_detects_forbidden_names_and_accepts_format_identifiers() -> None:

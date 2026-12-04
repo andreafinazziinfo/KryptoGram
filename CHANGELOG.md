@@ -4,6 +4,18 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Web Terminal e YubiKey dal browser
+- Decifratura nel browser delle buste NXS3 con YubiKey (WebAuthn PRF) e pulsante «Registra YubiKey per questo sito»,
+  che esporta un descrittore JSON; la cifratura con YubiKey resta nella CLI. Richiede https o localhost.
+- Argon2id in un Web Worker (`web/kdf-worker.js`, CSP `worker-src 'self'`), con ripiego visibile sul thread principale.
+- La Web Terminal **non firma piu'**: solo verifica. Le firme Ed25519 sono segnalate in ambra come non piu'
+  sufficienti da sole (avviso NSA dic. 2026), mai rifiutate. Predisposta l'etichetta per la futura firma ibrida.
+- CLI: `kryptogram fido2 import` / `fido2 export` (descrittore JSON v1 con validazione rigorosa di rp_id, cred_id e
+  nome); `fido2 list` mostra l'rp_id.
+- Corretto: per rp_id `localhost` la CLI usava l'origine `https://localhost`, rifiutata da python-fido2 e da Windows;
+  ora `http://localhost`.
+- Testi e identificatori della Web Terminal rinominati in KryptoGram; il test dei nomi copre anche la Web Terminal.
+
 ### Rinominato
 - Il progetto si chiama solo **KryptoGram**: i vecchi nomi (NEXA-S, Nexa, `nexa_*`) sono ritirati. Il formato su disco
   non cambia (magic `NXS3`, `NXS2`, `NEXA1` in sola lettura; vettori di test invariati byte per byte): ora si descrive

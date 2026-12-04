@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const NXS3 = require('../nxs3.js');
+const Sign = require('./helpers/signing.js');
 
 const FILES = ['nxs3_vectors.json', 'web_generated.json'].map((f) => path.join(__dirname, '..', '..', 'tests', 'vectors', f));
 
@@ -31,9 +32,9 @@ for (const file of FILES) {
         };
         if (v.signing_seed_hex) {
           opts.signingSeed = NXS3.fromHex(v.signing_seed_hex);
-          assert.deepEqual(d.signerPk, NXS3.signingKeyFromSeed(opts.signingSeed).publicKey);
+          assert.deepEqual(d.signerPk, (await Sign.keyFromSeed(opts.signingSeed)).publicKey);
         }
-        const r = await NXS3.encrypt(payload, v.passphrase, opts);
+        const r = await Sign.encrypt(NXS3, payload, v.passphrase, opts);
         assert.equal(r.b64url, NXS3.toB64url(envelope).replace(/=+$/, ''));
         assert.deepEqual(r.envelope, envelope);
       });
