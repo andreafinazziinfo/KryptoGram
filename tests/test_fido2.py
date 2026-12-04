@@ -833,3 +833,227 @@ def test_cli_non_fido2_envelope_does_not_need_yubikey(tmp_path: Path, plain: Pat
     assert run(tmp_path, "encrypt", "--in", str(plain), "--out", str(e), env=env).returncode == 0
     r = run(tmp_path, "decrypt", "--in", str(e), "--out", str(o), env=env)
     assert r.returncode == 0 and "YubiKey" not in r.stdout + r.stderr
+
+
+# --------------------------------------------------------------------------------------
+# Credenziali registrate dal browser: import / export / origine
+# --------------------------------------------------------------------------------------
+WEB_RP = "esempio.github.io"
+WEB_CID = bytes(range(1, 65))
+
+
+def _descriptor(**over: Any) -> dict[str, Any]:
+    d: dict[str, Any] = {"version": 1, "name": "yubikey-web", "rp_id": WEB_RP,
+                         "cred_id": nf.b64u_encode(WEB_CID), "created": "2026-12-04T10:15:30Z"}
+    d.update(over)
+    return {k: v for k, v in d.items() if v is not ...}
+
+
+def _write_desc(tmp_path: Path, data: Any, name: str = "d.json") -> Path:
+    p = tmp_path / name
+    p.write_text(data if isinstance(data, str) else json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return p
+
+
+def test_parse_valid_descriptor() -> None:
+    cred = nf.parse_credential_descriptor(json.dumps(_descriptor()))
+    assert cred == Credential(WEB_RP, WEB_CID, "yubikey-web", "2026-12-04T10:15:30Z")
+    assert nf.parse_credential_descriptor(json.dumps(_descriptor(rp_id="localhost"))).rp_id == "localhost"
+    assert nf.parse_credential_descriptor(json.dumps(_descriptor()), "altro").name == "altro"
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"version": 2}, {"version": "1"}, {"version": True}, {"version": ...},
+        {"rp_id": "192.168.1.10"}, {"rp_id": "10.0.0.1"}, {"rp_id": "[::1]"}, {"rp_id": "::1"},
+        {"rp_id": "https://esempio.github.io"}, {"rp_id": "esempio.github.io:8000"},
+        {"rp_id": "esempio.github.io/app"}, {"rp_id": "Esempio.github.io"}, {"rp_id": "esempio.github.io."},
+        {"rp_id": "-a.example"}, {"rp_id": "a..b"}, {"rp_id": "esempio_x.io"}, {"rp_id": ""},
+        {"rp_id": "a" * 254}, {"rp_id": "esàmpio.io"}, {"rp_id": 5}, {"rp_id": ...},
+        {"cred_id": "AB+/"}, {"cred_id": "AB=="}, {"cred_id": "a"}, {"cred_id": ""}, {"cred_id": "AB CD"},
+        {"cred_id": "AAB"}, {"cred_id": 12}, {"cred_id": ...},
+        {"cred_id": nf.b64u_encode(bytes(1024))},
+        {"name": ""}, {"name": "x" * 65}, {"name": "a\nb"}, {"name": 3},
+        {"created": "2026-12-04"}, {"created": "2026-12-04T10:15:30+01:00"}, {"created": "2026-13-40T10:15:30Z"},
+        {"created": "2026-12-04T10:15:30Z\n"}, {"created": 5},
+        {"extra": 1},
+    ],
+)
+def test_parse_descriptor_rejects(over: dict[str, Any]) -> None:
+    with pytest.raises(Fido2Error):
+        nf.parse_credential_descriptor(json.dumps(_descriptor(**over)))
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "null", '"x"', "x" * 9000])
+def test_parse_descriptor_rejects_non_objects(text: str) -> None:
+    with pytest.raises(Fido2Error):
+        nf.parse_credential_descriptor(text)
+
+
+def test_parse_descriptor_accepts_max_cred_id() -> None:
+    cred = nf.parse_credential_descriptor(json.dumps(_descriptor(cred_id=nf.b64u_encode(bytes(1023)))))
+    assert len(cred.cred_id) == 1023
+
+
+def test_descriptor_format_and_key_order() -> None:
+    text = nf.credential_descriptor(Credential(WEB_RP, WEB_CID, "yubikey-web", "2026-12-04T10:15:30Z"))
+    assert text.endswith("}\n") and text.startswith('{\n  "version": 1,\n  "name"')
+    assert list(json.loads(text)) == ["version", "name", "rp_id", "cred_id", "created"]
+    assert text == json.dumps(_descriptor(), indent=2) + "\n"
+
+
+@pytest.mark.parametrize(
+    "rp,origin",
+    [(WEB_RP, "https://esempio.github.io"), (RP, "https://kryptogram.local"), ("localhost", "http://localhost"),
+     ("app.localhost", "http://app.localhost")],
+)
+def test_origin_for_rp_id(rp: str, origin: str) -> None:
+    assert nf.origin_for_rp_id(rp) == origin
+
+
+@pytest.mark.parametrize("rp", [WEB_RP, "localhost"])
+def test_provider_collector_origin_is_valid_for_rp_id(rp: str) -> None:
+    from fido2.client import DefaultClientDataCollector
+    from fido2.webauthn import PublicKeyCredentialRequestOptions
+
+    coll = YubikeyPrfProvider._collector(rp)
+    assert isinstance(coll, DefaultClientDataCollector)
+    opts = PublicKeyCredentialRequestOptions.from_dict(
+        {"challenge": b"\x00" * 32, "rpId": rp, "allowCredentials": [{"type": "public-key", "id": b"\x01"}]})
+    client_data, got_rp = coll.collect_client_data(opts)  # solleva ClientError se l'origine non e' valida per l'rp_id
+    assert got_rp == rp and client_data.origin == nf.origin_for_rp_id(rp)
+
+
+def test_evaluate_uses_origin_of_rp_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real = YubikeyPrfProvider._collector
+
+    def spy(rp_id: str) -> Any:
+        coll = real(rp_id)
+        seen.append(coll._origin)
+        return coll
+
+    monkeypatch.setattr(YubikeyPrfProvider, "_collector", staticmethod(spy))
+    monkeypatch.setattr(YubikeyPrfProvider, "_use_windows_client", lambda self: False)
+    monkeypatch.setattr(YubikeyPrfProvider, "_hid_devices", lambda self: iter([SimpleNamespace(close=lambda: None)]))
+    for rp, origin in [(WEB_RP, f"https://{WEB_RP}"), ("localhost", "http://localhost")]:
+        seen.clear()
+        # un solo dispositivo HID: il client reale viene costruito con il collector, poi fallisce senza hardware
+        with pytest.raises(Fido2Error):
+            YubikeyPrfProvider().evaluate(rp, [b"\x01"], {b"\x01": bytes(32)})
+        assert seen == [origin]
+
+
+def test_enroll_uses_origin_of_rp_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real = YubikeyPrfProvider._collector
+
+    def spy(rp_id: str) -> Any:
+        seen.append(real(rp_id)._origin)
+        return real(rp_id)
+
+    monkeypatch.setattr(YubikeyPrfProvider, "_collector", staticmethod(spy))
+    monkeypatch.setattr(YubikeyPrfProvider, "_use_windows_client", lambda self: False)
+    monkeypatch.setattr(YubikeyPrfProvider, "_hid_devices", lambda self: iter([SimpleNamespace(close=lambda: None)]))
+    with pytest.raises(Fido2Error):
+        YubikeyPrfProvider().enroll("localhost", "x")
+    assert seen == ["http://localhost"]
+
+
+def _import_run(tmp_path: Path, path: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    return run(tmp_path, "fido2", "import", str(path), *extra, stdin=None)
+
+
+def test_cli_import_valid_and_list(tmp_path: Path) -> None:
+    d = _write_desc(tmp_path, _descriptor())
+    r = _import_run(tmp_path, d)
+    assert r.returncode == 0, r.stderr
+    assert "yubikey-web" in r.stdout and WEB_RP in r.stdout and "https://esempio.github.io" in r.stdout
+    assert "collegata" in r.stdout and "Traceback" not in r.stderr
+    store_file = tmp_path / "cfg" / "fido2.json"
+    assert stat.S_IMODE(store_file.stat().st_mode) == 0o600 or sys.platform == "win32"
+    lst = run(tmp_path, "fido2", "list", stdin=None)
+    assert "yubikey-web" in lst.stdout and WEB_RP in lst.stdout and "RP_ID" in lst.stdout
+    loc = _import_run(tmp_path, _write_desc(tmp_path, _descriptor(rp_id="localhost", cred_id="QUJD"), "l.json"),
+                      "--name", "locale")
+    assert loc.returncode == 0 and "http://localhost" in loc.stdout and "http://localhost:" not in loc.stdout
+
+
+def test_cli_import_duplicates_and_name_clash(tmp_path: Path) -> None:
+    d = _write_desc(tmp_path, _descriptor())
+    assert _import_run(tmp_path, d).returncode == 0
+    dup = _import_run(tmp_path, d, "--name", "altro-nome")
+    assert dup.returncode == 1 and "gia' registrata" in dup.stderr and "Traceback" not in dup.stderr
+    clash = _import_run(tmp_path, _write_desc(tmp_path, _descriptor(cred_id="QUJD"), "c.json"))
+    assert clash.returncode == 1 and "--name" in clash.stderr and "Traceback" not in clash.stderr
+    ok = _import_run(tmp_path, _write_desc(tmp_path, _descriptor(cred_id="QUJD"), "c.json"), "--name", "seconda")
+    assert ok.returncode == 0, ok.stderr
+    store = json.loads((tmp_path / "cfg" / "fido2.json").read_text(encoding="utf-8"))
+    assert [c["name"] for c in store["credentials"]] == ["yubikey-web", "seconda"]
+
+
+@pytest.mark.parametrize(
+    "over", [{"version": 2}, {"rp_id": "192.168.0.1"}, {"rp_id": "https://x.io"}, {"cred_id": "!!"},
+             {"cred_id": nf.b64u_encode(bytes(1024))}, {"created": "ieri"}],
+)
+def test_cli_import_rejects_invalid(tmp_path: Path, over: dict[str, Any]) -> None:
+    r = _import_run(tmp_path, _write_desc(tmp_path, _descriptor(**over)))
+    assert r.returncode == 1 and "Errore" in r.stderr and "Traceback" not in r.stderr
+    assert not (tmp_path / "cfg" / "fido2.json").exists()
+
+
+def test_cli_import_bad_files(tmp_path: Path) -> None:
+    r = _import_run(tmp_path, tmp_path / "manca.json")
+    assert r.returncode == 1 and "Impossibile leggere" in r.stderr and "Traceback" not in r.stderr
+    bad = tmp_path / "bin.json"
+    bad.write_bytes(b"\xff\xfe\x00")
+    r = _import_run(tmp_path, bad)
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    r = _import_run(tmp_path, _write_desc(tmp_path, "non json", "t.json"))
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+
+
+def test_cli_export_import_roundtrip(tmp_path: Path) -> None:
+    assert run(tmp_path, "fido2", "enroll", "--name", "principale", stdin=None).returncode == 0
+    r = run(tmp_path, "fido2", "export", "--name", "principale", stdin=None)
+    assert r.returncode == 0 and list(json.loads(r.stdout)) == ["version", "name", "rp_id", "cred_id", "created"]
+    out = tmp_path / "p.json"
+    r2 = run(tmp_path, "fido2", "export", "--name", "principale", "--out", str(out), stdin=None)
+    assert r2.returncode == 0 and out.read_text(encoding="utf-8") == r.stdout
+    again = run(tmp_path, "fido2", "export", "--name", "principale", "--out", str(out), stdin=None)
+    assert again.returncode == 1 and "--force" in again.stderr
+    assert run(tmp_path, "fido2", "export", "--name", "principale", "--out", str(out), "--force",
+               stdin=None).returncode == 0
+    assert run(tmp_path, "fido2", "export", "--name", "nessuna", stdin=None).returncode == 1
+    # importazione in una configurazione pulita: stessa credenziale
+    other = tmp_path / "altro"
+    other.mkdir()
+    imp = run(other, "fido2", "import", str(out), stdin=None)
+    assert imp.returncode == 0, imp.stderr
+    a = json.loads((tmp_path / "cfg" / "fido2.json").read_text(encoding="utf-8"))["credentials"]
+    b = json.loads((other / "cfg" / "fido2.json").read_text(encoding="utf-8"))["credentials"]
+    assert a == b
+    # re-import nello stesso archivio = duplicato
+    assert run(tmp_path, "fido2", "import", str(out), stdin=None).returncode == 1
+
+
+def test_cli_end_to_end_with_imported_web_credential(tmp_path: Path, plain: Path) -> None:
+    # il provider finto "possiede" qualunque cred_id: segreto = HMAC(seed pubblico, cred_id), deterministico
+    assert _import_run(tmp_path, _write_desc(tmp_path, _descriptor())).returncode == 0
+    assert run(tmp_path, "fido2", "enroll", "--name", "principale", stdin=None).returncode == 0
+    e, o = tmp_path / "e.kg", tmp_path / "o.txt"
+    r = run(tmp_path, "encrypt", "--in", str(plain), "--out", str(e), "--fido2")
+    assert r.returncode == 0, r.stderr
+    assert "2 slot YubiKey" in r.stdout and "NON ha ricevuto" not in r.stderr
+    # solo la credenziale web e' presente al decifrare
+    r = run(tmp_path, "decrypt", "--in", str(e), "--out", str(o),
+            env={"KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT": "yubikey-web"})
+    assert r.returncode == 0, r.stderr
+    assert o.read_text(encoding="utf-8") == TEXT
+    # busta con la sola credenziale web
+    e2, o2 = tmp_path / "e2.kg", tmp_path / "o2.txt"
+    assert run(tmp_path, "encrypt", "--in", str(plain), "--out", str(e2), "--fido2-name", "yubikey-web").returncode == 0
+    assert run(tmp_path, "decrypt", "--in", str(e2), "--out", str(o2),
+               env={"KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT": "principale"}).returncode == 1
+    assert run(tmp_path, "decrypt", "--in", str(e2), "--out", str(o2)).returncode == 0

@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const Sign = require('./helpers/signing.js');
+const NXS3Node = require('../nxs3.js');
 const path = require('node:path');
 
 let JSDOM, VirtualConsole;
@@ -38,7 +40,7 @@ test('CSP presente e rigorosa; nessun riferimento PQC/Kyber/ML-KEM; nessun inlin
   assert.ok(!/innerHTML|eval\(|new Function/.test(app.replace(/\/\/.*$/gm, '')), 'innerHTML/eval in app.js');
 });
 
-test('UI: cifra/decifra NXS3, firma reale, XSS neutralizzato', { skip: JSDOM ? false : 'jsdom non installato' }, async () => {
+test('UI: cifra/decifra NXS3, verifica firma (mai creazione), XSS neutralizzato', { skip: JSDOM ? false : 'jsdom non installato' }, async () => {
   const errors = [];
   const vc = new VirtualConsole();
   vc.on('jsdomError', (e) => errors.push(String(e && e.message)));
@@ -85,37 +87,44 @@ test('UI: cifra/decifra NXS3, firma reale, XSS neutralizzato', { skip: JSDOM ? f
   await waitFor(() => /ORIGINALE/.test($('vaultEnvelopeOutput').value));
   assert.match($('vaultEnvelopeOutput').value, /Perché l'È così\? àèìòù/);
   assert.match($('vaultStatusMessage').textContent, /Busta non firmata/);
-  assert.ok(!/Firma Ed25519 verificata/.test($('vaultStatusMessage').textContent));
+  assert.ok(d.querySelector('#vaultStatusMessage .badge-neutral'), 'busta non firmata: badge neutro');
+  assert.ok(!d.querySelector('#vaultStatusMessage .badge-amber'));
 
-  // firmato
-  click('genSigningKeyBtn');
-  await waitFor(() => /^[0-9a-f]{64}$/.test($('signerPkOutput').value));
-  const pkHex = $('signerPkOutput').value;
-  assert.equal($('vaultSignCheck').checked, true);
-  $('vaultEnvelopeOutput').value = '';
-  click('encryptActionBtn');
-  await waitFor(() => /^[A-Za-z0-9_-]{100,}$/.test($('vaultEnvelopeOutput').value));
-  const env2 = $('vaultEnvelopeOutput').value;
-  assert.match($('vaultStatusMessage').textContent, /firmata Ed25519/);
+  // firmato: il Web Terminal NON firma; la busta firmata e' prodotta da un helper di test (come farebbe la CLI)
+  assert.equal($('genSigningKeyBtn'), null, 'nessuna UI di firma');
+  assert.equal($('vaultSignCheck'), null, 'nessuna UI di firma');
+  assert.match($('verifyOnlyNote').textContent, /kryptogram encrypt --sign-key/);
+  await NXS3Node.ready();
+  const key = await Sign.generateKey();
+  const pkHex = NXS3Node.toHex(key.publicKey);
+  const signedRes = await Sign.encrypt(NXS3Node, new TextEncoder().encode('ordine'), 'una passphrase di test', {
+    kdf: { m: 8192, t: 1, p: 1 }, signingSeed: key.seed, orig: 'ordine',
+  });
+  const env2 = signedRes.b64url;
+  $('vaultEnvelopeOutput').value = env2;
 
   // senza firmatario atteso: valida ma NON verificato
   click('decryptActionBtn');
   await waitFor(() => /ORIGINALE/.test($('vaultEnvelopeOutput').value));
   assert.match($('vaultStatusMessage').textContent, /firmatario NON verificato/);
-  assert.ok(!/Firma Ed25519 verificata ✓/.test($('vaultStatusMessage').textContent));
+  assert.ok(!/firmatario verificato/.test($('vaultStatusMessage').textContent));
+  assert.match($('vaultStatusMessage').textContent, /firma Ed25519: non più sufficiente da sola \(avviso NSA dic\. 2026\)/);
+  assert.ok(d.querySelector('#vaultStatusMessage .badge-amber'), 'badge ambra atteso per Ed25519');
 
-  // con firmatario atteso corretto: badge "verificata"
+  // con firmatario atteso corretto: firmatario verificato ma Ed25519 comunque in ambra (mai rifiutata)
   $('vaultEnvelopeOutput').value = env2;
   $('expectedSignerInput').value = pkHex;
   click('decryptActionBtn');
-  await waitFor(() => /Firma Ed25519 verificata ✓/.test($('vaultStatusMessage').textContent));
+  await waitFor(() => /firmatario verificato, ma firma Ed25519 non più sufficiente da sola \(avviso NSA dic\. 2026\)/.test($('vaultStatusMessage').textContent));
+  assert.ok(d.querySelector('#vaultStatusMessage .badge-amber'));
+  assert.ok(!d.querySelector('#vaultStatusMessage .badge-emerald'));
 
   // firmatario atteso sbagliato: rifiutato
   $('vaultEnvelopeOutput').value = env2;
   $('expectedSignerInput').value = '00'.repeat(32);
   click('decryptActionBtn');
   await waitFor(() => /Rifiutato/.test($('vaultStatusMessage').textContent));
-  assert.ok(!/Firma Ed25519 verificata/.test($('vaultStatusMessage').textContent));
+  assert.ok(!/firmatario verificato/.test($('vaultStatusMessage').textContent));
 
   // requireSignature su busta non firmata: rifiutato
   $('vaultEnvelopeOutput').value = env1;

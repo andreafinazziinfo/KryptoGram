@@ -4,7 +4,7 @@
 Comandi:
 - ``encrypt`` / ``decrypt``: cifratura a passphrase (Argon2id + XChaCha20-Poly1305), firma Ed25519 opzionale
 - ``keygen``: genera una coppia di chiavi Ed25519 (``PREFIX.sk`` / ``PREFIX.pk``, esadecimale)
-- ``fido2 enroll|list|remove``: gestione delle YubiKey (FIDO2) registrate come secondo fattore
+- ``fido2 enroll|list|remove|import|export``: gestione delle YubiKey (FIDO2) registrate come secondo fattore
 - ``encrypt --fido2`` / ``decrypt``: con ``--fido2`` servono passphrase **e** una YubiKey (PIN + tocco);
   ``decrypt`` usa la chiavetta in automatico se la busta lo richiede (``pip install kryptogram[yubikey]``)
 - ``transliterate``: traslitterazione fonetica a glifi (notazione visiva/offuscamento, NON cifratura)
@@ -54,6 +54,7 @@ from .crypto import (
 )
 from .fido2 import (
     DEFAULT_RP_ID,
+    DESCRIPTOR_MAX_BYTES,
     Credential,
     CredentialStore,
     FakePrfProvider,
@@ -62,6 +63,9 @@ from .fido2 import (
     PrfProvider,
     YubikeyPrfProvider,
     b64u_encode,
+    credential_descriptor,
+    origin_for_rp_id,
+    parse_credential_descriptor,
 )
 from .tools import (
     BITS_PER_WORD,
@@ -386,9 +390,14 @@ def cmd_fido2(args: argparse.Namespace) -> int:
         if not creds:
             print("Nessuna YubiKey registrata.")
             return 0
+        print("NOME\tRP_ID\tCREATA\tID CREDENZIALE")
         for c in creds:
             print(f"{c.name}\t{c.rp_id}\t{c.created}\t{b64u_encode(c.cred_id)[:16]}...")
         return 0
+    if args.fido2_cmd == "import":
+        return _fido2_import(store, args)
+    if args.fido2_cmd == "export":
+        return _fido2_export(store, args)
     if args.fido2_cmd == "remove":
         removed = store.remove(args.name)
         print(f"Credenziale '{removed.name}' rimossa dall'elenco locale. La credenziale resta sulla chiavetta; "
@@ -404,6 +413,42 @@ def cmd_fido2(args: argparse.Namespace) -> int:
     print(f"YubiKey '{cred.name}' registrata (rp_id {cred.rp_id}, credenziale {b64u_encode(cred.cred_id)[:16]}...).")
     if len(store.load()) < 2:
         print("Registra anche una chiave di riserva con un altro nome e cifra con entrambe collegate.")
+    return 0
+
+
+def _fido2_import(store: CredentialStore, args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    try:
+        with path.open("rb") as fh:
+            raw = fh.read(DESCRIPTOR_MAX_BYTES + 1)
+    except OSError as exc:
+        raise CliError(f"Impossibile leggere '{path}': {exc.strerror or exc}") from exc
+    try:
+        cred = parse_credential_descriptor(raw.decode("utf-8"), args.name)
+    except UnicodeDecodeError as exc:
+        raise CliError(f"'{path}' non e' un descrittore valido (UTF-8 atteso)") from exc
+    existing = store.load()
+    if any(c.rp_id == cred.rp_id and c.cred_id == cred.cred_id for c in existing):
+        raise CliError("credenziale gia' registrata (stesso rp_id e stesso ID credenziale)")
+    if any(c.name == cred.name for c in existing):
+        hint = "scegline un altro con --name" if args.name else "usa --name per importarla con un altro nome"
+        raise CliError(f"esiste gia' una credenziale di nome '{cred.name}': {hint}")
+    store.add(cred)
+    print(f"Credenziale '{cred.name}' importata (rp_id {cred.rp_id}, credenziale {b64u_encode(cred.cred_id)[:16]}..., "
+          f"creata {cred.created}).")
+    print("Per cifrare con questa credenziale la chiavetta corrispondente deve essere collegata: se e' assente "
+          "la busta non riceve il suo slot.")
+    print(f"La CLI valutera' il PRF con origine {origin_for_rp_id(cred.rp_id)}; la chiavetta chiedera' PIN e tocco.")
+    return 0
+
+
+def _fido2_export(store: CredentialStore, args: argparse.Namespace) -> int:
+    text = credential_descriptor(store.get(args.name))
+    if args.out:
+        _write_private(Path(args.out), text.encode("utf-8"), args.force)
+        print(f"Descrittore della credenziale '{args.name}' scritto in {args.out} (dati non segreti).")
+    else:
+        sys.stdout.write(text)
     return 0
 
 
@@ -664,7 +709,14 @@ def build_parser() -> argparse.ArgumentParser:
     fe = fsub.add_parser("enroll", help="Registra una chiave FIDO2 (PIN + tocco)")
     fe.add_argument("--name", required=True, help="Nome della credenziale (es. principale, riserva)")
     fe.add_argument("--rp-id", default=DEFAULT_RP_ID, help=f"RP ID (default {DEFAULT_RP_ID})")
-    fsub.add_parser("list", help="Elenca le chiavi registrate")
+    fsub.add_parser("list", help="Elenca le chiavi registrate (nome, rp_id, data, ID)")
+    fi = fsub.add_parser("import", help="Importa una credenziale registrata dal browser (descrittore JSON)")
+    fi.add_argument("file", metavar="FILE", help="Descrittore JSON esportato dalla Web Terminal")
+    fi.add_argument("--name", default=None, help="Nome da usare al posto di quello del descrittore")
+    fx = fsub.add_parser("export", help="Esporta il descrittore JSON (non segreto) di una credenziale")
+    fx.add_argument("--name", required=True, help="Nome della credenziale")
+    fx.add_argument("--out", default=None, help="File di destinazione (default: stdout)")
+    fx.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
     fr = fsub.add_parser("remove", help="Rimuove una chiave dall'elenco locale")
     fr.add_argument("--name", required=True, help="Nome della credenziale")
 

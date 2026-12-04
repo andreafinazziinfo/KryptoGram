@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const Sign = require('./helpers/signing.js');
 
 const dir = path.join(__dirname, '..');
 
@@ -33,9 +34,9 @@ test('caricamento browser-like (script classici in contesto senza require/module
   vm.runInContext(fs.readFileSync(path.join(dir, 'nxs3.js'), 'utf8'), ctx, { filename: 'nxs3.js' });
   assert.ok(ctx.NXS3 && ctx.sodium && ctx.hashwasm, 'global NXS3/sodium/hashwasm attesi');
   await ctx.NXS3.ready();
-  const key = ctx.NXS3.generateSigningKey();
+  const key = await Sign.generateKey();
   const payload = new TextEncoder().encode('browser');
-  const r = await ctx.NXS3.encrypt(payload, 'pw', { kdf: { m: 8192, t: 1, p: 2 }, signingSeed: key.seed, timestamp: 1 });
+  const r = await Sign.encrypt(ctx.NXS3, payload, 'pw', { kdf: { m: 8192, t: 1, p: 2 }, signingSeed: key.seed, timestamp: 1 });
   // decifra con la build Node (dipendenze da node_modules)
   const NXS3 = require('../nxs3.js');
   await NXS3.ready();
