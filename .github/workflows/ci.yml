@@ -113,3 +113,51 @@ jobs:
         working-directory: web
       - run: npm test
         working-directory: web
+
+  release-tools:
+    name: Strumenti di release (SLH-DSA, liboqs)
+    runs-on: ubuntu-latest
+    env:
+      LIBOQS_VERSION: "0.16.0"
+      OQS_INSTALL_PATH: ${{ github.workspace }}/.oqs-install
+      NOBLE_VERSION: "0.7.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Cache liboqs (build minimale SLH-DSA-SHA2-256s)
+        id: oqs-cache
+        uses: actions/cache@v4
+        with:
+          path: .oqs-install
+          key: liboqs-${{ env.LIBOQS_VERSION }}-slhdsa-sha2-256s-${{ runner.os }}-v1
+      - name: Compila liboqs (solo SLH-DSA-SHA2-256s, ~20 s)
+        if: steps.oqs-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build
+          git clone --depth 1 --branch "${LIBOQS_VERSION}" https://github.com/open-quantum-safe/liboqs "${RUNNER_TEMP}/liboqs"
+          cmake -S "${RUNNER_TEMP}/liboqs" -B "${RUNNER_TEMP}/liboqs-build" -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="${OQS_INSTALL_PATH}" -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON \
+            -DOQS_DIST_BUILD=ON -DOQS_USE_OPENSSL=OFF -DOQS_MINIMAL_BUILD="SIG_slh_dsa_pure_sha2_256s"
+          cmake --build "${RUNNER_TEMP}/liboqs-build"
+          cmake --install "${RUNNER_TEMP}/liboqs-build"
+      - name: Dipendenze Python e verificatore noble
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pyyaml ruff mypy bandit "liboqs-python==0.16.0.2"
+          mkdir -p "${RUNNER_TEMP}/noble"
+          cd "${RUNNER_TEMP}/noble"
+          npm init -y >/dev/null
+          npm install --ignore-scripts "@noble/post-quantum@${NOBLE_VERSION}"
+      - run: ruff check scripts/release tests/test_release.py
+      - run: mypy --config-file mypy.ini scripts/release/slhdsa.py
+      - run: bandit -q -ll -r scripts/release
+      - run: python -c "import yaml; yaml.safe_load(open('.github/workflows/release.yml'))"
+      - name: Test (con liboqs e cross-check noble)
+        run: |
+          NOBLE_DIR="${RUNNER_TEMP}/noble" pytest -q -rs tests/test_release.py

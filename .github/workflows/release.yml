@@ -1,0 +1,204 @@
+name: Release
+
+# Release riproducibile, con SBOM, checksum e attestazioni Sigstore (keyless).
+# La firma SLH-DSA (FIPS 205) NON e' prodotta qui: la aggiunge il proprietario OFFLINE (docs/RELEASE.md).
+# Nessun secret oltre al token di default; PyPI usa Trusted Publishing (OIDC), disabilitato di default.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  build:
+    name: Build, test, SBOM, checksum
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Verifica coerenza tag / versione
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          version="$(python - <<'PY'
+          import tomllib
+          print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])
+          PY
+          )"
+          if [ "v${version}" != "${TAG_NAME}" ]; then
+            echo "Il tag ${TAG_NAME} non corrisponde alla versione in pyproject.toml (${version})." >&2
+            exit 1
+          fi
+
+      - name: Suite di test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+          pytest -q
+
+      - name: Build riproducibile (sdist + wheel)
+        run: |
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
+          echo "SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}"
+          python -m pip install build
+          python -m pip --version
+          python -m build --sdist --wheel --outdir dist
+          ls -l dist
+
+      - name: SBOM CycloneDX (dipendenze di runtime)
+        run: |
+          python -m venv .sbom-venv
+          .sbom-venv/bin/python -m pip install --upgrade pip
+          .sbom-venv/bin/python -m pip install -r requirements.txt
+          python -m pip install cyclonedx-bom
+          cyclonedx-py environment --of JSON --sv 1.6 -o kryptogram-sbom.cdx.json .sbom-venv
+
+      - name: Checksum (SHA256SUMS, SHA512SUMS)
+        run: |
+          mkdir release
+          cp dist/*.whl dist/*.tar.gz kryptogram-sbom.cdx.json release/
+          cd release
+          sha256sum -- *.whl *.tar.gz *.cdx.json > SHA256SUMS
+          sha512sum -- *.whl *.tar.gz *.cdx.json > SHA512SUMS
+          cat SHA256SUMS SHA512SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+  attest:
+    name: Attestazioni Sigstore
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release
+
+      - name: Controllo integrita' dei file scaricati
+        working-directory: release
+        run: |
+          sha256sum -c SHA256SUMS
+          sha512sum -c SHA512SUMS
+
+      - name: Provenance (wheel)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/*.whl
+
+      - name: Provenance (sdist)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/*.tar.gz
+
+      - name: Attestazione SBOM (wheel)
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: release/*.whl
+          sbom-path: release/kryptogram-sbom.cdx.json
+
+      - name: Attestazione SBOM (sdist)
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: release/*.tar.gz
+          sbom-path: release/kryptogram-sbom.cdx.json
+
+  release:
+    name: GitHub Release (bozza)
+    needs: [build, attest]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release
+
+      - name: Crea la release in bozza (senza firma SLH-DSA)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<NOTES
+          KryptoGram ${TAG_NAME}
+
+          BOZZA: la firma SLH-DSA-SHA2-256s (FIPS 205) di SHA512SUMS viene aggiunta offline dal proprietario
+          (file SHA512SUMS.slhdsa.sig). Non fidarti della release finche' il file non e' presente e verificato.
+
+          ## Come verificare
+
+          1. Attestazione di provenienza (Sigstore):
+
+                 gh attestation verify kryptogram-*.whl --repo ${GH_REPO}
+
+          2. Firma SLH-DSA (chiave pubblica e impronta: SECURITY.md):
+
+                 python scripts/release/slhdsa.py verify --pub kg-release.pk SHA512SUMS SHA512SUMS.slhdsa.sig
+
+             Cross-check indipendente (Node + @noble/post-quantum): vedi docs/RELEASE.md.
+
+          3. Checksum: sha256sum -c SHA256SUMS
+
+          Procedura completa: docs/RELEASE.md.
+          NOTES
+          gh release create "${TAG_NAME}" --draft --verify-tag \
+            --title "KryptoGram ${TAG_NAME}" --notes-file notes.md \
+            release/*.whl release/*.tar.gz release/kryptogram-sbom.cdx.json release/SHA256SUMS release/SHA512SUMS
+
+  pypi:
+    name: Pubblicazione PyPI (Trusted Publishing)
+    needs: [build, attest]
+    # Disabilitato di default: impostare la variabile di repository KRYPTOGRAM_PUBLISH_PYPI=true.
+    if: ${{ vars.KRYPTOGRAM_PUBLISH_PYPI == 'true' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    # L'environment `pypi` deve avere "Required reviewers" (approvazione manuale).
+    environment:
+      name: pypi
+      url: https://pypi.org/project/kryptogram/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: release
+
+      - name: Solo le distribuzioni in dist/
+        run: |
+          mkdir dist
+          cp release/*.whl release/*.tar.gz dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
