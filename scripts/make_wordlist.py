@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Genera ``kryptogram_wordlist.txt``: 8192 parole inventate, pronunciabili, deterministiche.
+"""Genera ``kryptogram/data/wordlist.txt``: 8192 parole inventate, pronunciabili, deterministiche.
 
 Regole (controllate dai test):
 - esattamente 8192 parole (2**13: ogni parola vale esattamente 13 bit), tutte diverse;
 - 4..8 lettere ASCII minuscole, sillabe aperte consonante+vocale in stile italiano; le consonanti usate hanno
-  ciascuna un glifo distinto in ``nexa_lib`` (niente h/k/q/v/w/x/y/j, che condividono glifi con altre lettere);
+  ciascuna un glifo distinto in ``kryptogram.alphabet`` (niente h/k/q/v/w/x/y/j, che condividono glifi con altre
+  lettere);
 - distanza di Damerau-Levenshtein tra due parole qualsiasi >= 2 (un errore di battitura non produce un'altra
   parola valida);
 - ordine alfabetico: la posizione nel file e' l'indice della parola;
@@ -28,7 +29,7 @@ VOWELS = "aeiou"
 SYLLABLES = [c + v for c in CONSONANTS for v in VOWELS]
 # (numero di sillabe, peso su 100): 4, 6 o 8 lettere
 SYLLABLE_WEIGHTS = ((2, 5), (3, 70), (4, 25))
-DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "kryptogram_wordlist.txt"
+DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "kryptogram" / "data" / "wordlist.txt"
 
 
 def _stream(seed: bytes) -> Iterator[int]:
@@ -88,7 +89,7 @@ def render(words: list[str]) -> bytes:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Genera kryptogram_wordlist.txt (deterministico)")
+    parser = argparse.ArgumentParser(description="Genera kryptogram/data/wordlist.txt (deterministico)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUTPUT, help="File di output")
     parser.add_argument("--check", action="store_true", help="Verifica che il file sia identico, senza scrivere")
     args = parser.parse_args(argv)

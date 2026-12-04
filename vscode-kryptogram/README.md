@@ -1,4 +1,4 @@
-# NEXA-S per VS Code (v2.1.0)
+# KryptoGram per VS Code (v2.2.0)
 
 Estensione per cifrare/decifrare selezioni di testo con la CLI **KryptoGram** (formato NXS3: XChaCha20-Poly1305 + Argon2id) e per traslitterare testo in glifi fonetici.
 
@@ -17,18 +17,20 @@ kryptogram --help
 
 | Impostazione | Default | Descrizione |
 | --- | --- | --- |
-| `nexaS.cliPath` | `kryptogram` | Comando o percorso assoluto della CLI. |
-| `nexaS.pythonPath` | vuoto | Se impostato, esegue `<python> -m kryptogram` (venv dedicato). Ha precedenza su `cliPath`. |
-| `nexaS.profile` | `desktop` | Profilo Argon2id (`desktop` 256 MiB, `mobile` 64 MiB). |
+| `kryptogram.cliPath` | `kryptogram` | Comando o percorso assoluto della CLI. |
+| `kryptogram.pythonPath` | vuoto | Se impostato, esegue `<python> -m kryptogram` (venv dedicato). Ha precedenza su `cliPath`. |
+| `kryptogram.profile` | `desktop` | Profilo Argon2id (`desktop` 256 MiB, `mobile` 64 MiB). |
+
+Le vecchie chiavi `nexaS.cliPath|pythonPath|profile` sono ancora lette come ripiego (con un avviso di deprecazione mostrato una sola volta) e verranno rimosse nella 1.3: rinominale in `kryptogram.*`. I file `.nexa` restano associati al linguaggio.
 
 Le impostazioni hanno scope `machine`: un workspace non attendibile non può reindirizzarle a un eseguibile arbitrario.
 
 ## Comandi
 
-- **NEXA-S: Cifra Selezione (NXS3)** (`Ctrl+Alt+E`): sostituisce la selezione con una busta NXS3 in Base64url.
-- **NEXA-S: Decifra Busta Selezionata**: decifra e autentica la selezione (accetta anche NXS2/NEXA1 legacy).
-- **NEXA-S: Traslittera Selezione** (`Ctrl+Alt+N`): solo offuscamento visivo, mostra sempre un avviso.
-- **NEXA-S: Apri Web Terminal**: apre il terminale web incluso nell'estensione, se presente.
+- **KryptoGram: Cifra Selezione (NXS3)** (`Ctrl+Alt+E`): sostituisce la selezione con una busta NXS3 in Base64url.
+- **KryptoGram: Decifra Busta Selezionata**: decifra e autentica la selezione (accetta anche NXS2/NEXA1 legacy).
+- **KryptoGram: Traslittera Selezione** (`Ctrl+Alt+N`): solo offuscamento visivo, mostra sempre un avviso.
+- **KryptoGram: Apri Web Terminal**: apre il terminale web incluso nell'estensione, se presente.
 
 ## Comportamento di sicurezza
 
@@ -40,4 +42,4 @@ Le impostazioni hanno scope `machine`: un workspace non attendibile non può rei
 
 ## Installazione dalla cartella
 
-Copia `vscode_nexa_s` in `~/.vscode/extensions/nexa-s` e riavvia VS Code, oppure usa `code --install-extension` su un pacchetto `.vsix` (`npx @vscode/vsce package`).
+Copia `vscode-kryptogram` in `~/.vscode/extensions/kryptogram` e riavvia VS Code, oppure usa `code --install-extension` su un pacchetto `.vsix` (`npx @vscode/vsce package`).

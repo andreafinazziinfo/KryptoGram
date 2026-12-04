@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KryptoGram v1.1 - runner CI locale.
+"""KryptoGram v1.2 - runner CI locale.
 
 Stage: (1) pytest, (2) self-test crittografico, (3) self-test fonetico, (4) roundtrip CLI NXS3,
 (5) firma Ed25519 (verifica corretta, chiave errata, busta alterata), (6) scan/passgen e rifiuto di stdin senza flag.
@@ -33,7 +33,7 @@ def run(cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess
 def cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Esegue la CLI; se si passa stdin il segreto va dichiarato con l'opzione esplicita --passphrase-stdin."""
     extra = ["--passphrase-stdin"] if stdin is not None else []
-    return run([sys.executable, str(ROOT / "nexa_cli_v2.py"), *args, *extra], stdin=stdin)
+    return run([sys.executable, "-m", "kryptogram", *args, *extra], stdin=stdin)
 
 
 def stage_cli_roundtrip() -> str | None:
@@ -43,7 +43,7 @@ def stage_cli_roundtrip() -> str | None:
         src = Path(__file__)
     with tempfile.TemporaryDirectory() as tmp:
         enc, dec = Path(tmp, "ci.nxs3"), Path(tmp, "ci.txt")
-        p = cli("encrypt", "--in", str(src), "--out", str(enc), "--profile", "mobile", "--nexa",
+        p = cli("encrypt", "--in", str(src), "--out", str(enc), "--profile", "mobile", "--glyphs",
                 stdin=f"{PASSPHRASE}\n")
         if p.returncode != 0:
             return f"encrypt: {p.stderr}"
@@ -100,7 +100,7 @@ def stage_tools() -> str | None:
         p = cli("scan", str(t), "--json")
         if p.returncode != 0 or '"kind": "NXS3"' not in p.stdout or '"risk": "ok"' not in p.stdout:
             return f"scan inatteso: {p.stdout} {p.stderr}"
-        bare = run([sys.executable, str(ROOT / "nexa_cli_v2.py"), "decrypt", "--in", str(t / "m.nxs3"),
+        bare = run([sys.executable, "-m", "kryptogram", "decrypt", "--in", str(t / "m.nxs3"),
                     "--out", str(t / "o.txt")], stdin=f"{PASSPHRASE}\n")
         if bare.returncode == 0 or "--passphrase-stdin" not in bare.stderr:
             return "stdin non interattivo senza --passphrase-stdin non rifiutato"
@@ -137,13 +137,13 @@ def command_stage(cmd: list[str]) -> Callable[[], str | None]:
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    print_header("KryptoGram v1.1 - runner CI locale")
+    print_header("KryptoGram v1.2 - runner CI locale")
     print("Python:", sys.version.split()[0])
 
     stages: list[tuple[str, Callable[[], str | None]]] = [
         ("1. pytest", command_stage([sys.executable, "-m", "pytest", "-q"])),
-        ("2. Self-test modulo crittografico (NXS3)", command_stage([sys.executable, "nexa_crypto_v2.py"])),
-        ("3. Self-test motore fonetico", command_stage([sys.executable, "nexa_lib.py"])),
+        ("2. Self-test modulo crittografico (NXS3)", command_stage([sys.executable, "-m", "kryptogram.crypto"])),
+        ("3. Self-test motore fonetico", command_stage([sys.executable, "-m", "kryptogram.alphabet"])),
         ("4. Roundtrip CLI NXS3 + passphrase errata", stage_cli_roundtrip),
         ("5. Firma Ed25519 (keygen/sign/verify)", stage_signature),
         ("6. scan / passgen / segreti solo con --passphrase-stdin", stage_tools),

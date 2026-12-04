@@ -2,8 +2,8 @@
 
 import json
 
-from nexa_crypto_v2 import KDFParams, pack_nxs3_envelope, unpack_envelope
-from nexa_lib import italian_to_nexa
+from kryptogram.alphabet import italian_to_glyphs
+from kryptogram.crypto import KDFParams, pack_nxs3_envelope, unpack_envelope
 
 
 def test_cyclelab_matassa_frozen_ip_packaging():
@@ -32,7 +32,7 @@ def test_cyclelab_matassa_frozen_ip_packaging():
 def test_cyclelab_mobile_hud_glyph_obfuscation():
     """Test scenario 2: Offuscamento visivo per widget mobile Android (Anti-Shoulder Surfing)."""
     sensitive_signal = "CycleLab: PIVOT R1 68500 HIT. Ridurre esposizione 15%."
-    glyphs = italian_to_nexa(sensitive_signal, wrap_blocks=True)
+    glyphs = italian_to_glyphs(sensitive_signal, wrap_blocks=True)
 
     # I glifi devono contenere simboli fonetici compatti e numeri tra ⟪...⟫
     assert "⟦" in glyphs and "⟧" in glyphs

@@ -1,4 +1,4 @@
-"""Test di kryptogram_glyphs: bech32m (vettori BIP-350), armatura kg32, Sigillo KryptoGram, handler CLI."""
+"""Test di kryptogram.glyphs: bech32m (vettori BIP-350), armatura kg32, Sigillo KryptoGram, handler CLI."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-import kryptogram_glyphs as kg
+from kryptogram import glyphs as kg
 
 VECTORS = Path(__file__).resolve().parent / "vectors" / "sigil_vectors.json"
 

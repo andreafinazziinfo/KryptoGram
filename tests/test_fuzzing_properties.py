@@ -11,13 +11,13 @@ import string
 
 import pytest
 
-from nexa_crypto_v2 import (
+from kryptogram.alphabet import glyphs_to_italian, italian_to_glyphs, validate_glyphs
+from kryptogram.crypto import (
     EnvelopeError,
     KDFParams,
     pack_nxs3_envelope,
     unpack_envelope,
 )
-from nexa_lib import italian_to_nexa, nexa_to_italian, validate_nexa
 
 
 def generate_natural_text(length: int) -> str:
@@ -56,15 +56,15 @@ def test_property_phonetic_fuzzing_no_crash(iteration: int) -> None:
     rnd_len = random.randint(0, 300)
     sample_text = generate_wild_unicode(rnd_len)
 
-    glyphs = italian_to_nexa(sample_text, wrap_blocks=True)
+    glyphs = italian_to_glyphs(sample_text, wrap_blocks=True)
     assert isinstance(glyphs, str)
 
     # Validatore a stack non deve mai andare in crash
-    is_valid, errors = validate_nexa(glyphs)
+    is_valid, errors = validate_glyphs(glyphs)
     assert isinstance(is_valid, bool)
     assert isinstance(errors, list)
 
-    reversed_text = nexa_to_italian(glyphs)
+    reversed_text = glyphs_to_italian(glyphs)
     assert isinstance(reversed_text, str)
 
 
@@ -75,9 +75,9 @@ def test_property_phonetic_fuzzing_no_crash(iteration: int) -> None:
 def test_property_natural_text_always_valid_syntax(iteration: int) -> None:
     """Il testo naturale traslitterato dal motore produce sempre sintassi valida con blocchi bilanciati."""
     sample = generate_natural_text(random.randint(1, 200))
-    glyphs = italian_to_nexa(sample, wrap_blocks=True)
+    glyphs = italian_to_glyphs(sample, wrap_blocks=True)
 
-    is_valid, errors = validate_nexa(glyphs)
+    is_valid, errors = validate_glyphs(glyphs)
     assert is_valid is True, f"Sintassi non bilanciata su: {glyphs} (Errori: {errors})"
 
 

@@ -1,6 +1,6 @@
 # Proposta post-quantum per KryptoGram (KRG4)
 
-Stato: **proposta / prototipo** (non normativa). Codice di riferimento: `kryptogram_pq.py`, test: `tests/test_pq.py`.
+Stato: **proposta / prototipo** (non normativa). Codice di riferimento: `kryptogram/pq.py`, test: `tests/test_pq.py`.
 Nessuna modifica al formato NXS3 (`docs/spec-nxs3.md`): la busta non usa ancora questi componenti.
 
 ## 1. Contesto e threat model
@@ -151,7 +151,7 @@ corto-circuito e validare l'intervallo di `r`/`s` e il punto della chiave come l
 - I file NXS3 firmati solo con Ed25519 restano **accettati per sempre**: nessun rifiuto automatico, nessun cutoff.
 - Tutti gli strumenti (CLI, GUI, Web Terminal, estensioni) devono pero' **segnalarli** con il messaggio
   `firma Ed25519: non più sufficiente da sola (avviso NSA dic. 2026)`.
-- Helper: `classify_signature(signed: bool, suite: int | None) -> SignatureStrength` in `kryptogram_pq.py`:
+- Helper: `classify_signature(signed: bool, suite: int | None) -> SignatureStrength` in `kryptogram/pq.py`:
   `NONE` (non firmato), `LEGACY_ED25519` (firmato, nessuna suite = NXS3), `HYBRID_PQ` (suite 0x02). Suite `0x01` (ritirata) o
   sconosciute sollevano `PQFormatError`. Ogni valore ha un `.message` italiano.
 - `require_pq` e' un'opzione **opt-in dell'utente, default off**: solo se attivata rifiuta i file senza firma ibrida.
@@ -196,7 +196,7 @@ ct = ct_PQ || ct_T   (1665 B);  ek = ek_PQ || ek_T (1665 B)
 
 ## 6. Piano e test
 
-- Fase 1 (questo prototipo): `kryptogram_pq.py` + `tests/test_pq.py` (roundtrip, meta' ML-DSA o P-384 invalida, componente
+- Fase 1 (questo prototipo): `kryptogram/pq.py` + `tests/test_pq.py` (roundtrip, meta' ML-DSA o P-384 invalida, componente
   tolta o sostituita, TAG e contesto errati, `r`/`s` fuori intervallo, nonce deterministico, nessun corto-circuito, codifica
   chiavi, dimensioni, `classify_signature`, cross-check liboqs se presente, assenza backend con errore italiano chiaro).
 - Fase 2: integrare in busta KRG4 (magic, flags, layout), vettori di test condivisi Python/JS in `tests/vectors/`.

@@ -1,12 +1,12 @@
 # Specifica kg32 e Sigillo KryptoGram (v1)
 
-Stato: **normativa**. Implementazione di riferimento: `kryptogram_glyphs.py`. Corpus di conformita' congelato:
+Stato: **normativa**. Implementazione di riferimento: `kryptogram/glyphs.py`. Corpus di conformita' congelato:
 `tests/vectors/sigil_vectors.json` (generato e verificato da `tests/vectors/make_sigil_vectors.py --check`).
 
 ## Cosa e' e cosa NON e'
 
 kg32 e il Sigillo sono uno **strato di presentazione** sopra la crittografia vera (NXS3, `docs/spec-nxs3.md`).
-Non cifrano e non danno riservatezza: l'alfabeto fonetico di `nexa_lib` e' monoalfabetico e resta una notazione.
+Non cifrano e non danno riservatezza: l'alfabeto fonetico di `kryptogram.alphabet` e' monoalfabetico e resta una notazione.
 kg32 serve a *trascrivere* byte gia' protetti (buste, chiavi pubbliche, quote di recupero) in modo leggibile,
 copiabile a mano e con rilevamento errori. Il Sigillo serve a *riconoscere* una chiave a colpo d'occhio.
 Entrambi sono privi di segreti: chiunque puo' ricalcolarli.
@@ -30,7 +30,7 @@ bech32m pura; le due forme si convertono l'una nell'altra senza perdita e hanno 
 Un decoder DEVE rifiutare una riga che mescola glifi e ASCII nei dati. Il decoder ASCII accetta anche la forma
 interamente maiuscola (BIP-173); la forma a glifi e' solo minuscola per l'HRP.
 
-Criteri di scelta della tavola: 22 glifi vengono dall'inventario del progetto (`nexa_lib`: pool dinamico e
+Criteri di scelta della tavola: 22 glifi vengono dall'inventario del progetto (`kryptogram.alphabet`: pool dinamico e
 simboli speciali), 10 sono simboli matematici aggiunti perche' l'inventario, tolti i quasi-doppioni, non arriva
 a 32. Esclusi: `≋` (simile a `≈`), `⨁` (simile a `⊕`), `⊓` (simile a `∪`), `⌇` (simile a `⌁`), `∇` (simile a
 `∆`), `⋑` (specchio di `⋐`), `⌖` (simile a `⊕`/`⊙`; riservato a "partenza" nel randomart), `≤` (specchio di
@@ -42,28 +42,28 @@ correzione esistono.
 
 | i | bech32 | glifo | punto di codice | nome Unicode | origine |
 | --- | --- | --- | --- | --- | --- |
-| 0 | `q` | ⊕ | U+2295 | Circled Plus | nexa_lib |
-| 1 | `p` | ∿ | U+223F | Sine Wave | nexa_lib |
-| 2 | `z` | ⊙ | U+2299 | Circled Dot Operator | nexa_lib |
-| 3 | `r` | ∪ | U+222A | Union | nexa_lib |
-| 4 | `y` | ⌁ | U+2301 | Electric Arrow | nexa_lib |
-| 5 | `9` | ∆ | U+2206 | Increment | nexa_lib |
-| 6 | `x` | ƒ | U+0192 | Latin Small Letter F With Hook | nexa_lib |
-| 7 | `8` | ⅁ | U+2141 | Turned Sans-Serif Capital G | nexa_lib |
-| 8 | `g` | ⊥ | U+22A5 | Up Tack | nexa_lib |
-| 9 | `f` | ⌯ | U+232F | Symmetry | nexa_lib |
-| 10 | `2` | ⋔ | U+22D4 | Pitchfork | nexa_lib |
-| 11 | `t` | ⋒ | U+22D2 | Double Intersection | nexa_lib |
-| 12 | `v` | ⌐ | U+2310 | Reversed Not Sign | nexa_lib |
-| 13 | `d` | ⌿ | U+233F | Apl Functional Symbol Slash Bar | nexa_lib |
-| 14 | `w` | ≈ | U+2248 | Almost Equal To | nexa_lib |
-| 15 | `0` | ↑ | U+2191 | Upwards Arrow | nexa_lib |
-| 16 | `s` | ⊞ | U+229E | Squared Plus | nexa_lib |
-| 17 | `3` | ◊ | U+25CA | Lozenge | nexa_lib |
-| 18 | `j` | ⋐ | U+22D0 | Double Subset | nexa_lib |
-| 19 | `n` | ≥ | U+2265 | Greater-Than Or Equal To | nexa_lib |
-| 20 | `5` | ⇒ | U+21D2 | Rightwards Double Arrow | nexa_lib |
-| 21 | `4` | ∴ | U+2234 | Therefore | nexa_lib |
+| 0 | `q` | ⊕ | U+2295 | Circled Plus | kryptogram.alphabet |
+| 1 | `p` | ∿ | U+223F | Sine Wave | kryptogram.alphabet |
+| 2 | `z` | ⊙ | U+2299 | Circled Dot Operator | kryptogram.alphabet |
+| 3 | `r` | ∪ | U+222A | Union | kryptogram.alphabet |
+| 4 | `y` | ⌁ | U+2301 | Electric Arrow | kryptogram.alphabet |
+| 5 | `9` | ∆ | U+2206 | Increment | kryptogram.alphabet |
+| 6 | `x` | ƒ | U+0192 | Latin Small Letter F With Hook | kryptogram.alphabet |
+| 7 | `8` | ⅁ | U+2141 | Turned Sans-Serif Capital G | kryptogram.alphabet |
+| 8 | `g` | ⊥ | U+22A5 | Up Tack | kryptogram.alphabet |
+| 9 | `f` | ⌯ | U+232F | Symmetry | kryptogram.alphabet |
+| 10 | `2` | ⋔ | U+22D4 | Pitchfork | kryptogram.alphabet |
+| 11 | `t` | ⋒ | U+22D2 | Double Intersection | kryptogram.alphabet |
+| 12 | `v` | ⌐ | U+2310 | Reversed Not Sign | kryptogram.alphabet |
+| 13 | `d` | ⌿ | U+233F | Apl Functional Symbol Slash Bar | kryptogram.alphabet |
+| 14 | `w` | ≈ | U+2248 | Almost Equal To | kryptogram.alphabet |
+| 15 | `0` | ↑ | U+2191 | Upwards Arrow | kryptogram.alphabet |
+| 16 | `s` | ⊞ | U+229E | Squared Plus | kryptogram.alphabet |
+| 17 | `3` | ◊ | U+25CA | Lozenge | kryptogram.alphabet |
+| 18 | `j` | ⋐ | U+22D0 | Double Subset | kryptogram.alphabet |
+| 19 | `n` | ≥ | U+2265 | Greater-Than Or Equal To | kryptogram.alphabet |
+| 20 | `5` | ⇒ | U+21D2 | Rightwards Double Arrow | kryptogram.alphabet |
+| 21 | `4` | ∴ | U+2234 | Therefore | kryptogram.alphabet |
 | 22 | `k` | ∞ | U+221E | Infinity | estensione |
 | 23 | `h` | ⋈ | U+22C8 | Bowtie | estensione |
 | 24 | `c` | ∮ | U+222E | Contour Integral | estensione |

@@ -1,6 +1,6 @@
-# Specifica formato NXS3 (KryptoGram v1.1)
+# Specifica del formato KryptoGram NXS3 (KryptoGram v1.1)
 
-Stato: **normativa**. Python (`nexa_crypto_v2.py`) e Web Terminal (`web/nxs3.js`) DEVONO produrre e accettare
+Stato: **normativa**. Python (`kryptogram/crypto.py`) e Web Terminal (`web/nxs3.js`) DEVONO produrre e accettare
 esattamente questo formato. I vettori di test in `tests/vectors/nxs3_vectors.json` sono la verità di riferimento.
 
 NXS3 è cifratura **simmetrica basata su passphrase** con firma Ed25519 opzionale.

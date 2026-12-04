@@ -1,4 +1,4 @@
-# NEXA-S / KryptoGram — Whitepaper Tecnico
+# KryptoGram — Whitepaper Tecnico
 
 > **Nota (v1.1.0).** Le sezioni su **NXS2** (formato v2, KEM ibrido ML-KEM-768 + X25519, BLAKE3, benchmark stimati)
 > sono **storiche**. La specifica [spec-nxs3.md](./spec-nxs3.md) le sostituisce ed è normativa.
@@ -86,7 +86,7 @@ shared_secret = HKDF-SHA256(
 - Deterministica (no rischio nonce reuse)
 - Fornita da libsodium/PyNaCl (libreria largamente usata)
 
-**Uso in NEXA-S:**
+**Uso in KryptoGram:**
 - Firma metadata (filename, timestamp, hash BLAKE3)
 - In NXS3: firma su `prefisso || ciphertext`, verificata prima della KDF (vedi spec); opzionale (`--sign-key`)
 - In NXS2 la firma non veniva verificata in decifratura (bug corretto con NXS3)

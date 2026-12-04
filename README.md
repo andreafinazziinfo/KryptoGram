@@ -63,7 +63,7 @@ kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt --require-signature
 ```
 
 I nomi esatti delle opzioni sono mostrati da `kryptogram <comando> --help`. L'output testuale è Base64url senza padding.
-Il flag `--nexa` traslittera in glifi **prima** di cifrare; la chiave d'alfabeto va passata con `--alphabet-key-file`,
+Il flag `--glyphs` (alias deprecato `--nexa`, rimosso nella 1.3) traslittera in glifi **prima** di cifrare; la chiave d'alfabeto va passata con `--alphabet-key-file`,
 `--alphabet-key-prompt` o `KRYPTOGRAM_ALPHABET_KEY`, mai in argv.
 
 I file `NXS2` e `NEXA1` creati in precedenza restano decifrabili (sola lettura) per consentire la migrazione.
@@ -123,7 +123,7 @@ kryptogram encrypt --in nota.txt --out nota.nxs3 --profile pc
 
 - `scan` segnala come **esposto** il testo protetto solo dai glifi: è leggibile da chiunque.
 - Le buste NXS2 della vecchia Web Terminal (AES-GCM/PBKDF2) non si migrano: vanno aperte con la versione precedente.
-- La lista di parole (`kryptogram_wordlist.txt`) è riproducibile con `python scripts/make_wordlist.py --check`.
+- La lista di parole (`kryptogram/data/wordlist.txt`) è riproducibile con `python scripts/make_wordlist.py --check`.
 
 ### Gestione dei segreti
 
@@ -149,7 +149,7 @@ Dettagli in `docs/spec-kg32.md`.
 
 ## Post-quantum (sperimentale)
 
-`pip install ".[pq]"` abilita il prototipo di firma ibrida **ML-DSA-87 + ECDSA P-384** (`kryptogram_pq.py`,
+`pip install ".[pq]"` abilita il prototipo di firma ibrida **ML-DSA-87 + ECDSA P-384** (`kryptogram/pq.py`,
 progetto in `docs/pq-design.md`). Non è ancora usato nel formato delle buste: NXS3 resta invariato. Dopo l'avviso
 NSA del 2 dicembre 2026 le firme solo Ed25519 sono considerate non più sufficienti da sole: i file esistenti restano
 leggibili e verranno segnalati, mai rifiutati. La Web Terminal verificherà le firme post-quantum ma non firmerà.
@@ -178,14 +178,16 @@ nessuna chiamata di rete). Alcuni browser limitano WebAssembly da `file://`: in 
 
 | Percorso | Descrizione |
 | --- | --- |
-| `kryptogram.py`, `nexa_cli_v2.py` | CLI (`kryptogram`) |
-| `nexa_crypto_v2.py` | Libreria NXS3 (lettura legacy NXS2/NEXA1) |
-| `nexa_lib.py` | Conlang a glifi (offuscamento visivo) |
+| `kryptogram/` | Pacchetto Python (`python -m kryptogram`, comando `kryptogram`) |
+| `kryptogram/cli.py`, `kryptogram/__main__.py` | CLI (`kryptogram`) |
+| `kryptogram/crypto.py` | Libreria NXS3 (lettura legacy NXS2/NEXA1) |
+| `kryptogram/alphabet.py` | Conlang a glifi (offuscamento visivo) |
 | `index.html`, `app.js`, `web/` | Web Terminal |
-| `gui_nexa.py` | GUI Tkinter |
-| `cyclelab_bridge.py` | Integrazione con CycleLab (progetto dell'autore) |
-| `vscode_nexa_s/` | Estensione VS Code: usa la CLI installata, vedi il suo README |
-| `obsidian_nexa_s/` | Plugin Obsidian: solo visualizzazione, **nessuna crittografia** |
+| `kryptogram/gui.py` | GUI Tkinter (`kryptogram-gui`) |
+| `kryptogram/cyclelab.py` | Integrazione con CycleLab (progetto dell'autore) |
+| `vscode-kryptogram/` | Estensione VS Code: usa la CLI installata, vedi il suo README |
+| `obsidian-kryptogram/` | Plugin Obsidian: solo visualizzazione, **nessuna crittografia** |
+| `nexa_*.py`, `kryptogram_*.py`, `cyclelab_bridge.py`, `gui_nexa.py` | Shim di compatibilità con i vecchi nomi dei moduli (`DeprecationWarning`, rimossi nella 1.3) |
 | `run_ci.py` | Runner locale di test e controlli |
 | [LOCAL_TODO.md](./LOCAL_TODO.md) | Verifiche manuali ancora da fare |
 

@@ -16,8 +16,8 @@ from typing import Any
 import pytest
 from nacl.bindings import crypto_aead_chacha20poly1305_ietf_encrypt  # noqa: F401  (usato da test legacy)
 
-import nexa_crypto_v2 as nc
-from nexa_crypto_v2 import (
+from kryptogram import crypto as nc
+from kryptogram.crypto import (
     AuthenticationError,
     EnvelopeError,
     KDFParams,
@@ -460,22 +460,22 @@ def test_legacy_nxs2_blake3_hash_accepted_when_available(fast_legacy: None) -> N
 
 
 # --------------------------------------------------------------------------------------
-# C1: nexa_encrypt non contiene piu' crittografia fatta in casa
+# C1: kryptogram.legacy_encrypt non contiene piu' crittografia fatta in casa
 # --------------------------------------------------------------------------------------
-def test_nexa_encrypt_has_no_homemade_crypto() -> None:
-    source = (ROOT / "nexa_encrypt.py").read_text(encoding="utf-8").lower()
+def test_legacy_encrypt_has_no_homemade_crypto() -> None:
+    source = (ROOT / "kryptogram/legacy_encrypt.py").read_text(encoding="utf-8").lower()
     for forbidden in ("keystream", "xor", "^ ", "sha256", "pbkdf2", "hashlib", "chacha20poly1305("):
         assert forbidden not in source
-    import nexa_encrypt
+    from kryptogram import legacy_encrypt
 
-    assert not hasattr(nexa_encrypt, "HAS_CRYPTOGRAPHY") and not hasattr(nexa_encrypt, "derive_key")
+    assert not hasattr(legacy_encrypt, "HAS_CRYPTOGRAPHY") and not hasattr(legacy_encrypt, "derive_key")
 
 
-def test_nexa_encrypt_writes_nxs3_even_without_cryptography_package() -> None:
+def test_legacy_encrypt_writes_nxs3_even_without_cryptography_package() -> None:
     code = (
         "import sys; sys.modules['cryptography'] = None\n"
-        "import nexa_encrypt as ne\n"
-        "from nexa_crypto_v2 import KDFParams, pack_nxs3_envelope\n"
+        "import kryptogram.legacy_encrypt as ne\n"
+        "from kryptogram.crypto import KDFParams, pack_nxs3_envelope\n"
         "env = ne.encrypt_bytes(b'dati', 'pw-shim')\n"
         "assert env[:4] == b'NXS3', env[:8]\n"
         "assert ne.decrypt_bytes(env, 'pw-shim') == b'dati'\n"
@@ -496,7 +496,7 @@ def test_hash_blake3_never_silently_falls_back(monkeypatch: pytest.MonkeyPatch) 
 
 def test_source_has_no_pbkdf2_or_kyber_claims() -> None:
     source: Callable[[str], str] = lambda name: (ROOT / name).read_text(encoding="utf-8").lower()  # noqa: E731
-    crypto = source("nexa_crypto_v2.py")
+    crypto = source("kryptogram/crypto.py")
     assert "pbkdf2_hmac(" in crypto  # solo per lettura NEXA1 legacy
     assert crypto.count("pbkdf2") <= 3
     assert "pqcrypto" not in crypto and "kyber_" not in crypto and nc.PQ_AVAILABLE is False
