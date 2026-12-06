@@ -179,6 +179,7 @@ non si ricava nulla. Ogni quota ha un checksum che individua gli errori di copia
 kryptogram recovery new --threshold 2 --shares 3 --glyphs --print ./quote    # nuovo segreto di recupero, quote stampabili
 kryptogram recovery split -k 2 -n 3 --passphrase                            # divide una passphrase (max 61 byte UTF-8)
 kryptogram recovery combine                                                  # ricostruisce dalle quote, solo sul terminale
+kryptogram recovery check --shares-file quote.txt                           # controlla le quote (ogni 3 mesi), senza mostrare il segreto
 ```
 
 Conserva le quote in luoghi diversi e non fotografarle nel cloud. Procedura e prova periodica:
@@ -189,7 +190,8 @@ Conserva le quote in luoghi diversi e non fotografarle nel cloud. Procedura e pr
 - `kryptogram view FILE`: decifra in memoria e mostra il testo nel terminale, senza scrivere nulla su disco.
 - `kryptogram open FILE [--app CMD]`: decifra in una cartella temporanea privata (0700), apre il file e alla chiusura
   lo sovrascrive e rimuove la cartella, anche con Ctrl+C. Su SSD e file system moderni la sovrascrittura non è
-  garantita, e le applicazioni possono tenere copie in cache.
+  garantita, e le applicazioni possono tenere copie in cache. Su Linux la cartella temporanea è creata in `/dev/shm` (RAM),
+  quindi il file in chiaro non tocca il disco; `--tmpdir` sceglie un'altra base.
 
 Entrambi supportano NXS3, NXS2, NEXA1 e KRG4, firme e YubiKey.
 

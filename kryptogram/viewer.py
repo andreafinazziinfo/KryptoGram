@@ -478,6 +478,27 @@ def wait_for_enter() -> None:
     sys.stdin.readline()
 
 
+# tmpfs in RAM di Linux, scelto di proposito.
+RAM_TMP = "/dev/shm"  # noqa: S108  # nosec B108
+
+
+def default_tmp_base(explicit: str | None = None) -> tuple[str | None, str]:
+    """Base per la cartella temporanea di ``open``: ``(cartella o None=sistema, messaggio per l'utente)``.
+
+    ``--tmpdir`` ha sempre la precedenza. Su Linux si preferisce ``/dev/shm`` (RAM) se esiste ed e' scrivibile:
+    il chiaro non tocca il disco (niente journal, snapshot o blocchi SSD da cui recuperarlo). Altrimenti il
+    temporaneo di sistema, che di solito e' su disco.
+    """
+    if explicit:
+        return explicit, f"Cartella temporanea indicata con --tmpdir: {explicit}."
+    ram = RAM_TMP
+    if sys.platform.startswith("linux") and os.path.isdir(ram) and os.access(ram, os.W_OK | os.X_OK):
+        return ram, (f"Uso {ram} (memoria RAM): il file in chiaro non viene scritto su disco, quindi non resta "
+                     "nei journal, negli snapshot o nei blocchi dell'SSD.")
+    return None, ("Uso la cartella temporanea di sistema, di solito su disco: il file in chiaro puo' lasciare "
+                  "tracce recuperabili (indicare un disco RAM con --tmpdir).")
+
+
 OPEN_WARNING = (
     "Avviso: l'applicazione puo' lasciare cache, 'file recenti', miniature o copie di ripristino fuori da questa "
     "cartella; la sovrascrittura con zeri e' best effort e non e' garantita su SSD o filesystem con journaling."
@@ -489,8 +510,10 @@ def cmd_open(args: argparse.Namespace) -> int:
     try:
         opened = _unlock(args)
         name = suggested_name(opened)
-        tmp = Path(tempfile.mkdtemp(prefix="kryptogram-", dir=args.tmpdir or None))
+        base, base_note = default_tmp_base(args.tmpdir)
+        tmp = Path(tempfile.mkdtemp(prefix="kryptogram-", dir=base))
         os.chmod(tmp, 0o700)
+        print(base_note, file=sys.stderr)
         target = tmp / name
         _write_private_file(target, opened.payload)
         print(f"File temporaneo: {target}", file=sys.stderr)
@@ -534,7 +557,8 @@ def register_cli(subparsers: Any) -> None:
     op = subparsers.add_parser("open", help="Apre un file cifrato con un'app in una cartella temporanea privata")
     _add_common(op)
     op.add_argument("--app", help="Comando dell'applicazione (default: app predefinita del sistema)")
-    op.add_argument("--tmpdir", help="Cartella dove creare quella temporanea (es. un disco RAM)")
+    op.add_argument("--tmpdir", help="Cartella dove creare quella temporanea (default: /dev/shm su Linux se "
+                         "disponibile, altrimenti il temporaneo di sistema)")
     vw.set_defaults(func=cmd_view)
     op.set_defaults(func=cmd_open)
 
