@@ -138,6 +138,20 @@ def validate_credential_name(name: Any) -> str:
     return name
 
 
+def check_new_credential_name(name: Any) -> str:
+    """Nome di una credenziale NUOVA (registrazione, aggiunta, import): 1..64 caratteri stampabili.
+
+    Le voci gia' salvate con nomi piu' lunghi continuano a caricarsi (``CredentialStore.load`` non lo applica).
+    """
+    if not isinstance(name, str) or not name:
+        raise Fido2Error(f"nome credenziale non valido: servono da 1 a {MAX_NAME_LEN} caratteri stampabili")
+    if len(name) > MAX_NAME_LEN:
+        raise Fido2Error(f"nome credenziale troppo lungo ({len(name)} caratteri): il massimo e' {MAX_NAME_LEN}")
+    if not name.isprintable():
+        raise Fido2Error("nome credenziale non valido: contiene caratteri di controllo o non stampabili")
+    return name
+
+
 def credential_descriptor(cred: Credential) -> str:
     """Descrittore JSON (stesso formato esportato dal browser): 2 spazi di indentazione e a capo finale."""
     payload = {
@@ -272,6 +286,7 @@ class FakePrfProvider(PrfProvider):
 
     def enroll(self, rp_id: str, name: str) -> Credential:
         _check_rp_id(rp_id)
+        check_new_credential_name(name)
         if self.cancel:
             raise Fido2CancelledError("operazione annullata")
         if not self.connected:
@@ -416,8 +431,7 @@ class YubikeyPrfProvider(PrfProvider):
     # ---- operazioni ----
     def enroll(self, rp_id: str, name: str) -> Credential:
         _check_rp_id(rp_id)
-        if not name:
-            raise Fido2Error("nome credenziale vuoto")
+        check_new_credential_name(name)
         found_client = False
         for client, close in self._clients(rp_id):
             found_client = True
@@ -620,6 +634,7 @@ class CredentialStore:
             raise Fido2Error(f"impossibile scrivere '{self.path}': {exc.strerror or exc}") from exc
 
     def add(self, cred: Credential) -> None:
+        check_new_credential_name(cred.name)
         creds = self.load()
         if any(c.name == cred.name for c in creds):
             raise Fido2Error(f"esiste gia' una credenziale di nome '{cred.name}'")

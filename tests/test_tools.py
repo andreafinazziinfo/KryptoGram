@@ -900,15 +900,77 @@ def test_migrate_to_v4_unit_all_sources(fast_legacy: None) -> None:
 def test_migrate_to_v4_byte_verification_fails_loudly(fast_legacy: None, monkeypatch: pytest.MonkeyPatch) -> None:
     from kryptogram import v4 as kv4
 
-    real = kv4.unpack_krg4
+    real = kv4.decrypt_stream
 
-    def lying(envelope: bytes, passphrase: str, **kw: Any) -> nc.DecryptResult:
-        res = real(envelope, passphrase, **kw)
-        return nc.DecryptResult(res.payload + b"!", res.metadata, res.format, res.signed, res.signer_pk)
+    def lying(src: Any, dst: Any, passphrase: str, **kw: Any) -> Any:
+        res = real(src, dst, passphrase, **kw)
+        dst.write(b"!")
+        return res
 
-    monkeypatch.setattr(kv4, "unpack_krg4", lying)
+    monkeypatch.setattr(kv4, "decrypt_stream", lying)
     with pytest.raises(kt.MigrationError, match="verifica fallita"):
         kt.migrate_to_v4(make_nxs2(b"x", PW), PW, kdf_params=FAST)
+
+
+def test_migrate_to_v4_spool_is_private_and_removed(
+    fast_legacy: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import tempfile as _tf
+
+    from kryptogram import v4 as kv4
+
+    seen: list[tuple[str, int, int]] = []
+    real = kv4.encrypt_stream
+
+    def spy(src: Any, size: int, dst: Any, passphrase: str, **kw: Any) -> int:
+        path = src.name
+        seen.append((path, os.stat(path).st_mode & 0o777, os.stat(os.path.dirname(path)).st_mode & 0o777))
+        assert src.read(3) == b"abc"
+        src.seek(0)
+        return real(src, size, dst, passphrase, **kw)
+
+    monkeypatch.setattr(kv4, "encrypt_stream", spy)
+    monkeypatch.setattr(_tf, "tempdir", str(tmp_path))
+    kt.migrate_to_v4(make_nxs2(b"abc segreto", PW), PW, kdf_params=FAST)
+    assert len(seen) == 1 and not os.path.exists(os.path.dirname(seen[0][0]))
+    if os.name == "posix":
+        assert seen[0][1] == 0o600 and seen[0][2] == 0o700
+    assert list(tmp_path.iterdir()) == []
+
+    def boom(*a: Any, **k: Any) -> int:
+        raise RuntimeError("guasto")
+
+    monkeypatch.setattr(kv4, "encrypt_stream", boom)
+    with pytest.raises(RuntimeError):
+        kt.migrate_to_v4(make_nxs2(b"abc", PW), PW, kdf_params=FAST)
+    assert list(tmp_path.iterdir()) == []  # spool rimosso anche su errore
+
+
+def test_migrate_to_v4_stream_memory_bound_20mb(fast_legacy: None, tmp_path: Path) -> None:
+    import tracemalloc
+
+    from kryptogram import v4 as kv4
+
+    size = 20 * 1024 * 1024
+    payload = os.urandom(size)
+    env = pack_nxs3_envelope(payload, PW, kdf_params=FAST, min_pad=4096)
+    out = tmp_path / "grande.krg"
+    tracemalloc.start()
+    try:
+        unpack_envelope(env, PW)  # parte legacy a file intero: il suo picco e' il limite inevitabile
+        _, legacy_peak = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        with out.open("w+b") as fh:
+            kt.migrate_to_v4_stream(env, PW, fh, kdf_params=FAST, chunk_size=65536)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    # Il picco di migrate = quello della sola apertura legacy (+ margine): niente busta KRG4 ne' seconda copia del
+    # chiaro in memoria per scrittura e verifica.
+    assert legacy_peak > size and peak < legacy_peak + 4 * 1024 * 1024, (peak, legacy_peak)
+    sink = kt._HashSink()
+    kv4.decrypt_stream(out, sink, PW)  # type: ignore[arg-type]
+    assert sink.size == size and sink.digest() == hashlib.sha512(payload).digest()
 
 
 def test_migrate_to_v4_nxs3_with_fido2_source_and_target(fast_legacy: None) -> None:
@@ -974,3 +1036,54 @@ def test_migrate_cli_to_v4_signed_and_option_errors(cli: _Cli, legacy_dir: Path,
     code, out, err = cli("migrate", str(legacy_dir / "a.kg"), "--chunk-size", "4k", "--passphrase-stdin",
                          stdin=f"{PW}\n")
     assert code == 1 and "--to v4" in err
+
+
+# --------------------------------------------------------------------------------------
+# scan: informazioni Fase C (destinatari / passphrase / PSK)
+# --------------------------------------------------------------------------------------
+class _InfoWithExtras:
+    def __init__(self, real: Any, **extra: Any) -> None:
+        self._real, self._extra = real, extra
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self._extra:
+            return self._extra[name]
+        return getattr(self._real, name)
+
+
+def test_scan_krg4_without_phase_c_attributes_has_no_extra_keys(tmp_path: Path) -> None:
+    from kryptogram import v4 as kv4
+
+    f = tmp_path / "a.krg"
+    f.write_bytes(_krg4())
+    if hasattr(kv4.inspect_header(f.read_bytes()), "recipients_count"):
+        pytest.skip("v4.inspect_header espone gia' gli attributi Fase C")
+    (e,) = kt.scan_paths([f])
+    d = e.to_dict()
+    assert "recipients_count" not in d and "has_pass_slot" not in d and "psk" not in d
+    assert "destinatari" not in e.note and "PSK" not in e.note
+
+
+def test_scan_krg4_shows_phase_c_info(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kryptogram import v4 as kv4
+
+    f = tmp_path / "a.krg"
+    f.write_bytes(_krg4())
+    real = kv4.inspect_header
+    monkeypatch.setattr(kv4, "inspect_header",
+                        lambda head: _InfoWithExtras(real(head), recipients_count=3, has_pass_slot=True, psk=True))
+    (e,) = kt.scan_paths([f])
+    assert (e.recipients_count, e.has_pass_slot, e.psk) == (3, True, True)
+    assert "destinatari: 3" in e.note and "passphrase: sì" in e.note and "PSK" in e.note
+    d = e.to_dict()
+    assert d["recipients_count"] == 3 and d["has_pass_slot"] is True and d["psk"] is True
+    assert "destinatari: 3" in kt.format_scan_table([e])
+    monkeypatch.setattr(kv4, "inspect_header",
+                        lambda head: _InfoWithExtras(real(head), recipients_count=0, has_pass_slot=False, psk=False))
+    (e2,) = kt.scan_paths([f])
+    assert "destinatari" not in e2.note and "PSK" not in e2.note and "passphrase: no" not in e2.note
+    assert e2.to_dict()["has_pass_slot"] is False
+    monkeypatch.setattr(kv4, "inspect_header",
+                        lambda head: _InfoWithExtras(real(head), recipients_count=2, has_pass_slot=False))
+    (e3,) = kt.scan_paths([f])
+    assert "destinatari: 2" in e3.note and "passphrase: no" in e3.note and e3.psk is False
