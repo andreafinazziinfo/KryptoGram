@@ -5,10 +5,12 @@ Pagina statica e offline (`index.html` + `app.js` + `style.css`), nessuna rete (
 | File | Ruolo |
 | --- | --- |
 | `nxs3.js` | NXS3 (docs/spec-nxs3.md): cifratura non firmata, decifratura con **sola verifica** delle firme e FIDO2 (docs/spec-nxs3-fido2.md); `decrypt(env, pass, {prf, expectedSigner, requireSignature})` |
+| `krg4.js` | KRG4 (docs/spec-krg4.md, anteprima): **sola decifratura e verifica**, a blocchi (secretstream), HKDF-SHA-512, FIDO2 con la stessa funzione `prf`, firma ibrida ML-DSA-87 + ECDSA P-384 verificata prima della KDF; `decrypt(env, pass, {prf, expectedSigner, requireSignature, onProgress, onMeta})`. Le buste per destinatari a chiave pubblica (flag RECIPIENTS) sono rifiutate: si aprono solo con la CLI |
 | `kdf-worker.js` | Argon2id in un Web Worker (anche `worker_threads` di Node nei test); `worker-src 'self'`, niente `blob:` |
 | `kdf-client.js` | Client del worker; se il worker non parte, KDF sul thread principale con nota visibile |
-| `siglabels.js` | Etichette di robustezza della firma (Ed25519 = ambra, mai rifiutata); gancio per la futura etichetta ibrida PQ |
-| `vendor/` | libsodium e hash-wasm (vedi `vendor/README.md`) |
+| `siglabels.js` | Etichette di robustezza della firma: Ed25519 = ambra (mai rifiutata); ibrida ML-DSA-87 + ECDSA P-384 = verde solo con firmatario atteso coincidente, altrimenti ambra "firma valida, firmatario non verificato" |
+| `vendor/` | libsodium, hash-wasm e `noble-pq.min.js` (ML-DSA-87 solo verifica + SHA3-256, bundle riproducibile con `npm run build:vendor`; vedi `vendor/README.md`) |
+| `vendor-src/`, `scripts/build-vendor.mjs` | sorgente e script di costruzione del bundle `noble-pq.min.js` (esbuild, `@noble/post-quantum` 0.7.1) |
 
 ## Firme: solo verifica
 
@@ -17,6 +19,24 @@ Le firme si creano solo con la CLI (`kryptogram encrypt --sign-key`). Qui si ver
 della KDF, con firmatario atteso e/o "richiedi firma valida". Ed25519 e' sempre segnalato in ambra
 ("firma Ed25519: non più sufficiente da sola (avviso NSA dic. 2026)"), mai rifiutato. I test costruiscono buste firmate
 con un helper solo-test (`test/helpers/signing.js`) o con i vettori Python.
+
+## KRG4 nel browser (anteprima, solo apertura e verifica)
+
+- Il Vault riconosce il formato dal magic (`KRG4` o `NXS3`). Una busta si apre incollando il Base64url oppure scegliendo un
+  file (`.krg`): il file e' letto per intero in memoria, **massimo 512 MiB** (oltre: messaggio chiaro, usare la CLI), ma
+  decifrato blocco per blocco; i dati sono resi disponibili solo dopo il blocco `FINAL` verificato.
+- Ordine (spec): struttura e limiti -> firma ibrida -> policy (firmatario atteso, richiedi firma) -> Argon2id (+ PRF/YubiKey)
+  -> blocchi. La firma ibrida e' valida solo se verificano **entrambe** le componenti (nessun corto-circuito): ML-DSA-87 con
+  `noble-pq.min.js`, ECDSA P-384 / SHA-384 con **WebCrypto** (`crypto.subtle`, in contesto sicuro: https o `http://localhost`;
+  senza WebCrypto una busta firmata e' rifiutata con messaggio chiaro, le non firmate funzionano).
+- "Firmatario atteso": chiave pubblica composita (2690 byte = 5380 caratteri esadecimali) incollata o da file `.pqpk`
+  (`kryptogram keygen --pq`). Etichetta verde solo se la firma e' valida **e** il firmatario atteso coincide; firma valida
+  senza firmatario atteso: ambra "firma valida, firmatario non verificato". L'impronta mostrata e' SHA3-256 della chiave.
+- Il nome (`meta.name`) e' mostrato con i caratteri di controllo/bidi neutralizzati; il download usa solo l'ultimo componente
+  e rifiuta nomi non sicuri (stesse regole di `decrypt --restore-name`), ripiegando su `decifrato.bin`.
+- Il browser non cifra in KRG4 e non firma mai (`test/no-signing.test.js`).
+- Differenze note rispetto alla CLI: `meta.ts` oltre 2^53 e interi di `size` oltre 2^53 sono rifiutati (la CLI Python accetta
+  `ts` arbitrariamente grande).
 
 ## YubiKey / FIDO2 nel browser
 
@@ -45,4 +65,6 @@ Contiene solo dati non segreti, gli stessi campi di una voce di `fido2.json` del
 
 ## Test
 
-`cd web && npm test` (node:test + jsdom). Vettori: `../tests/vectors/*.json` (sola lettura).
+`cd web && npm test` (node:test + jsdom). Vettori: `../tests/vectors/*.json` (sola lettura), tra cui `krg4_vectors.json` (decifratura
+di tutti i casi, FIDO2 con PRF finta e firmati). `test/helpers/krg4enc.js` e' un costruttore di buste KRG4 **solo per i test**
+(indipendente da `krg4.js`: HKDF di `node:crypto`) per fabbricare casi limite; non e' mai caricato dalla pagina.

@@ -1485,3 +1485,71 @@ input:checked + .slider:before {
   display: block;
   margin-top: 3px;
 }
+
+/* ---- KRG4: risultato della decifratura e ispettore della struttura ---- */
+.krg4-result {
+  margin: 0 1rem 0.75rem;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 255, 157, 0.25);
+  border-radius: 8px;
+  background: rgba(8, 12, 20, 0.5);
+  display: grid;
+  gap: 8px;
+}
+
+.krg4-result-title,
+.krg4-layout-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--accent-emerald);
+}
+
+.krg4-rows {
+  display: grid;
+  gap: 4px;
+}
+
+.krg4-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 11rem) 1fr;
+  gap: 8px;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.krg4-row .krg4-k {
+  color: var(--text-muted);
+}
+
+.krg4-row .krg4-v {
+  font-family: var(--font-mono);
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.krg4-layout {
+  margin: 0 0 1rem;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 243, 255, 0.18);
+  border-radius: 8px;
+  display: grid;
+  gap: 8px;
+}
+
+.krg4-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 0.75rem;
+}
+
+.inspect-open {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 0.75rem;
+}
+
+.inspect-open .sign-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}

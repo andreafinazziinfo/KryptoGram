@@ -287,7 +287,7 @@
               <span class="badge badge-cyan">AEAD ENGINE</span>
               <h2>Busta Crittografica KryptoGram</h2>
             </div>
-            <span class="crypto-chip">NXS3 &bull; Argon2id &bull; XChaCha20-Poly1305 &bull; Ed25519 opzionale</span>
+            <span class="crypto-chip">NXS3 &bull; KRG4 (anteprima, solo apertura) &bull; Argon2id &bull; XChaCha20-Poly1305 &bull; firme: Ed25519 (legacy) / ML-DSA-87 + ECDSA P-384</span>
           </div>
 
           <div class="vault-form">
@@ -326,15 +326,28 @@
               </div>
             </div>
 
+            <!-- Apertura di una busta da file (KRG4 anche di molti MiB: letta in memoria, massimo 512 MiB) -->
+            <div class="sign-panel" id="filePanel">
+              <label for="vaultFileInput">Apri una busta da file (.krg KRG4, oppure NXS3 binario)</label>
+              <input type="file" id="vaultFileInput" class="cyber-input" accept=".krg,.bin,application/octet-stream">
+              <span class="sign-note" id="vaultFileInfo">Nessun file selezionato: si usa il testo Base64url nel box a destra. Il file è letto per intero in memoria (massimo 512 MiB); per file più grandi usa la CLI.</span>
+              <div class="sign-actions">
+                <button type="button" class="btn btn-secondary" id="vaultFileClearBtn" hidden>Rimuovi file</button>
+              </div>
+            </div>
+
             <div class="sign-panel">
               <span class="sign-note" id="verifyOnlyNote">Le firme si creano solo con la CLI (kryptogram encrypt --sign-key). Qui si verificano soltanto.</span>
-              <label for="expectedSignerInput">Firmatario atteso in decifratura (chiave pubblica hex, 64 caratteri)</label>
+              <label for="expectedSignerInput">Firmatario atteso in decifratura (chiave pubblica in esadecimale: NXS3 = Ed25519, 64 caratteri; KRG4 = chiave composita ML-DSA-87 + ECDSA P-384, 5380 caratteri)</label>
               <input type="text" id="expectedSignerInput" class="cyber-input mono-small" spellcheck="false" autocomplete="off" placeholder="Opzionale: se presente la busta DEVE essere firmata da questa chiave">
+              <label for="expectedSignerFile">... oppure carica un file chiave pubblica (.pqpk di <code>kryptogram keygen --pq</code>)</label>
+              <input type="file" id="expectedSignerFile" class="cyber-input" accept=".pqpk,.pk,.txt,text/plain">
               <div class="check-row">
                 <input type="checkbox" id="requireSigCheck">
                 <label for="requireSigCheck">Richiedi una firma valida (qualsiasi firmatario)</label>
               </div>
               <span class="sign-note honest-note" id="sigStrengthNote">Firma Ed25519: non più sufficiente da sola (avviso NSA dic. 2026). Le buste firmate solo Ed25519 restano valide ma sono segnalate in ambra.</span>
+              <span class="sign-note" id="sigHybridNote">Buste KRG4: la firma ibrida ML-DSA-87 + ECDSA P-384 deve verificare in entrambe le componenti. Verde solo se il firmatario atteso coincide; senza firmatario atteso la firma è valida ma il firmatario non è verificato (ambra).</span>
               <span class="sign-note">La firma prova l'integrità e l'identità della chiave, non chi la possiede: verifica l'impronta della chiave pubblica per altra via.</span>
             </div>
 
@@ -385,7 +398,7 @@
               </button>
               <button class="btn btn-secondary btn-large" id="decryptActionBtn">
                 <span class="btn-icon">🔓</span>
-                <span>Decifra Busta (NXS3)</span>
+                <span>Decifra Busta (NXS3 / KRG4)</span>
               </button>
             </div>
           </div>
@@ -419,6 +432,15 @@
             </div>
           </div>
 
+          <div class="krg4-result" id="krg4Result" hidden>
+            <div class="krg4-result-title" id="krg4ResultTitle">Busta KRG4 decifrata</div>
+            <div class="krg4-rows" id="krg4ResultRows"></div>
+            <div class="sign-actions">
+              <button type="button" class="btn btn-primary" id="krg4DownloadBtn">Scarica file decifrato</button>
+              <span class="sign-note" id="krg4DownloadNote"></span>
+            </div>
+          </div>
+
           <div class="panel-body">
             <textarea id="vaultEnvelopeOutput" class="cyber-textarea mono-font" placeholder="Il pacchetto crittografico cifrato Base64url o il testo decifrato appariranno qui..." spellcheck="false"></textarea>
           </div>
@@ -446,7 +468,7 @@
         <div class="panel-header">
           <div class="panel-title-wrap">
             <span class="badge badge-cyan">BYTE-LEVEL ARCHITECTURE</span>
-            <h2>Dissezione Strutturale della Busta KryptoGram (NXS3)</h2>
+            <h2>Dissezione Strutturale della Busta KryptoGram (NXS3 / KRG4)</h2>
           </div>
           <span class="text-muted">Tracciabilità immutabile del flusso binario (Data Lineage &amp; Provenance)</span>
         </div>
@@ -461,6 +483,27 @@
           <span class="legend-chip legend-len"><span class="legend-color"></span> Blocco slot FIDO2 (se presente: solo CLI)</span>
           <span class="legend-chip legend-data"><span class="legend-color"></span> Ciphertext (meta + payload + padding); firma Ed25519 (64B) in fondo se firmata</span>
           <span class="legend-chip legend-tag"><span class="legend-color"></span> Tag Poly1305 (16B, in coda al ciphertext)</span>
+        </div>
+
+        <div class="krg4-legend" id="krg4Legend" hidden>
+          <span class="legend-chip legend-magic"><span class="legend-color"></span> Magic KRG4, versione, flag, suite (8B)</span>
+          <span class="legend-chip legend-ver"><span class="legend-color"></span> KDF id/p/m/t (10B)</span>
+          <span class="legend-chip legend-salt"><span class="legend-color"></span> Salt (32B)</span>
+          <span class="legend-chip legend-nonce"><span class="legend-color"></span> chunk_size, ext_len (8B)</span>
+          <span class="legend-chip legend-len"><span class="legend-color"></span> Estensioni TLV autenticate (slot FIDO2, firmatario)</span>
+          <span class="legend-chip legend-tag"><span class="legend-color"></span> ss_header secretstream (24B)</span>
+          <span class="legend-chip legend-data"><span class="legend-color"></span> Blocchi cifrati (chunk + 17B di tag ciascuno); firma ibrida (4723B) in coda se firmata</span>
+        </div>
+
+        <div class="inspect-open">
+          <label for="inspectFileInput">Ispeziona una busta da file (KRG4 o NXS3): solo struttura, nessuna chiave e nessuna decifratura</label>
+          <input type="file" id="inspectFileInput" class="cyber-input" accept=".krg,.bin,application/octet-stream">
+          <span class="sign-note" id="inspectMessage" role="status"></span>
+        </div>
+
+        <div class="krg4-layout" id="krg4Layout" hidden>
+          <div class="krg4-layout-title">Struttura KRG4 (campi, offset, lunghezza, valore)</div>
+          <div class="krg4-rows" id="krg4LayoutRows"></div>
         </div>
 
         <div class="hex-viewer-container">
@@ -732,7 +775,9 @@
   <script src="web/vendor/libsodium-sumo.js"></script>
   <script src="web/vendor/libsodium-wrappers.js"></script>
   <script src="web/vendor/hashwasm-argon2.umd.min.js"></script>
+  <script src="web/vendor/noble-pq.min.js"></script>
   <script src="web/nxs3.js"></script>
+  <script src="web/krg4.js"></script>
   <script src="web/kdf-client.js"></script>
   <script src="web/siglabels.js"></script>
   <script src="app.js"></script>

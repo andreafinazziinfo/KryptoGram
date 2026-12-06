@@ -46,3 +46,23 @@ test('app.js e index.html: nessuna UI o codice di firma, solo verifica', () => {
   assert.match(app, /expectedSigner/);
   assert.match(app, /requireSignature/);
 });
+
+test('krg4.js: solo decifratura e verifica (nessuna cifratura, nessuna firma, nessuna generazione di chiavi)', async () => {
+  const KRG4 = require('../krg4.js');
+  for (const n of Object.keys(KRG4)) assert.ok(!/^(encrypt|sign$|signMessage|generate|keypair|pack|seal)/i.test(n), 'API sospetta: ' + n);
+  const code = strip(read('web', 'krg4.js'));
+  assert.ok(!/crypto_sign_detached|crypto_sign_seed_keypair|crypto_sign_keypair|crypto_sign\(/.test(code), 'primitive di firma Ed25519');
+  assert.ok(!/init_push|secretstream_xchacha20poly1305_push|crypto_aead_xchacha20poly1305_ietf_encrypt|randombytes_buf/.test(code), 'primitive di cifratura nel codice di produzione');
+  assert.ok(!/subtle\.(sign|generateKey|deriveKey|deriveBits|encrypt)|ml_dsa87\.(sign|keygen)|\.sign\(|keygen/.test(code), 'firma/generazione chiavi WebCrypto o noble');
+  assert.match(code, /crypto_secretstream_xchacha20poly1305_pull/); // la decifratura resta
+  assert.match(code, /subtle\.verify/);
+  // il bundle vendorizzato espone solo la verifica (nessun sign/keygen raggiungibile dalla pagina)
+  const vm = require('node:vm');
+  const ctx = vm.createContext({ Uint8Array, TextEncoder, TextDecoder, crypto: require('node:crypto').webcrypto });
+  vm.runInContext(read('web', 'vendor', 'noble-pq.min.js'), ctx);
+  assert.deepEqual(Object.keys(ctx.NoblePQ).sort(), ['mlDsa87Verify', 'sha3_256']);
+  // app.js: nessun uso di API KRG4 di cifratura e nessun campo chiave segreta
+  const app = strip(read('app.js'));
+  assert.ok(!/KRG4\.(encrypt|sign|generate)/.test(app));
+  assert.ok(!/\.pqsk|secretKey|mldsa_seed|p384_scalar/.test(app + strip(read('index.html'))), 'riferimenti a chiavi segrete');
+});
