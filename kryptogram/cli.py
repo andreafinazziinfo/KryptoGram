@@ -6,6 +6,10 @@ Comandi:
   ``encrypt --v4`` (anteprima) scrive il formato KRG4 a blocchi (``docs/spec-krg4.md``): file di qualsiasi
   dimensione in streaming, padding Padme, nome cifrato, firma ibrida ML-DSA-87 + ECDSA P-384; ``decrypt``
   riconosce da solo NXS3, legacy e KRG4 (binario, Base64url o armatura kg32)
+- ``identity new|list|export|from-recovery``: identita' a chiave pubblica (KEM ibrido ML-KEM-1024 + P-384, file
+  ``.krgid`` cifrato + ``.krgpub``); ``encrypt --v4 --to PUBFILE`` cifra verso uno o piu' destinatari senza segreti
+  (``--no-passphrase``: modalita' "AI cieca"); ``decrypt --identity NOME`` / ``--recovery`` (quote codex32)
+  aprono la busta (``docs/spec-krg4-recipients.md``)
 - ``keygen``: coppia di chiavi Ed25519 (``PREFIX.sk`` / ``PREFIX.pk``, esadecimale) per NXS3; ``keygen --pq``:
   coppia composita ML-DSA-87 + ECDSA P-384 (``PREFIX.pqsk`` / ``PREFIX.pqpk``) per KRG4
 - ``fido2 enroll|list|remove|import|export``: gestione delle YubiKey (FIDO2) registrate come secondo fattore
@@ -48,7 +52,8 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from . import glyphs as kryptogram_glyphs
-from . import pq
+from . import identity as kryptogram_identity
+from . import kem, pq
 from . import recovery as kryptogram_recovery
 from . import v4 as kryptogram_v4
 from . import viewer as kryptogram_viewer
@@ -371,7 +376,9 @@ def _add_legacy_glyphs_alias(parser: argparse.ArgumentParser) -> None:
 
 def _reject_v4_only_options(args: argparse.Namespace) -> None:
     for flag, used in (("--chunk-size", args.chunk_size), ("--anonymize", args.anonymize),
-                       ("--armor", args.armor), ("--no-name", args.no_name)):
+                       ("--armor", args.armor), ("--no-name", args.no_name), ("--to", args.to),
+                       ("--to-recovery", args.to_recovery), ("--no-passphrase", args.no_passphrase),
+                       ("--psk", args.psk)):
         if used:
             raise CliError(f"{flag} richiede --v4 (formato KRG4, anteprima)")
 
@@ -539,10 +546,22 @@ def _cmd_encrypt_v4(args: argparse.Namespace) -> int:
     if out_path.exists() and not args.force:
         raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
     signing_key = _read_pq_secret(args.sign_key) if args.sign_key else None
+    recipients = _load_recipients(args)
+    blind = bool(args.no_passphrase)
+    if blind:
+        if not recipients:
+            raise CliError("--no-passphrase richiede almeno un destinatario (--to o --to-recovery)")
+        if args.psk or args.fido2 or args.fido2_name:
+            raise CliError("--no-passphrase non si combina con --psk o --fido2 (richiedono la passphrase)")
+        if args.passphrase_stdin or args.new_passphrase:
+            raise CliError("--no-passphrase: nessun segreto viene chiesto, --passphrase-stdin/--new-passphrase "
+                           "non hanno senso")
+    if args.psk and not recipients:
+        raise CliError("--psk richiede almeno un destinatario (--to o --to-recovery)")
     fido2_params, unselected = _fido2_encrypt_params(args)
-    passphrase = read_passphrase(args, confirm=args.new_passphrase or _stdin_is_tty())
+    passphrase = None if blind else read_passphrase(args, confirm=args.new_passphrase or _stdin_is_tty())
     alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
-    profile, kdf_params = _kdf_selection(args.profile)
+    profile, kdf_params = (KDFProfile.DESKTOP_VAULT, None) if blind else _kdf_selection(args.profile)
 
     size = in_path.stat().st_size
     orig_text: str | None = None
@@ -560,6 +579,7 @@ def _cmd_encrypt_v4(args: argparse.Namespace) -> int:
         "profile": profile, "kdf_params": kdf_params, "chunk_size": chunk_size, "min_pad": args.pad,
         "name": None if args.no_name else in_path.name,
         "lossless_orig_text": orig_text, "fido2": fido2_params, "signing_key": signing_key,
+        "recipients": recipients, "psk": bool(args.psk),
     }
 
     def run(dst: BinaryIO) -> int:
@@ -586,8 +606,27 @@ def _cmd_encrypt_v4(args: argparse.Namespace) -> int:
                   file=sys.stderr)
     extra = (", firmata (ibrida ML-DSA-87 + ECDSA P-384)" if signing_key else "")
     extra += f", {n_slots} slot YubiKey" if fido2_params else ""
+    if recipients:
+        extra += f", {len(recipients)} destinatari"
+        if blind:
+            extra += ", nessun segreto usato (AI cieca: si apre solo con un'identita' o con il recupero)"
+        elif args.psk:
+            extra += ", PSK (servono identita' E passphrase)"
+        elif fido2_params is None:
+            extra += ", la passphrase apre la busta da sola"
     print(f"Busta KRG4 (anteprima) creata: {out_path} ({written} byte{extra})")
     return 0
+
+
+def _load_recipients(args: argparse.Namespace) -> list[kem.RecipientPublicKey]:
+    """Chiavi pubbliche da ``--to`` (ripetibile) e ``--to-recovery``: ``.krgpub`` binario o testo kg32."""
+    paths = [*(args.to or []), *([args.to_recovery] if args.to_recovery else [])]
+    keys = [kryptogram_identity.read_public_file(p) for p in paths]
+    if len({k.rid for k in keys}) != len(keys):
+        raise CliError("lo stesso destinatario e' indicato piu' volte")
+    if len(keys) > kryptogram_v4.RECIPIENTS_MAX:
+        raise CliError(f"troppi destinatari (massimo {kryptogram_v4.RECIPIENTS_MAX})")
+    return keys
 
 
 _URL_TO_STD = bytes.maketrans(b"-_", b"+/")
@@ -654,8 +693,6 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
     if out_path is not None and out_path.exists() and not args.force:
         raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
     expected = _read_pq_public(args.verify_key) if args.verify_key else None
-    passphrase = read_passphrase(args)
-    alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
 
     tmp_file: BinaryIO | None = None
     try:
@@ -670,7 +707,10 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
         else:
             src = in_path.open("rb")
         try:
-            return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key)
+            info = _peek_header(src)
+            passphrase, identities, labels = _collect_decrypt_secrets(args, info)
+            alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
+            return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key, identities, labels)
         finally:
             src.close()
     finally:
@@ -683,12 +723,15 @@ def _run_decrypt_v4(
     src: BinaryIO,
     out_path: Path | None,
     expected: pq.CompositePublicKey | None,
-    passphrase: str,
+    passphrase: str | None,
     alphabet_key: str | None,
+    identities: list[kem.RecipientSecretKey] | None = None,
+    labels: list[str] | None = None,
 ) -> int:
     src.seek(0)
     provider: PrfProvider | None = None
-    if _envelope_needs_fido2(src.read(6)):
+    head = src.read(6)
+    if _envelope_needs_fido2(head) and not (identities and head[5] & kryptogram_v4.FLAG_RECIPIENTS):
         print("Questa busta richiede la YubiKey (PIN + tocco).", file=sys.stderr)
         provider = _get_provider()
     src.seek(0)
@@ -738,7 +781,8 @@ def _run_decrypt_v4(
         target = out_path
     result, final = kryptogram_v4.decrypt_file(
         src, target, passphrase, overwrite=args.force, partial_dir=partial_dir, finalize=finalize,
-        expected_signer=expected, require_signature=args.require_signature, prf_provider=provider)
+        expected_signer=expected, require_signature=args.require_signature, prf_provider=provider,
+        identities=identities or ())
     info = "formato KRG4 (anteprima)"
     if result.signed and result.signer_pk is not None:
         fingerprint = pq.CompositePublicKey.from_bytes(result.signer_pk).fingerprint().hex()
@@ -748,7 +792,179 @@ def _run_decrypt_v4(
     if result.fido2_cred_id is not None:
         info += ", YubiKey verificata"
     print(f"File decifrato: {final} ({final.stat().st_size} byte, {info})")
+    if getattr(args, "verbose", False):
+        print(f"Aperta con: {_describe_opening(result, labels or [])}", file=sys.stderr)
     return 0
+
+
+def _describe_opening(result: kryptogram_v4.V4Result, labels: list[str]) -> str:
+    if result.opened_with == "identity" and result.identity_index is not None:
+        who = labels[result.identity_index] if result.identity_index < len(labels) else "identita'"
+        return f"{who} (destinatario n. {(result.recipient_slot or 0) + 1})"
+    return {"pass-slot": "passphrase (slot PASS_SLOT)", "fido2": "passphrase + YubiKey",
+            "passphrase": "passphrase"}.get(result.opened_with or "", "sconosciuto")
+
+
+def _peek_header(src: BinaryIO) -> kryptogram_v4.V4Info:
+    """Legge e valida (senza crittografia) intestazione e TLV: serve a sapere quali segreti chiedere."""
+    src.seek(0)
+    fixed = _read_full(src, kryptogram_v4.FIXED_HEADER_LEN)
+    if len(fixed) < kryptogram_v4.FIXED_HEADER_LEN:
+        raise CliError("busta KRG4 troppo corta")
+    ext_len = int.from_bytes(fixed[54:58], "big")
+    if ext_len > kryptogram_v4.EXT_MAX:
+        raise CliError("busta KRG4 non valida: blocco estensioni troppo grande")
+    info = kryptogram_v4.inspect_header(fixed + _read_full(src, ext_len))
+    src.seek(0)
+    return info
+
+
+def _collect_recovery_secret(args: argparse.Namespace) -> bytes:
+    """Chiede le quote codex32 (getpass; stdin solo con ``--passphrase-stdin``; oppure ``--shares-file``) e
+    restituisce il segreto di recupero. Il segreto non viene mai stampato."""
+    shares_file = getattr(args, "shares_file", None)
+    try:
+        if shares_file:
+            texts = kryptogram_recovery.read_shares_file(Path(shares_file))
+        else:
+            allow = bool(getattr(args, "passphrase_stdin", False))
+            interactive = _stdin_is_tty()
+            texts = []
+            needed = 1
+            while len(texts) < needed:
+                attempts = 0
+                while True:
+                    line = _read_secret_line(f"Quota di recupero {len(texts) + 1}: ", allow)
+                    try:
+                        share = kryptogram_recovery.parse_share(line)
+                    except kryptogram_recovery.Codex32Error as exc:
+                        attempts += 1
+                        if interactive and attempts < 3:
+                            print(f"Quota non valida: {exc}. Riprova.", file=sys.stderr)
+                            continue
+                        raise CliError(f"quota {len(texts) + 1}: {exc}") from exc
+                    break
+                texts.append(line)
+                if len(texts) == 1:
+                    needed = max(share.threshold, 1)
+        return kryptogram_recovery.combine_strings(texts).seed
+    except kryptogram_recovery.RecoveryError as exc:
+        raise CliError(str(exc)) from exc
+
+
+def _collect_decrypt_secrets(
+    args: argparse.Namespace, info: kryptogram_v4.V4Info
+) -> tuple[str | None, list[kem.RecipientSecretKey], list[str]]:
+    """Segreti da chiedere in base alla busta e alle opzioni. Ordine: identita' (nell'ordine di ``--identity``),
+    quote di recupero, passphrase della busta. Restituisce ``(passphrase, identita', etichette)``."""
+    names: list[str] = list(args.identity or [])
+    use_recovery = bool(args.recovery)
+    recipients_mode = bool(info.flags & kryptogram_v4.FLAG_RECIPIENTS)
+    if (names or use_recovery) and not recipients_mode:
+        raise CliError("--identity/--recovery valgono solo per le buste con destinatari: questa si apre con la "
+                       "passphrase")
+    if not recipients_mode:
+        return read_passphrase(args), [], []
+    if not names and not use_recovery:
+        if not info.has_pass_slot and not info.slots:
+            raise CliError("questa busta si apre solo con un'identita' (--identity NOME) o con il recupero "
+                           "(--recovery): non ha slot passphrase")
+        return read_passphrase(args), [], []
+    identities: list[kem.RecipientSecretKey] = []
+    labels: list[str] = []
+    for name in dict.fromkeys(names):
+        try:
+            uses_fido2 = kryptogram_identity.identity_uses_fido2(name)
+        except kryptogram_identity.IdentityError as exc:
+            raise CliError(str(exc)) from exc
+        id_pass = _read_secret_line(f"Passphrase dell'identita' '{name}': ", bool(args.passphrase_stdin))
+        if not id_pass:
+            raise CliError("Passphrase vuota non ammessa")
+        provider = _get_provider() if uses_fido2 else None
+        if uses_fido2:
+            print("Questa identita' richiede la YubiKey (PIN + tocco).", file=sys.stderr)
+        identities.append(kryptogram_identity.load_identity(name, id_pass, provider))
+        labels.append(f"identita' '{name}'")
+    if use_recovery:
+        secret = _collect_recovery_secret(args)
+        identities.append(kem.recovery_keypair(secret)[0])
+        labels.append("recupero (quote codex32)")
+        del secret
+    passphrase = read_passphrase(args) if info.psk else None
+    return passphrase, identities, labels
+
+
+# --------------------------------------------------------------------------------------
+# Identita' a chiave pubblica
+# --------------------------------------------------------------------------------------
+def _write_public(path: Path, data: bytes, force: bool) -> None:
+    try:
+        with kryptogram_v4.atomic_write(path, overwrite=force) as out:
+            out.write(data)
+    except FileExistsError as exc:
+        raise CliError(f"'{path}' esiste gia': usare --force per sovrascrivere") from exc
+    try:
+        os.chmod(path, 0o644)  # chiave pubblica: leggibile da altri
+    except OSError:
+        pass
+
+
+def _public_output(pk: kem.RecipientPublicKey, args: argparse.Namespace) -> None:
+    """Scrive la chiave pubblica su ``--out`` (binaria, o testo con ``--armor``) oppure l'armatura su stdout."""
+    armored = kryptogram_identity.armor_public(pk).encode("utf-8")
+    if args.outp:
+        _write_public(Path(args.outp), armored if args.armor else pk.to_bytes(), args.force)
+        print(f"Chiave pubblica scritta: {args.outp}")
+    elif args.armor:
+        sys.stdout.write(armored.decode("utf-8"))
+    else:
+        raise CliError("--out e' obbligatorio per il binario (oppure usare --armor kg32 per stampare il testo)")
+
+
+def cmd_identity(args: argparse.Namespace) -> int:
+    sub = args.identity_cmd
+    if sub == "new":
+        name = kryptogram_identity.check_identity_name(args.name)
+        base = kryptogram_identity.identities_dir()
+        if (base / f"{name}{kryptogram_identity.KRGID_SUFFIX}").exists():
+            raise CliError(f"l'identita' '{name}' esiste gia' (non si sovrascrive)")
+        fido2_params, _ = _fido2_encrypt_params(args)
+        passphrase = read_passphrase(args, confirm=args.new_passphrase or _stdin_is_tty())
+        profile, kdf_params = _kdf_selection(args.profile)
+        pk = kryptogram_identity.create_identity(name, passphrase, fido2_params, profile=profile, kdf_params=kdf_params)
+        print(f"Identita' '{name}' creata in {base}")
+        print(f"  segreta (cifrata, 0600): {name}{kryptogram_identity.KRGID_SUFFIX}\n"
+              f"  pubblica (da condividere): {name}{kryptogram_identity.KRGPUB_SUFFIX}")
+        print(kryptogram_identity.describe_public(pk))
+        print("Avviso: senza la passphrase (e la YubiKey, se usata) la chiave segreta non si recupera. Conserva una "
+              "copia di .krgid e valuta anche il destinatario di recupero ('identity from-recovery').", file=sys.stderr)
+        return 0
+    if sub == "list":
+        items = kryptogram_identity.list_identities()
+        if not items:
+            print(f"Nessuna identita' in {kryptogram_identity.identities_dir()}")
+            return 0
+        print(f"Identita' in {kryptogram_identity.identities_dir()}:")
+        for item in items:
+            rid = item.rid.hex()[:16] + "..." if item.rid else "(chiave pubblica mancante)"
+            print(f"  {item.name:<24} rid {rid}{'  YubiKey' if item.fido2 else ''}")
+        return 0
+    if sub == "export":
+        pk = kryptogram_identity.load_public(args.name)
+        _public_output(pk, args)
+        return 0
+    if sub == "from-recovery":
+        secret = _collect_recovery_secret(args)
+        pk = kryptogram_identity.public_from_recovery(secret)
+        del secret
+        if args.outp:
+            _public_output(pk, args)
+        else:
+            args.armor = "kg32"
+            print(kryptogram_identity.describe_public(pk), file=sys.stderr)
+            _public_output(pk, args)
+        return 0
+    raise CliError("sottocomando identity sconosciuto")  # pragma: no cover
 
 
 def cmd_fido2(args: argparse.Namespace) -> int:
@@ -1102,6 +1318,18 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Secondo fattore YubiKey: tutte le chiavi registrate (vedi 'fido2 enroll')")
     enc.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
                      help="Usa solo la YubiKey registrata con questo nome (ripetibile; implica --fido2)")
+    enc.add_argument("--to", action="append", default=[], metavar="PUBFILE",
+                     help="Solo --v4: cifra verso questa chiave pubblica (.krgpub o testo kg32; ripetibile, 1..16). "
+                          "Con la passphrase questa apre la busta da sola; senza --no-passphrase la passphrase e' "
+                          "chiesta")
+    enc.add_argument("--to-recovery", default=None, metavar="PUBFILE",
+                     help="Solo --v4: aggiunge il destinatario di recupero (da 'identity from-recovery')")
+    enc.add_argument("--no-passphrase", action="store_true",
+                     help="Solo --v4, con --to: nessun segreto richiesto (modalita' 'AI cieca': la busta si apre solo "
+                          "con un'identita' o con il recupero)")
+    enc.add_argument("--psk", action="store_true",
+                     help="Solo --v4, con --to: la chiave dei destinatari e' legata alla passphrase (per aprire "
+                          "servono identita' E passphrase)")
     enc.add_argument("--new-passphrase", action="store_true",
                      help="Chiede conferma anche da stdin (da terminale la conferma e' sempre chiesta)")
     _add_stdin_arg(enc)
@@ -1122,8 +1350,42 @@ def build_parser() -> argparse.ArgumentParser:
     dec.add_argument("--verify-key", default=None,
                      help="File con la chiave pubblica attesa (esadecimale): Ed25519 per NXS3, PREFIX.pqpk per KRG4")
     dec.add_argument("--require-signature", action="store_true", help="Rifiuta buste non firmate")
+    dec.add_argument("--identity", action="append", default=[], metavar="NOME",
+                     help="Solo KRG4 con destinatari: apre con questa identita' (ripetibile; la passphrase di "
+                          "ognuna e' chiesta in ordine)")
+    dec.add_argument("--recovery", action="store_true",
+                     help="Solo KRG4 con destinatari: apre con le quote di recupero codex32 (chieste dopo le "
+                          "identita'; la chiave e' derivata solo in memoria)")
+    dec.add_argument("--shares-file", default=None, metavar="FILE", help="Con --recovery: legge le quote da un file")
+    dec.add_argument("-v", "--verbose", action="store_true", help="Indica con quale slot e' stata aperta la busta")
     _add_stdin_arg(dec)
     dec.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
+
+    idn = sub.add_parser("identity", help="Identita' a chiave pubblica (KEM ibrido ML-KEM-1024 + P-384)")
+    isub = idn.add_subparsers(dest="identity_cmd", required=True)
+    inew = isub.add_parser("new", help="Crea un'identita' (NOME.krgid cifrato + NOME.krgpub)")
+    inew.add_argument("--name", required=True, help="Nome dell'identita' (lettere, cifre, . _ -)")
+    inew.add_argument("--fido2", action="store_true", help="Proteggi la chiave segreta anche con la YubiKey")
+    inew.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
+                      help="Solo questa YubiKey registrata (ripetibile; implica --fido2)")
+    inew.add_argument("--profile", default="desktop", metavar="NOME", help="Profilo KDF Argon2id")
+    inew.add_argument("--new-passphrase", action="store_true", help="Chiede conferma anche da stdin")
+    _add_stdin_arg(inew)
+    isub.add_parser("list", help="Elenca le identita' (nome, rid, YubiKey)")
+    iex = isub.add_parser("export", help="Esporta la chiave pubblica di un'identita'")
+    iex.add_argument("--name", required=True, help="Nome dell'identita'")
+    iex.add_argument("--armor", nargs="?", const="kg32", choices=["kg32"], default=None,
+                     help="Testo kg32 (HRP kgpk) anziche' binario; senza --out va su stdout")
+    iex.add_argument("--out", dest="outp", default=None, help="File di destinazione")
+    iex.add_argument("--force", action="store_true", help="Sovrascrive il file se esiste")
+    ifr = isub.add_parser("from-recovery", help="Ricava dalle quote codex32 la chiave PUBBLICA di recupero "
+                                                "(il segreto non viene mai stampato ne' salvato)")
+    ifr.add_argument("--shares-file", default=None, metavar="FILE", help="Legge le quote da un file")
+    ifr.add_argument("--armor", nargs="?", const="kg32", choices=["kg32"], default=None,
+                     help="Con --out: scrive testo kg32 anziche' binario")
+    ifr.add_argument("--out", dest="outp", default=None, help="File .krgpub (default: armatura kg32 su stdout)")
+    ifr.add_argument("--force", action="store_true", help="Sovrascrive il file se esiste")
+    _add_stdin_arg(ifr)
 
     fd = sub.add_parser("fido2", help="Gestione YubiKey / chiavi FIDO2 (secondo fattore)")
     fsub = fd.add_subparsers(dest="fido2_cmd", required=True)
@@ -1204,6 +1466,7 @@ _COMMANDS = {
     "decrypt": cmd_decrypt,
     "keygen": cmd_keygen,
     "fido2": cmd_fido2,
+    "identity": cmd_identity,
     "transliterate": cmd_transliterate,
     "scan": cmd_scan,
     "migrate": cmd_migrate,

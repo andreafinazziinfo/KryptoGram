@@ -4,7 +4,10 @@
 Specifica normativa: ``docs/spec-krg4.md``. Cifratura a blocchi in streaming (``crypto_secretstream_xchacha20poly1305``
 di libsodium) di file di qualsiasi dimensione senza caricarli in memoria, padding Padme, nome e metadati sempre
 cifrati, derivazioni HKDF-SHA-512, firma ibrida ML-DSA-87 + ECDSA P-384 opzionale (``kryptogram.pq``) ed estensioni
-TLV autenticate (slot FIDO2, firmatario).
+TLV autenticate (slot FIDO2, firmatario) e, dalla Fase C, destinatari a chiave pubblica (KEM ibrido ML-KEM-1024 +
+ECDH P-384, ``docs/spec-krg4-recipients.md``): si cifra senza alcun segreto (modalita' "AI cieca", ``kdf_id`` 0),
+solo per chiavi pubbliche, e si apre con un'identita' (anche derivata dal segreto di recupero) oppure, se prevista,
+con la passphrase (``PASS_SLOT``).
 
 API:
 - :func:`encrypt_stream` / :func:`decrypt_stream`: file object (la sorgente della decifratura deve essere
@@ -30,12 +33,12 @@ import secrets
 import struct
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
-from . import pq
+from . import kem, pq
 from .crypto import (
     FIDO2_CRED_ID_MAX,
     FIDO2_MAX_SLOTS,
@@ -80,6 +83,8 @@ __all__ = [
     "SUITE_KRG4_1",
     "V4Info",
     "V4Result",
+    "FLAG_RECIPIENTS",
+    "FLAG_PSK",
     "padme",
     "hkdf_sha512",
     "inspect_header",
@@ -101,6 +106,10 @@ KRG4_VERSION = 0x04
 SUITE_KRG4_1 = 0x0001
 FLAG_SIGNED = 0x01
 FLAG_FIDO2 = 0x02
+FLAG_RECIPIENTS = 0x04
+FLAG_PSK = 0x08
+_KNOWN_FLAGS = FLAG_SIGNED | FLAG_FIDO2 | FLAG_RECIPIENTS | FLAG_PSK
+KDF_ID_NONE = 0x00
 FIXED_HEADER_LEN = 58
 SS_HEADER_LEN = 24
 SS_ABYTES = 17
@@ -110,17 +119,26 @@ EXT_MAX = 1_048_576
 TLV_MAX_COUNT = 16
 TLV_FIDO2_SLOTS = 0x0001
 TLV_SIGNER = 0x0002
-TLV_RECIPIENTS = 0x0003  # riservato (Fase C): rifiutato
+TLV_RECIPIENTS = 0x0003
+TLV_PASS_SLOT = 0x0004
+RECIPIENTS_MAX = 16
+WRAP_NONCE_LEN = 24
+WRAPPED_DEK_LEN = KEY_LEN + 16
+RECIPIENT_ENTRY_LEN = 1 + kem.CT_LEN + WRAP_NONCE_LEN + WRAPPED_DEK_LEN  # 1738
+PASS_SLOT_LEN = WRAP_NONCE_LEN + WRAPPED_DEK_LEN  # 72
 META_MAX = 65536
 SIGNATURE_LEN = pq.SIGNATURE_LEN  # 4723
 SIGNER_PK_LEN = pq.PUBLIC_KEY_LEN  # 2690
 KEY_INFO_CONTENT = b"KRYPTOGRAM-KRG4-CONTENT\x00"
 KEY_INFO_SLOT = b"KRYPTOGRAM-KRG4-FIDO2-SLOT\x00"
+KEY_INFO_RECIPIENT = b"KRYPTOGRAM-KRG4-RECIPIENT\x00"
+KEY_INFO_PASS_SLOT = b"KRYPTOGRAM-KRG4-PASS-SLOT\x00"
 _HEADER_STRUCT = struct.Struct(">4sBBHBBII32sII")
 _META_ORDER = ("v", "size", "name", "ts", "p", "orig")
 _ALLOWED_PROFILES = frozenset({"desktop", "mobile", "custom"})
 _READ_BLOCK = 1 << 20
 _GENERIC_AUTH = "Autenticazione fallita: passphrase errata o busta alterata"
+_GENERIC_AUTH_RECIPIENTS = "Autenticazione fallita: identità o passphrase errata, oppure busta alterata"
 
 assert _HEADER_STRUCT.size == FIXED_HEADER_LEN  # noqa: S101  (controllo di costruzione del modulo)
 
@@ -184,6 +202,22 @@ class V4Result:
     signer_pk: bytes | None = None
     fido2_cred_id: bytes | None = None
     signature_strength: pq.SignatureStrength = pq.SignatureStrength.NONE
+    opened_with: str | None = None  # "passphrase", "fido2", "identity" o "pass-slot" (solo informativo)
+    identity_index: int | None = None  # indice in ``identities`` dell'identita' che ha aperto la busta
+    recipient_slot: int | None = None  # indice dello slot RECIPIENTS aperto
+
+
+@dataclass(frozen=True)
+class _RecipientSlot:
+    ct: bytes
+    wrap_nonce: bytes
+    wrapped_dek: bytes
+
+
+@dataclass(frozen=True)
+class _PassSlot:
+    wrap_nonce: bytes
+    wrapped_dek: bytes
 
 
 @dataclass(frozen=True)
@@ -199,6 +233,9 @@ class V4Info:
     ext: bytes
     slots: tuple[_Slot, ...] = ()
     signer_pk: bytes | None = None
+    kdf_id: int = KDF_ID_ARGON2ID
+    recipients: tuple[_RecipientSlot, ...] = ()
+    pass_slot: _PassSlot | None = None
 
     @property
     def signed(self) -> bool:
@@ -207,6 +244,21 @@ class V4Info:
     @property
     def fido2(self) -> bool:
         return bool(self.flags & FLAG_FIDO2)
+
+    @property
+    def recipients_count(self) -> int:
+        """Numero di destinatari a chiave pubblica (0 se manca il flag RECIPIENTS)."""
+        return len(self.recipients)
+
+    @property
+    def has_pass_slot(self) -> bool:
+        """True se la busta ha uno slot PASS_SLOT (la passphrase da sola apre la DEK)."""
+        return self.pass_slot is not None
+
+    @property
+    def psk(self) -> bool:
+        """True se la chiave dei destinatari e' legata alla passphrase (flag PSK: identita' **e** passphrase)."""
+        return bool(self.flags & FLAG_PSK)
 
     @property
     def prefix0_len(self) -> int:
@@ -230,14 +282,24 @@ def _parse_fixed_header(buf: bytes) -> tuple[int, KDFParams, bytes, int, int]:
     )
     if magic != MAGIC_KRG4 or version != KRG4_VERSION:
         raise EnvelopeError("Magic o versione KRG4 non validi")
-    if flags & ~(FLAG_SIGNED | FLAG_FIDO2):
+    if flags & ~_KNOWN_FLAGS:
         raise EnvelopeError("Flag riservati impostati: busta rifiutata")
     if suite != SUITE_KRG4_1:
         raise EnvelopeError(f"Suite KRG4 non supportata: 0x{suite:04x}")
-    if kdf_id != KDF_ID_ARGON2ID:
-        raise EnvelopeError("kdf_id non supportato")
     params = KDFParams(m_cost, t_cost, par)
-    validate_kdf_params(params)
+    if flags & FLAG_PSK and not flags & FLAG_RECIPIENTS:
+        raise EnvelopeError("Flag PSK senza destinatari (RECIPIENTS): busta rifiutata")
+    if kdf_id == KDF_ID_NONE:  # nessuna KDF: solo destinatari a chiave pubblica, senza segreti di alcun tipo
+        if m_cost or t_cost or par:
+            raise EnvelopeError("kdf_id 0 richiede m, t e p uguali a 0")
+        if not flags & FLAG_RECIPIENTS:
+            raise EnvelopeError("kdf_id 0 e' ammesso solo con destinatari a chiave pubblica")
+        if flags & (FLAG_FIDO2 | FLAG_PSK):
+            raise EnvelopeError("kdf_id 0 non e' ammesso con FIDO2 o PSK (servono la passphrase e la KDF)")
+    elif kdf_id == KDF_ID_ARGON2ID:
+        validate_kdf_params(params)
+    else:
+        raise EnvelopeError("kdf_id non supportato")
     if not CHUNK_MIN <= chunk_size <= CHUNK_MAX or chunk_size & (chunk_size - 1):
         raise EnvelopeError("chunk_size non valido (potenza di 2 tra 4096 e 16777216)")
     if ext_len > EXT_MAX:
@@ -245,7 +307,33 @@ def _parse_fixed_header(buf: bytes) -> tuple[int, KDFParams, bytes, int, int]:
     return flags, params, bytes(salt), chunk_size, ext_len
 
 
-def _parse_tlvs(ext: bytes, flags: int) -> tuple[tuple[_Slot, ...], bytes | None]:
+def _parse_recipients(value: bytes) -> tuple[_RecipientSlot, ...]:
+    """TLV RECIPIENTS: ``u8 n (1..16)`` e n voci ``kem_suite || ct (1665) || wrap_nonce (24) || wrapped_dek (48)``."""
+    if not value:
+        raise EnvelopeError("TLV RECIPIENTS vuoto")
+    n = value[0]
+    if not 1 <= n <= RECIPIENTS_MAX:
+        raise EnvelopeError(f"Numero di destinatari non valido ({n}: ammessi da 1 a {RECIPIENTS_MAX})")
+    if len(value) != 1 + n * RECIPIENT_ENTRY_LEN:
+        raise EnvelopeError("TLV RECIPIENTS di lunghezza errata (troncato o con byte in eccesso)")
+    out: list[_RecipientSlot] = []
+    for i in range(n):
+        entry = value[1 + i * RECIPIENT_ENTRY_LEN : 1 + (i + 1) * RECIPIENT_ENTRY_LEN]
+        if entry[0] != kem.KEM_SUITE_MLKEM1024_P384:
+            raise EnvelopeError(f"kem_suite sconosciuta nel destinatario {i + 1}: 0x{entry[0]:02x}")
+        ct = bytes(entry[1 : 1 + kem.CT_LEN])
+        try:
+            kem.validate_ciphertext(ct)  # punto P-384 sulla curva (Python puro, nessun backend)
+        except kem.KemError as exc:
+            raise EnvelopeError(f"Destinatario {i + 1} non valido: {exc}") from exc
+        nonce_end = 1 + kem.CT_LEN + WRAP_NONCE_LEN
+        out.append(_RecipientSlot(ct, bytes(entry[1 + kem.CT_LEN : nonce_end]), bytes(entry[nonce_end:])))
+    return tuple(out)
+
+
+def _parse_tlvs(
+    ext: bytes, flags: int, kdf_id: int = KDF_ID_ARGON2ID
+) -> tuple[tuple[_Slot, ...], bytes | None, tuple[_RecipientSlot, ...], _PassSlot | None]:
     """TLV rigorosi: max 16, ordine crescente, unici, tipi noti, coerenti con i flag. Nessuna crittografia."""
     entries: list[tuple[int, bytes]] = []
     pos = 0
@@ -262,6 +350,8 @@ def _parse_tlvs(ext: bytes, flags: int) -> tuple[tuple[_Slot, ...], bytes | None
         pos += tlv_len
     slots_value: bytes | None = None
     signer_value: bytes | None = None
+    recipients_value: bytes | None = None
+    pass_value: bytes | None = None
     last_type = -1
     for tlv_type, value in entries:  # seconda passata: ordine, unicita', tipi
         if tlv_type == last_type:
@@ -274,13 +364,21 @@ def _parse_tlvs(ext: bytes, flags: int) -> tuple[tuple[_Slot, ...], bytes | None
         elif tlv_type == TLV_SIGNER:
             signer_value = value
         elif tlv_type == TLV_RECIPIENTS:
-            raise EnvelopeError("Estensione RECIPIENTS (0x0003) non supportata (riservata alla chiave pubblica)")
+            recipients_value = value
+        elif tlv_type == TLV_PASS_SLOT:
+            pass_value = value
         else:
             raise EnvelopeError(f"Estensione sconosciuta 0x{tlv_type:04x}: busta rifiutata")
     if bool(flags & FLAG_FIDO2) != (slots_value is not None):
         raise EnvelopeError("Flag FIDO2 e TLV FIDO2_SLOTS incoerenti")
     if bool(flags & FLAG_SIGNED) != (signer_value is not None):
         raise EnvelopeError("Flag SIGNED e TLV SIGNER incoerenti")
+    if bool(flags & FLAG_RECIPIENTS) != (recipients_value is not None):
+        raise EnvelopeError("Flag RECIPIENTS e TLV RECIPIENTS incoerenti")
+    if pass_value is not None and not flags & FLAG_RECIPIENTS:
+        raise EnvelopeError("TLV PASS_SLOT senza destinatari (RECIPIENTS)")
+    if pass_value is not None and kdf_id == KDF_ID_NONE:
+        raise EnvelopeError("TLV PASS_SLOT con kdf_id 0: nessuna KDF per la passphrase")
     slots: tuple[_Slot, ...] = ()
     if slots_value is not None:
         slots, end = _parse_fido2_slots(slots_value, 0, len(slots_value))
@@ -293,7 +391,15 @@ def _parse_tlvs(ext: bytes, flags: int) -> tuple[tuple[_Slot, ...], bytes | None
             pq.CompositePublicKey.from_bytes(signer_value)
         except pq.PQFormatError as exc:
             raise EnvelopeError(f"Chiave del firmatario non valida: {exc}") from exc
-    return slots, signer_value
+    recipients: tuple[_RecipientSlot, ...] = ()
+    if recipients_value is not None:
+        recipients = _parse_recipients(recipients_value)
+    pass_slot: _PassSlot | None = None
+    if pass_value is not None:
+        if len(pass_value) != PASS_SLOT_LEN:
+            raise EnvelopeError("TLV PASS_SLOT di lunghezza errata")
+        pass_slot = _PassSlot(bytes(pass_value[:WRAP_NONCE_LEN]), bytes(pass_value[WRAP_NONCE_LEN:]))
+    return slots, signer_value, recipients, pass_slot
 
 
 def inspect_header(head: bytes) -> V4Info:
@@ -305,8 +411,10 @@ def inspect_header(head: bytes) -> V4Info:
     if len(head) < FIXED_HEADER_LEN + ext_len:
         raise EnvelopeError("Estensioni KRG4 troncate")
     ext = bytes(head[FIXED_HEADER_LEN : FIXED_HEADER_LEN + ext_len])
-    slots, signer = _parse_tlvs(ext, flags)
-    return V4Info(flags, params, salt, chunk_size, ext_len, bytes(head[:FIXED_HEADER_LEN]), ext, slots, signer)
+    kdf_id = head[8]
+    slots, signer, recipients, pass_slot = _parse_tlvs(ext, flags, kdf_id)
+    return V4Info(flags, params, salt, chunk_size, ext_len, bytes(head[:FIXED_HEADER_LEN]), ext, slots, signer,
+                  kdf_id, recipients, pass_slot)
 
 
 @dataclass(frozen=True)
@@ -540,11 +648,30 @@ def _plain_blocks(src: BinaryIO, size: int, head: bytes, total: int, chunk_size:
         raise ValueError("la sorgente e' piu' lunga della dimensione dichiarata")
 
 
+def _recipient_key(ss: bytes, psk_key: bytes, salt: bytes, ct: bytes) -> bytes:
+    return hkdf_sha512(ss + psk_key, salt, KEY_INFO_RECIPIENT + ct, KEY_LEN)
+
+
+def _pass_slot_key(pw_key: bytes, salt: bytes) -> bytes:
+    return hkdf_sha512(pw_key, salt, KEY_INFO_PASS_SLOT, KEY_LEN)
+
+
+def _validate_recipients(recipients: Sequence[kem.RecipientPublicKey]) -> list[kem.RecipientPublicKey]:
+    out = list(recipients)
+    if len(out) > RECIPIENTS_MAX:
+        raise ValueError(f"troppi destinatari (massimo {RECIPIENTS_MAX})")
+    if not all(isinstance(r, kem.RecipientPublicKey) for r in out):
+        raise TypeError("recipients deve contenere solo RecipientPublicKey")
+    if len({r.rid for r in out}) != len(out):
+        raise ValueError("destinatario duplicato")
+    return out
+
+
 def encrypt_stream(
     src: BinaryIO,
     size: int,
     dst: BinaryIO,
-    passphrase: str,
+    passphrase: str | None = None,
     *,
     profile: KDFProfile = KDFProfile.DESKTOP_VAULT,
     kdf_params: KDFParams | None = None,
@@ -555,6 +682,8 @@ def encrypt_stream(
     lossless_orig_text: str | None = None,
     fido2: Fido2EncryptParams | None = None,
     signing_key: pq.CompositeSecretKey | None = None,
+    recipients: Sequence[kem.RecipientPublicKey] = (),
+    psk: bool = False,
 ) -> int:
     """Cifra ``size`` byte letti da ``src`` scrivendo una busta KRG4 su ``dst``; restituisce i byte scritti.
 
@@ -563,45 +692,86 @@ def encrypt_stream(
     ``kdf_params`` sostituisce il profilo (meta ``p`` = "custom"). ``fido2``: secondo fattore YubiKey (slot
     LUKS-style); le credenziali senza slot finiscono in ``fido2.skipped``. ``signing_key``: chiave composita
     ML-DSA-87 + ECDSA P-384 (richiede ``cryptography>=47``). La memoria usata e' O(``chunk_size``).
+
+    ``recipients`` (1..16 :class:`~kryptogram.kem.RecipientPublicKey`): la busta usa una DEK casuale avvolta per ogni
+    destinatario (KEM ibrido ML-KEM-1024 + P-384). ``passphrase`` diventa facoltativa: senza passphrase, FIDO2 e PSK
+    non c'e' alcun segreto (``kdf_id`` 0, modalita' "AI cieca": la busta si apre solo con un'identita' o con il
+    recupero). Con ``passphrase`` e senza FIDO2/PSK la passphrase apre la DEK da sola (``PASS_SLOT``). ``psk=True``:
+    la chiave di ogni destinatario e' legata alla passphrase (servono identita' **e** passphrase, nessun PASS_SLOT).
+    FIDO2 richiede sempre la passphrase.
     """
     _require_secretstream()
-    _require_argon2()
-    if not passphrase:
+    recips = _validate_recipients(recipients)
+    if passphrase is not None and not passphrase:
         raise ValueError("Passphrase vuota non ammessa")
+    if passphrase is None:
+        if not recips:
+            raise ValueError("Passphrase vuota non ammessa")
+        if fido2 is not None:
+            raise ValueError("FIDO2 richiede la passphrase")
+        if psk:
+            raise ValueError("PSK richiede la passphrase")
+    if psk and not recips:
+        raise ValueError("PSK richiede almeno un destinatario")
+    use_kdf = passphrase is not None
+    if use_kdf:
+        _require_argon2()
     if size < 0:
         raise ValueError("size negativa")
     _check_chunk_size(chunk_size)
     _check_min_pad(min_pad)
     params = kdf_params if kdf_params is not None else KDF_PARAMS[profile]
-    validate_kdf_params(params)
+    if use_kdf:
+        validate_kdf_params(params)
     if fido2 is not None:
         _validate_credentials(list(fido2.credentials))
     signer_pk = signing_key.public_key().to_bytes() if signing_key is not None else None
 
-    meta_raw = _build_meta(size, name, timestamp, "custom" if kdf_params is not None else profile.value,
-                           lossless_orig_text)
+    meta_raw = _build_meta(size, name, timestamp,
+                           "custom" if kdf_params is not None or not use_kdf else profile.value, lossless_orig_text)
     head = struct.pack(">I", len(meta_raw)) + meta_raw
     logical = len(head) + size
     total = max(min_pad, padme(logical))
 
     salt = os.urandom(SALT_LEN)
-    pw_key = _argon2id(passphrase.encode("utf-8"), salt, params)
+    pw_key = _argon2id(passphrase.encode("utf-8"), salt, params) if passphrase is not None else b""
     ikm = pw_key
     pending: list[_PendingSlot] = []
     dek = b""
     if fido2 is not None:
         dek, pending = _prepare_slots(fido2, pw_key, salt)
         ikm = dek
-    flags = (FLAG_SIGNED if signer_pk is not None else 0) | (FLAG_FIDO2 if fido2 is not None else 0)
+    elif recips:
+        dek = os.urandom(KEY_LEN)
+        ikm = dek
+    encapsulated = [(*kem.encapsulate(r), os.urandom(WRAP_NONCE_LEN)) for r in recips]  # (ss, ct, wrap_nonce)
+    with_pass_slot = bool(recips) and use_kdf and fido2 is None and not psk
+    flags = ((FLAG_SIGNED if signer_pk is not None else 0) | (FLAG_FIDO2 if fido2 is not None else 0)
+             | (FLAG_RECIPIENTS if recips else 0) | (FLAG_PSK if psk else 0))
     slots_len = (1 + sum(s.block_len() for s in pending)) if pending else 0
-    ext_len = (6 + slots_len if pending else 0) + (6 + SIGNER_PK_LEN if signer_pk is not None else 0)
-    header = _HEADER_STRUCT.pack(MAGIC_KRG4, KRG4_VERSION, flags, SUITE_KRG4_1, KDF_ID_ARGON2ID, params.parallelism,
-                                 params.m_cost_kib, params.t_cost, salt, chunk_size, ext_len)
+    ext_len = ((6 + slots_len if pending else 0) + (6 + SIGNER_PK_LEN if signer_pk is not None else 0)
+               + (6 + 1 + len(recips) * RECIPIENT_ENTRY_LEN if recips else 0)
+               + (6 + PASS_SLOT_LEN if with_pass_slot else 0))
+    p_hdr = params if use_kdf else KDFParams(0, 0, 0)
+    header = _HEADER_STRUCT.pack(MAGIC_KRG4, KRG4_VERSION, flags, SUITE_KRG4_1,
+                                 KDF_ID_ARGON2ID if use_kdf else KDF_ID_NONE, p_hdr.parallelism,
+                                 p_hdr.m_cost_kib, p_hdr.t_cost, salt, chunk_size, ext_len)
     ext = b""
     if pending:
         ext += _tlv(TLV_FIDO2_SLOTS, _slots_block(pending, dek, header))
     if signer_pk is not None:
         ext += _tlv(TLV_SIGNER, signer_pk)
+    if recips:
+        entries = [bytes([len(recips)])]
+        psk_key = pw_key if psk else b""
+        for ss, ct, wrap_nonce in encapsulated:
+            wrapped = encrypt_xchacha20(dek, _recipient_key(ss, psk_key, salt, ct), wrap_nonce, aad=header)
+            entries.append(bytes([kem.KEM_SUITE_MLKEM1024_P384]) + ct + wrap_nonce + wrapped)
+        ext += _tlv(TLV_RECIPIENTS, b"".join(entries))
+    if with_pass_slot:
+        pass_nonce = os.urandom(WRAP_NONCE_LEN)
+        ext += _tlv(TLV_PASS_SLOT, pass_nonce + encrypt_xchacha20(dek, _pass_slot_key(pw_key, salt), pass_nonce,
+                                                                  aad=header))
     if len(ext) != ext_len:  # pragma: no cover - difesa in profondita'
         raise RuntimeError("lunghezza estensioni incoerente")
     prefix0 = header + ext
@@ -681,6 +851,78 @@ def _unwrap_dek(
             raise AuthenticationError(_GENERIC_AUTH) from None
         return dek, match.cred_id
     raise no_device or Fido2NoDeviceError("nessuna chiavetta collegata contiene una credenziale di questa busta")
+
+
+@dataclass(frozen=True)
+class _Opened:
+    ikm: bytes
+    how: str  # "passphrase", "fido2", "identity", "pass-slot"
+    cred_id: bytes | None = None
+    identity_index: int | None = None
+    recipient_slot: int | None = None
+
+
+def _try_identities(
+    info: V4Info, identities: Sequence[kem.RecipientSecretKey], psk_key: bytes
+) -> tuple[bytes, int, int] | None:
+    """Prova ogni slot con ogni identita' (numero di tentativi costante: nessuna uscita anticipata dopo un successo).
+
+    La decapsulation ML-KEM usa il rifiuto implicito: con l'identita' sbagliata ``ss`` e' un valore diverso e l'unwrap
+    fallisce, senza alcuna eccezione che distingua i casi. Restituisce ``(dek, indice_identita, indice_slot)``.
+    """
+    found: tuple[bytes, int, int] | None = None
+    for id_index, sk in enumerate(identities):
+        for slot_index, slot in enumerate(info.recipients):
+            try:
+                ss = kem.decapsulate(sk, slot.ct)
+            except kem.KemError:  # ct gia' validato in fase strutturale: difesa in profondita', stesso lavoro
+                ss = bytes(kem.SS_LEN)
+            key = _recipient_key(ss, psk_key, info.salt, slot.ct)
+            try:
+                dek = decrypt_xchacha20(slot.wrapped_dek, key, slot.wrap_nonce, aad=info.header)
+            except AuthenticationError:
+                continue
+            if found is None:
+                found = (dek, id_index, slot_index)
+    return found
+
+
+def _open_recipients_envelope(
+    info: V4Info,
+    passphrase: str | None,
+    identities: Sequence[kem.RecipientSecretKey],
+    provider: PrfProvider | None,
+) -> _Opened:
+    """Apre una busta con RECIPIENTS: identita' (o recupero), poi PASS_SLOT, poi FIDO2. Errore generico se nessuna."""
+    if info.psk and passphrase is None:
+        raise EnvelopeError("Questa busta richiede identità e passphrase (PSK)")
+    if info.psk and not identities:
+        raise EnvelopeError("Questa busta (PSK) richiede un'identità oltre alla passphrase")
+    if not identities and passphrase is None:
+        raise EnvelopeError("Questa busta si apre solo con un'identità o con il recupero (nessun segreto fornito)")
+    if not identities and info.pass_slot is None and not info.slots:
+        raise EnvelopeError("Questa busta si apre solo con un'identità o con il recupero (nessuno slot passphrase)")
+    pw_key: bytes | None = None
+    if passphrase is not None and info.kdf_id == KDF_ID_ARGON2ID and (info.psk or not identities):
+        pw_key = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
+    if identities:
+        found = _try_identities(info, identities, pw_key if info.psk and pw_key is not None else b"")
+        if found is not None:
+            return _Opened(found[0], "identity", None, found[1], found[2])
+    if passphrase is not None and info.kdf_id == KDF_ID_ARGON2ID:
+        if pw_key is None:  # le identita' non hanno aperto: ora serve la KDF
+            pw_key = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
+        if info.pass_slot is not None:
+            try:
+                dek = decrypt_xchacha20(info.pass_slot.wrapped_dek, _pass_slot_key(pw_key, info.salt),
+                                        info.pass_slot.wrap_nonce, aad=info.header)
+                return _Opened(dek, "pass-slot")
+            except AuthenticationError:
+                pass
+        if info.slots and provider is not None:
+            dek, cred = _unwrap_dek(info, pw_key, provider)
+            return _Opened(dek, "fido2", cred)
+    raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
 
 
 def _hash_cipher_region(src: BinaryIO, info: V4Info, layout: _Layout) -> bytes:
@@ -768,26 +1010,38 @@ def _expected_pk_bytes(expected: pq.CompositePublicKey | bytes | None) -> bytes 
 def decrypt_stream(
     src: str | os.PathLike[str] | BinaryIO,
     dst: BinaryIO,
-    passphrase: str,
+    passphrase: str | None = None,
     *,
     expected_signer: pq.CompositePublicKey | bytes | None = None,
     require_signature: bool = False,
     prf_provider: PrfProvider | None = None,
     on_meta: Callable[[dict[str, Any]], None] | None = None,
+    identities: Sequence[kem.RecipientSecretKey] = (),
 ) -> V4Result:
     """Decifra una busta KRG4 da ``src`` (percorso o file ricercabile) scrivendo i dati su ``dst``.
 
     Ordine (spec): struttura e limiti, firma (prima passata sul file) e policy, KDF/PRF/unwrap, blocchi in
     streaming. ``on_meta(meta)`` viene chiamata appena i metadati sono autenticati e validati, prima di scrivere dati.
     I dati sono scritti **prima** di verificare ``FINAL``: usare l'uscita solo se la funzione ritorna.
+
+    Buste con destinatari (RECIPIENTS): ``identities`` (:class:`~kryptogram.kem.RecipientSecretKey`, anche la chiave
+    derivata dal segreto di recupero) si provano per prime su tutti gli slot; poi la ``passphrase`` (PASS_SLOT) e la
+    YubiKey. Con il flag PSK servono identita' **e** passphrase. Se nessuna apre la busta: errore di autenticazione
+    generico (identico per ogni causa).
     """
     if isinstance(src, (str, os.PathLike)):
         with open(src, "rb") as fh:
             return decrypt_stream(fh, dst, passphrase, expected_signer=expected_signer,
-                                  require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta)
+                                  require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta,
+                                  identities=identities)
     _require_secretstream()
     _require_argon2()
-    if not passphrase:
+    ids = list(identities)
+    if not all(isinstance(i, kem.RecipientSecretKey) for i in ids):
+        raise TypeError("identities deve contenere solo RecipientSecretKey")
+    if passphrase is not None and not passphrase:
+        raise ValueError("Passphrase vuota non ammessa")
+    if passphrase is None and not ids:
         raise ValueError("Passphrase vuota non ammessa")
     file_size = _file_size(src)
     fixed = _read_exact(src, FIXED_HEADER_LEN, "intestazione")
@@ -810,14 +1064,21 @@ def decrypt_stream(
         except pq.InvalidHybridSignatureError as exc:
             raise SignatureError("Firma ibrida ML-DSA-87 + ECDSA P-384 non valida") from exc
     _enforce_signer_policy(info.signed, info.signer_pk, _expected_pk_bytes(expected_signer), require_signature)
-    if info.slots and prf_provider is None:
-        raise EnvelopeError("Questa busta richiede la YubiKey (secondo fattore FIDO2)")
-
-    ikm = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
-    cred_used: bytes | None = None
-    if info.slots:
-        assert prf_provider is not None  # noqa: S101  (garantito dal controllo sopra, per mypy)
-        ikm, cred_used = _unwrap_dek(info, ikm, prf_provider)
+    opened: _Opened
+    if info.flags & FLAG_RECIPIENTS:
+        opened = _open_recipients_envelope(info, passphrase, ids, prf_provider)
+        ikm, cred_used = opened.ikm, opened.cred_id
+    else:
+        if passphrase is None:
+            raise EnvelopeError("Questa busta non ha destinatari: si apre con la passphrase, non con un'identità")
+        if info.slots and prf_provider is None:
+            raise EnvelopeError("Questa busta richiede la YubiKey (secondo fattore FIDO2)")
+        ikm = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
+        cred_used = None
+        if info.slots:
+            assert prf_provider is not None  # noqa: S101  (garantito dal controllo sopra, per mypy)
+            ikm, cred_used = _unwrap_dek(info, ikm, prf_provider)
+        opened = _Opened(ikm, "fido2" if cred_used is not None else "passphrase", cred_used)
     key = _content_key(ikm, info.salt, prefix[: info.prefix0_len])
     chunk_ad = hashlib.sha512(prefix).digest()
 
@@ -860,6 +1121,9 @@ def decrypt_stream(
         signer_pk=info.signer_pk,
         fido2_cred_id=cred_used,
         signature_strength=pq.classify_signature(info.signed, pq.SUITE_MLDSA87_P384 if info.signed else None),
+        opened_with=opened.how,
+        identity_index=opened.identity_index,
+        recipient_slot=opened.recipient_slot,
     )
 
 
@@ -917,7 +1181,7 @@ def atomic_write(path: str | os.PathLike[str], *, overwrite: bool = False) -> It
 def encrypt_file(
     src_path: str | os.PathLike[str],
     dst_path: str | os.PathLike[str],
-    passphrase: str,
+    passphrase: str | None = None,
     *,
     overwrite: bool = False,
     **kwargs: Any,
@@ -932,7 +1196,7 @@ def encrypt_file(
 def decrypt_file(
     src: str | os.PathLike[str] | BinaryIO,
     dst: str | os.PathLike[str] | Callable[[dict[str, Any]], str | os.PathLike[str]],
-    passphrase: str,
+    passphrase: str | None = None,
     *,
     overwrite: bool = False,
     partial_dir: str | os.PathLike[str] | None = None,
@@ -940,6 +1204,7 @@ def decrypt_file(
     expected_signer: pq.CompositePublicKey | bytes | None = None,
     require_signature: bool = False,
     prf_provider: PrfProvider | None = None,
+    identities: Sequence[kem.RecipientSecretKey] = (),
 ) -> tuple[V4Result, Path]:
     """Decifra in ``<dst>.partial`` (0600) e rinomina in modo atomico solo dopo ``FINAL`` verificato.
 
@@ -967,7 +1232,8 @@ def decrypt_file(
     try:
         with out:
             result = decrypt_stream(src, out, passphrase, expected_signer=expected_signer,
-                                    require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta)
+                                    require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta,
+                                    identities=identities)
             out.flush()
             with contextlib.suppress(OSError):
                 os.fsync(out.fileno())
@@ -985,7 +1251,7 @@ def decrypt_file(
 # --------------------------------------------------------------------------------------
 # Comodita' su bytes
 # --------------------------------------------------------------------------------------
-def pack_krg4(payload: bytes, passphrase: str, **kwargs: Any) -> bytes:
+def pack_krg4(payload: bytes, passphrase: str | None = None, **kwargs: Any) -> bytes:
     """Busta KRG4 in memoria (stessi parametri di :func:`encrypt_stream`, tranne ``src``/``size``/``dst``)."""
     out = io.BytesIO()
     encrypt_stream(io.BytesIO(payload), len(payload), out, passphrase, **kwargs)
@@ -994,15 +1260,16 @@ def pack_krg4(payload: bytes, passphrase: str, **kwargs: Any) -> bytes:
 
 def unpack_krg4(
     envelope: bytes,
-    passphrase: str,
+    passphrase: str | None = None,
     *,
     expected_signer: pq.CompositePublicKey | bytes | None = None,
     require_signature: bool = False,
     prf_provider: PrfProvider | None = None,
+    identities: Sequence[kem.RecipientSecretKey] = (),
 ) -> DecryptResult:
     """Decifra una busta KRG4 in memoria; restituisce un :class:`~kryptogram.crypto.DecryptResult` (format "KRG4")."""
     out = io.BytesIO()
     res = decrypt_stream(io.BytesIO(envelope), out, passphrase, expected_signer=expected_signer,
-                         require_signature=require_signature, prf_provider=prf_provider)
+                         require_signature=require_signature, prf_provider=prf_provider, identities=identities)
     return DecryptResult(out.getvalue(), res.meta, "KRG4", res.signed, res.signer_pk, res.fido2_cred_id)
 

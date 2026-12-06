@@ -371,3 +371,194 @@ def test_profile_unknown_is_clean_error(tmp_path: Path, plain: Path) -> None:
     r = enc(plain, tmp_path / "e.kg", "--profile", "inesistente", env={"KRYPTOGRAM_TEST_FAST_KDF": "0",
                                                                       "KRYPTOGRAM_CONFIG_DIR": str(tmp_path / "cfg")})
     assert r.returncode != 0 and "sconosciuto" in r.stderr and "Traceback" not in r.stderr
+
+
+# --------------------------------------------------------------------------------------
+# Destinatari a chiave pubblica: identita', --to, --no-passphrase, --identity, --recovery (Fase C)
+# --------------------------------------------------------------------------------------
+IDPW = "passphrase-identita"
+RECOVERY_SECRET = bytes(range(100, 132))
+
+
+@pytest.fixture
+def cfg(tmp_path: Path) -> dict[str, str]:
+    return {"KRYPTOGRAM_CONFIG_DIR": str(tmp_path / "cfg")}
+
+
+def krg(*args: str, stdin: str | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """CLI senza aggiungere flag: ``--passphrase-stdin`` va passato esplicitamente quando serve."""
+    return run(*args, stdin=stdin, env=env, flag=False)
+
+
+def make_identity(cfg: dict[str, str], name: str = "pc") -> Path:
+    r = krg("identity", "new", "--name", name, "--passphrase-stdin", stdin=f"{IDPW}\n", env=cfg)
+    assert r.returncode == 0, r.stderr
+    return Path(cfg["KRYPTOGRAM_CONFIG_DIR"]) / "identities" / f"{name}.krgpub"
+
+
+def recovery_shares() -> list[str]:
+    from kryptogram import recovery
+
+    return [s.encode() for s in recovery.split_secret(RECOVERY_SECRET, 2, 3, "test")]
+
+
+def test_identity_new_list_export(tmp_path: Path, cfg: dict[str, str]) -> None:
+    pub = make_identity(cfg)
+    idir = pub.parent
+    assert (idir / "pc.krgid").is_file() and pub.stat().st_size == 1666
+    if os.name == "posix":
+        assert stat.S_IMODE((idir / "pc.krgid").stat().st_mode) == 0o600
+    r = krg("identity", "new", "--name", "pc", "--passphrase-stdin", stdin=f"{IDPW}\n", env=cfg)
+    assert r.returncode == 1 and "esiste gia'" in r.stderr and "Traceback" not in r.stderr
+    r = krg("identity", "new", "--name", "../x", "--passphrase-stdin", stdin=f"{IDPW}\n", env=cfg)
+    assert r.returncode == 1 and "nome identita' non valido" in r.stderr
+    r = krg("identity", "list", env=cfg)
+    assert r.returncode == 0 and "pc" in r.stdout and "rid" in r.stdout
+    out = tmp_path / "pc.pub"
+    assert krg("identity", "export", "--name", "pc", "--out", str(out), env=cfg).returncode == 0
+    assert out.read_bytes() == pub.read_bytes()
+    r = krg("identity", "export", "--name", "pc", "--armor", env=cfg)
+    assert r.returncode == 0 and len(r.stdout.splitlines()) == 43
+    r = krg("identity", "export", "--name", "pc", env=cfg)  # binario senza --out
+    assert r.returncode == 1 and "--out" in r.stderr
+    assert krg("identity", "export", "--name", "manca", env=cfg).returncode == 1
+    r = krg("identity", "list", env={"KRYPTOGRAM_CONFIG_DIR": str(tmp_path / "vuota")})
+    assert "Nessuna identita'" in r.stdout
+
+
+def test_blind_encrypt_then_identity_decrypt(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
+    pub = make_identity(cfg)
+    e, o = tmp_path / "e.krg", tmp_path / "o.txt"
+    r = krg("encrypt", "--v4", "--in", str(plain), "--out", str(e), "--to", str(pub), "--no-passphrase", stdin="",
+            env=cfg)  # stdin vuoto: se chiedesse un segreto fallirebbe
+    assert r.returncode == 0, r.stderr
+    assert "AI cieca" in r.stdout and e.read_bytes()[8] == 0
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--passphrase-stdin", stdin=f"{IDPW}\n", env=cfg)
+    assert r.returncode == 1 and "--identity" in r.stderr  # nessun slot passphrase
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--identity", "pc", "--passphrase-stdin", stdin=f"{IDPW}\n",
+            env=cfg)
+    assert r.returncode == 0, r.stderr
+    assert o.read_text(encoding="utf-8") == TEXT and "Aperta con" not in r.stderr  # solo in verbose
+    o.unlink()
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--identity", "pc", "-v", "--passphrase-stdin",
+            stdin=f"{IDPW}\n", env=cfg)
+    assert r.returncode == 0 and "Aperta con: identita' 'pc'" in r.stderr
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "x"), "--identity", "pc", "--passphrase-stdin",
+            stdin="passphrase-sbagliata\n", env=cfg)
+    assert r.returncode == 1 and "Traceback" not in r.stderr and "errata" in r.stderr
+
+
+def test_to_with_passphrase_opens_both_ways(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
+    pub = make_identity(cfg)
+    e, o = tmp_path / "e.krg", tmp_path / "o.txt"
+    r = krg("encrypt", "--v4", "--in", str(plain), "--out", str(e), "--to", str(pub), "--passphrase-stdin",
+            stdin=f"{PW}\n", env=cfg)
+    assert r.returncode == 0, r.stderr
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "-v", "--passphrase-stdin", stdin=f"{PW}\n", env=cfg)
+    assert r.returncode == 0 and "PASS_SLOT" in r.stderr and o.read_text(encoding="utf-8") == TEXT
+    o.unlink()
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--identity", "pc", "--passphrase-stdin",
+            stdin=f"{IDPW}\n", env=cfg)
+    assert r.returncode == 0 and o.read_text(encoding="utf-8") == TEXT
+
+
+def test_psk_needs_identity_and_passphrase(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
+    pub = make_identity(cfg)
+    e, o = tmp_path / "e.krg", tmp_path / "o.txt"
+    r = krg("encrypt", "--v4", "--in", str(plain), "--out", str(e), "--to", str(pub), "--psk", "--passphrase-stdin",
+            stdin=f"{PW}\n", env=cfg)
+    assert r.returncode == 0 and "PSK" in r.stdout, r.stderr
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--passphrase-stdin", stdin=f"{PW}\n", env=cfg)
+    assert r.returncode == 1 and "--identity" in r.stderr
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--identity", "pc", "--passphrase-stdin",
+            stdin=f"{IDPW}\n{PW}\n", env=cfg)  # prima la passphrase dell'identita', poi quella della busta
+    assert r.returncode == 0, r.stderr
+    assert o.read_text(encoding="utf-8") == TEXT
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "y"), "--identity", "pc", "--passphrase-stdin",
+            stdin=f"{IDPW}\nsbagliata\n", env=cfg)
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+
+
+def test_recovery_public_key_and_decrypt(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
+    shares = recovery_shares()
+    r = krg("identity", "from-recovery", "--passphrase-stdin", stdin=f"{shares[0]}\n{shares[2]}\n", env=cfg)
+    assert r.returncode == 0, r.stderr
+    secret_hex = RECOVERY_SECRET.hex()
+    assert secret_hex not in r.stdout + r.stderr and not any(s in r.stdout + r.stderr for s in shares)
+    pub = tmp_path / "recovery.krgpub"
+    r = krg("identity", "from-recovery", "--passphrase-stdin", "--out", str(pub), stdin=f"{shares[1]}\n{shares[2]}\n",
+            env=cfg)
+    assert r.returncode == 0 and pub.stat().st_size == 1666
+    e, o = tmp_path / "e.krg", tmp_path / "o.txt"
+    assert krg("encrypt", "--v4", "--in", str(plain), "--out", str(e), "--to-recovery", str(pub), "--no-passphrase",
+               env=cfg, stdin="").returncode == 0
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--recovery", "-v", "--passphrase-stdin",
+            stdin=f"{shares[0]}\n{shares[1]}\n", env=cfg)
+    assert r.returncode == 0, r.stderr
+    assert o.read_text(encoding="utf-8") == TEXT and "recupero" in r.stderr
+    # una sola quota non basta; una quota di un altro set e' rifiutata
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "z"), "--recovery", "--passphrase-stdin",
+            stdin=f"{shares[0]}\n", env=cfg)
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    from kryptogram import recovery
+
+    other = [s.encode() for s in recovery.split_secret(bytes(range(32)), 2, 3, "altr")]
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "z"), "--recovery", "--passphrase-stdin",
+            stdin=f"{other[0]}\n{other[1]}\n", env=cfg)
+    assert r.returncode == 1 and "errata" in r.stderr
+    # quote da file
+    sf = tmp_path / "shares.txt"
+    sf.write_text("\n".join(shares[:2]) + "\n", encoding="utf-8")
+    os.chmod(sf, 0o600)
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "w"), "--recovery", "--shares-file", str(sf), env=cfg)
+    assert r.returncode == 0, r.stderr
+
+
+def test_recovery_and_identity_together_and_armored_pub(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
+    pub = make_identity(cfg)
+    shares = recovery_shares()
+    r = krg("identity", "from-recovery", "--passphrase-stdin", stdin=f"{shares[0]}\n{shares[1]}\n", env=cfg)
+    armored = tmp_path / "recovery.txt"
+    armored.write_text(r.stdout, encoding="utf-8")  # la chiave pubblica e' accettata anche come testo kg32
+    e, o = tmp_path / "e.krg", tmp_path / "o.txt"
+    r = krg("encrypt", "--v4", "--in", str(plain), "--out", str(e), "--to", str(pub), "--to", str(armored),
+            "--no-passphrase", env=cfg, stdin="")
+    assert r.returncode == 0 and "2 destinatari" in r.stdout, r.stderr
+    for args, stdin in ((("--identity", "pc"), f"{IDPW}\n"), (("--recovery",), f"{shares[1]}\n{shares[2]}\n")):
+        r = krg("decrypt", "--in", str(e), "--out", str(o), *args, "--passphrase-stdin", "--force", stdin=stdin,
+                env=cfg)
+        assert r.returncode == 0, r.stderr
+        assert o.read_text(encoding="utf-8") == TEXT
+
+
+def test_recipient_option_errors(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
+    pub = make_identity(cfg)
+    e = tmp_path / "e.krg"
+
+    def fail(*a: str, stdin: str = "", match: str) -> None:
+        r = krg(*a, stdin=stdin, env=cfg)
+        assert r.returncode == 1 and match in r.stderr and "Traceback" not in r.stderr, r.stderr
+        assert not e.exists()
+
+    base = ("encrypt", "--in", str(plain), "--out", str(e))
+    fail(*base, "--to", str(pub), match="richiede --v4")
+    fail(*base, "--v4", "--no-passphrase", match="almeno un destinatario")
+    fail(*base, "--v4", "--psk", match="almeno un destinatario")
+    fail(*base, "--v4", "--to", str(pub), "--no-passphrase", "--psk", match="--psk")
+    fail(*base, "--v4", "--to", str(pub), "--no-passphrase", "--passphrase-stdin", match="--passphrase-stdin")
+    fail(*base, "--v4", "--to", str(tmp_path / "manca.krgpub"), "--no-passphrase", match="impossibile leggere")
+    garbage = tmp_path / "g.krgpub"
+    garbage.write_bytes(b"x" * 1666)
+    fail(*base, "--v4", "--to", str(garbage), "--no-passphrase", match="chiave pubblica")
+    fail(*base, "--v4", "--to", str(pub), "--to", str(pub), "--no-passphrase", match="piu' volte")
+    # --identity su una busta a passphrase, identita' inesistente
+    plain_env = tmp_path / "p.krg"
+    assert krg("encrypt", "--v4", "--in", str(plain), "--out", str(plain_env), "--passphrase-stdin", stdin=f"{PW}\n",
+               env=cfg).returncode == 0
+    r = krg("decrypt", "--in", str(plain_env), "--out", str(tmp_path / "o"), "--identity", "pc", env=cfg, stdin="")
+    assert r.returncode == 1 and "solo per le buste con destinatari" in r.stderr
+    assert krg("encrypt", "--v4", "--in", str(plain), "--out", str(e), "--to", str(pub), "--no-passphrase", env=cfg,
+               stdin="").returncode == 0
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "o"), "--identity", "nessuna", "--passphrase-stdin",
+            stdin="x\n", env=cfg)
+    assert r.returncode == 1 and "non trovata" in r.stderr
