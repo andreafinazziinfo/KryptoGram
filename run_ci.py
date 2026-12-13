@@ -2,12 +2,14 @@
 """KryptoGram v1.2 - runner CI locale.
 
 Stage: (1) pytest, (2) self-test crittografico, (3) self-test fonetico, (4) roundtrip CLI NXS3,
-(5) firma Ed25519 (verifica corretta, chiave errata, busta alterata), (6) scan/passgen e rifiuto di stdin senza flag.
+(5) firma Ed25519 (verifica corretta, chiave errata, busta alterata), (6) scan/passgen e rifiuto di stdin senza flag,
+(7) KRG4 (keygen --pq, firma ibrida, --anonymize/--restore-name).
 Non sostituisce la CI su GitHub: e' una comodita' per eseguire i controlli in locale.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -25,15 +27,30 @@ def print_header(title: str) -> None:
     print("=" * 70)
 
 
-def run(cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def run(cmd: list[str], stdin: str | None = None,
+        env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, input=stdin, text=True, capture_output=True, encoding="utf-8",
-                          errors="replace", cwd=ROOT, check=False)
+                          errors="replace", cwd=ROOT, env=env, check=False)
 
 
 def cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Esegue la CLI; se si passa stdin il segreto va dichiarato con l'opzione esplicita --passphrase-stdin."""
     extra = ["--passphrase-stdin"] if stdin is not None else []
     return run([sys.executable, "-m", "kryptogram", *args, *extra], stdin=stdin)
+
+
+def cli_fast(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Come :func:`cli` ma con KDF veloce di test (KRYPTOGRAM_TEST_FAST_KDF=1: SOLO per la CI, insicuro)."""
+    extra = ["--passphrase-stdin"] if stdin is not None else []
+    env = {**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1"}
+    return run([sys.executable, "-m", "kryptogram", *args, *extra], stdin=stdin, env=env)
+
+
+def pq_signing_available() -> bool:
+    """True se il backend ML-DSA-87 (cryptography>=47) puo' firmare in questo ambiente."""
+    probe = run([sys.executable, "-c",
+                 "from kryptogram import pq; pq.generate_keypair()"])
+    return probe.returncode == 0
 
 
 def stage_cli_roundtrip() -> str | None:
@@ -110,6 +127,55 @@ def stage_tools() -> str | None:
     return None
 
 
+def stage_krg4() -> str | None:
+    """KRG4: firma ibrida (keygen --pq), verifica, chiave errata rifiutata, --anonymize + --restore-name."""
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        src = t / "documento riservato.txt"
+        src.write_text("contenuto KRG4 della CI\n" * 50, encoding="utf-8")
+        pw = f"{PASSPHRASE}\n"
+
+        # Parte senza firma: anonimizzazione e ripristino del nome (sempre eseguita).
+        out_dir, restored = t / "anon", t / "ripristino"
+        out_dir.mkdir()
+        restored.mkdir()
+        p = cli_fast("encrypt", "--v4", "--anonymize", "--in", str(src), "--out", str(out_dir), stdin=pw)
+        if p.returncode != 0:
+            return f"encrypt --v4 --anonymize: {p.stderr}"
+        files = list(out_dir.glob("*.krg"))
+        if len(files) != 1 or src.stem in files[0].name:
+            return f"nome anonimo inatteso: {[f.name for f in out_dir.iterdir()]}"
+        p = cli_fast("decrypt", "--in", str(files[0]), "--restore-name", "--out-dir", str(restored), stdin=pw)
+        if p.returncode != 0:
+            return f"decrypt --restore-name: {p.stderr}"
+        back = restored / src.name
+        if not back.exists() or back.read_bytes() != src.read_bytes():
+            return f"nome originale non ripristinato o contenuto diverso: {[f.name for f in restored.iterdir()]}"
+
+        if not pq_signing_available():
+            print("   | NOTA: backend post-quantum ML-DSA-87 non disponibile (serve cryptography>=47): "
+                  "parte firmata di KRG4 SALTATA")
+            return None
+        for name in ("a", "b"):
+            if cli("keygen", "--pq", "--out", str(t / name)).returncode != 0:
+                return "keygen --pq fallito"
+        enc = t / "m.krg"
+        p = cli_fast("encrypt", "--v4", "--in", str(src), "--out", str(enc), "--sign-key", str(t / "a.pqsk"),
+                     stdin=pw)
+        if p.returncode != 0:
+            return f"encrypt --v4 --sign-key: {p.stderr}"
+        ok = t / "ok.txt"
+        p = cli_fast("decrypt", "--in", str(enc), "--out", str(ok), "--verify-key", str(t / "a.pqpk"),
+                     "--require-signature", stdin=pw)
+        if p.returncode != 0 or ok.read_bytes() != src.read_bytes():
+            return f"decrypt con firma corretta fallito: {p.stderr}"
+        bad = t / "bad.txt"
+        p = cli_fast("decrypt", "--in", str(enc), "--out", str(bad), "--verify-key", str(t / "b.pqpk"), stdin=pw)
+        if p.returncode == 0 or bad.exists() or "Traceback" in p.stderr:
+            return "firmatario errato (pqpk sbagliata) accettato o errore non pulito"
+    return None
+
+
 def run_stage(name: str, action: Callable[[], str | None]) -> bool:
     print(f"\n[CI STAGE] {name} ...")
     start = time.perf_counter()
@@ -147,6 +213,7 @@ def main() -> None:
         ("4. Roundtrip CLI NXS3 + passphrase errata", stage_cli_roundtrip),
         ("5. Firma Ed25519 (keygen/sign/verify)", stage_signature),
         ("6. scan / passgen / segreti solo con --passphrase-stdin", stage_tools),
+        ("7. KRG4: firma post-quantum, --anonymize / --restore-name", stage_krg4),
     ]
     results = [run_stage(name, action) for name, action in stages]
 

@@ -4,6 +4,19 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Migrazione in streaming, verifica delle quote e rifiniture
+- `migrate --to v4` scrive KRG4 in streaming da uno spool privato (0600, cartella 0700 rimossa anche in caso di
+  errore) e verifica il risultato rileggendolo con SHA-512. Limite: NXS3/NXS2/NEXA1 sono AEAD su tutto il file, quindi
+  il picco di RAM resta circa 4 volte il contenuto della sorgente.
+- `scan` mostra destinatari, slot passphrase e PSK delle buste KRG4 quando disponibili (chiavi JSON
+  `recipients_count`, `has_pass_slot`, `psk`).
+- Nuovo `kryptogram recovery check`: controlla checksum, insieme, soglia, indici e la ricostruzione da ogni sottoinsieme
+  di K quote; stampa solo un'impronta di 8 cifre esadecimali del segreto.
+- `open` su Linux usa `/dev/shm` (RAM) come base predefinita; `--tmpdir` la sostituisce.
+- FIDO2: i nuovi nomi delle credenziali sono limitati a 1..64 caratteri stampabili; i nomi più lunghi già salvati si
+  caricano ancora.
+- `run_ci.py`: nuovo stage KRG4 (firma post-quantum, `--anonymize`, `--restore-name`).
+
 ### Formato KRG4, recupero, visione sicura e release
 - Formato **KRG4** in anteprima (`docs/spec-krg4.md`): `encrypt --v4 [--chunk-size] [--anonymize] [--no-name]
   [--armor base64url|kg32]`, cifratura a blocchi in streaming, padding Padmé, metadati e nome cifrati, HKDF-SHA-512,

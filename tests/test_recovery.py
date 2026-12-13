@@ -596,3 +596,78 @@ def test_cli_print_option(tmp_path: Path, capsys: pytest.CaptureFixture[str], te
     assert "Pagine stampabili" in capsys.readouterr().out
     files = sorted(out.iterdir())
     assert len(files) == 3 and all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in files)
+
+
+# --------------------------------------------------------------------------------------
+# recovery check
+# --------------------------------------------------------------------------------------
+def _split(k: int, n: int, seed: bytes = bytes(range(32))) -> list[str]:
+    return [sh.encode() for sh in rec.split_secret(seed, k, n, "test")]
+
+
+def test_check_shares_ok_and_fingerprint_not_secret() -> None:
+    seed = bytes(range(32))
+    res = rec.check_shares(_split(3, 5, seed))
+    assert (res.identifier, res.threshold, res.n_shares, res.subsets_checked) == ("test", 3, 5, 10)
+    assert res.fingerprint == hashlib.sha256(seed).hexdigest()[:8] and seed.hex() not in res.fingerprint
+    assert rec.check_shares(_split(2, 2)).subsets_checked == 1
+
+
+def test_check_shares_caps_subsets() -> None:
+    res = rec.check_shares(_split(5, 16))  # C(16,5) = 4368 > tetto
+    assert res.subsets_checked == rec.CHECK_MAX_SUBSETS
+
+
+def test_check_shares_detects_problems() -> None:
+    shares = _split(3, 5)
+    with pytest.raises(rec.RecoveryError, match="quote insufficienti"):
+        rec.check_shares(shares[:2])
+    with pytest.raises(rec.RecoveryError, match="duplicata"):
+        rec.check_shares([*shares[:3], shares[0]])
+    other = rec.split_secret(bytes(32), 3, 5, "altr")
+    with pytest.raises(rec.RecoveryError, match="identificativo"):
+        rec.check_shares([*shares[:3], other[3].encode()])
+    with pytest.raises(rec.RecoveryError, match="quota 2"):
+        rec.check_shares([shares[0], shares[1][:-1] + ("q" if shares[1][-1] != "q" else "p"), shares[2]])
+    with pytest.raises(rec.RecoveryError, match="nessuna"):
+        rec.check_shares([])
+    # quota extra valida (checksum corretta) ma di un altro polinomio con stesso id/soglia/indice libero
+    forged = rec.split_secret(bytes(range(1, 33)), 3, 5, "test")
+    with pytest.raises(rec.RecoveryError, match="non e' coerente"):
+        rec.check_shares([*shares[:3], forged[3].encode()])
+    with pytest.raises(rec.RecoveryError, match="segreto non diviso"):
+        rec.check_shares([rec.Share(0, "test", "s", tuple(rec.seed_to_symbols(bytes(16)))).encode()])
+
+
+def test_cli_check_file_output_has_no_secret(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    seed = bytes(range(32))
+    f = tmp_path / "quote.txt"
+    f.write_text("\n".join(_split(2, 3, seed)) + "\n", encoding="utf-8")
+    f.chmod(0o600)
+    assert run("recovery", "check", "--shares-file", str(f)) == 0  # niente tty richiesto: non mostra il segreto
+    out = capsys.readouterr().out
+    assert "OK: quote coerenti (identificatore test, soglia 2, 3 quote)" in out
+    assert hashlib.sha256(seed).hexdigest()[:8] in out and "fingerprint" in out
+    assert seed.hex() not in out and "3 mesi" in out
+
+
+def test_cli_check_stdin_reads_extra_shares_until_eof(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shares = _split(2, 4)
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(shares) + "\n"))
+    assert run("recovery", "check", "--shares-stdin") == 0
+    assert "4 quote" in capsys.readouterr().out
+
+
+def test_cli_check_interactive_blank_line_ends(term: Terminal, capsys: pytest.CaptureFixture[str]) -> None:
+    shares = _split(2, 3)
+    term.answers = [shares[0], shares[1], shares[2], ""]
+    assert run("recovery", "check") == 0
+    assert "3 quote" in capsys.readouterr().out
+    term.answers = [shares[0], shares[1], ""]
+    assert run("recovery", "check") == 0
+    assert "2 quote" in capsys.readouterr().out
+    term.answers = [shares[0], shares[2], shares[2], ""]
+    with pytest.raises(rec.RecoveryError, match="duplicata"):
+        run("recovery", "check")

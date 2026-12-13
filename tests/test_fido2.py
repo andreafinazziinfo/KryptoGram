@@ -432,6 +432,30 @@ def test_store_roundtrip_and_duplicates(tmp_path: Path) -> None:
     assert set(raw["credentials"][0]) == {"name", "rp_id", "cred_id", "created"}  # solo dati non segreti
 
 
+def test_store_add_validates_new_names_but_loads_old_long_ones(tmp_path: Path) -> None:
+    path = tmp_path / "fido2.json"
+    long_name = "x" * 100
+    path.write_text(json.dumps({"version": 1, "credentials": [
+        {"name": long_name, "rp_id": RP, "cred_id": nf.b64u_encode(b"\x09\x09"), "created": "2026-01-01T00:00:00Z"},
+    ]}), encoding="utf-8")
+    store = CredentialStore(path)
+    assert store.load()[0].name == long_name and store.get(long_name).name == long_name
+    store.add(Credential(RP, b"\x01", "n" * 64, "t"))  # 64 ok, e la voce vecchia resta
+    assert [c.name for c in store.load()] == [long_name, "n" * 64]
+    for bad, msg in (("n" * 65, "troppo lungo.*65.*64"), ("", "non valido"), ("a\nb", "non stampabili")):
+        with pytest.raises(Fido2Error, match=msg):
+            store.add(Credential(RP, b"\x02", bad, "t"))
+    assert len(store.load()) == 2
+
+
+def test_fake_provider_enroll_rejects_bad_names() -> None:
+    provider = FakePrfProvider(b"nome")
+    assert provider.enroll(RP, "n" * 64).name == "n" * 64
+    for bad in ("n" * 65, "", "tab\tnome"):
+        with pytest.raises(Fido2Error, match="nome credenziale"):
+            provider.enroll(RP, bad)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="permessi POSIX")
 def test_store_permissions(tmp_path: Path) -> None:
     store = CredentialStore(tmp_path / "newdir" / "fido2.json")

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import math
 import os
 import secrets
@@ -453,6 +454,52 @@ def combine_strings(texts: list[str]) -> Recovered:
     return recover_secret(shares)
 
 
+CHECK_MAX_SUBSETS = 1000  # sottoinsiemi di k quote verificati singolarmente (la coerenza globale e' sempre esatta)
+CHECK_REMINDER_MONTHS = 3
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    identifier: str
+    threshold: int
+    n_shares: int
+    subsets_checked: int
+    fingerprint: str  # primi 8 esadecimali di SHA-256 del segreto (mai il segreto)
+
+
+def check_shares(texts: list[str]) -> CheckResult:
+    """Verifica un insieme di quote senza rivelare il segreto.
+
+    Controlla checksum (per ogni quota), identificativo, soglia, lunghezza e indici distinti, che le quote siano
+    almeno k e tutte sullo stesso polinomio, e che ogni sottoinsieme di k quote (fino a ``CHECK_MAX_SUBSETS``)
+    ricostruisca lo stesso segreto. Solleva ``RecoveryError`` con la causa in italiano.
+    """
+    shares: list[Share] = []
+    errors: list[str] = []
+    for n, text in enumerate(texts, start=1):
+        try:
+            shares.append(parse_share(text))
+        except Codex32Error as exc:
+            errors.append(f"quota {n}: {exc}")
+    if errors:
+        raise RecoveryError("; ".join(errors))
+    if not shares:
+        raise RecoveryError("nessuna quota fornita")
+    if shares[0].threshold == 0 or any(s.is_secret for s in shares):
+        raise RecoveryError("tra le stringhe c'e' un segreto non diviso (soglia 0 / indice 's'): servono le quote")
+    base = recover_secret(shares)  # controlli di struttura, minimo k e coerenza di tutte le quote
+    k = base.threshold
+    fingerprints = set()
+    checked = 0
+    for subset in itertools.islice(itertools.combinations(shares, k), CHECK_MAX_SUBSETS):
+        fingerprints.add(recover_secret(list(subset)).seed)
+        checked += 1
+    if fingerprints != {base.seed}:
+        raise RecoveryError("sottoinsiemi diversi ricostruiscono segreti diversi: le quote non sono coerenti")
+    digest = hashlib.sha256(base.seed).hexdigest()[:8]
+    return CheckResult(base.identifier, k, len(shares), checked, digest)
+
+
 # --------------------------------------------------------------------------------------
 # Segreti: dadi, passphrase
 # --------------------------------------------------------------------------------------
@@ -736,11 +783,41 @@ def cmd_combine(args: argparse.Namespace) -> int:
     return 0
 
 
+def _collect_shares_check(args: argparse.Namespace) -> list[str]:
+    """Come ``_collect_shares`` ma dopo le prime k accetta quote extra (riga vuota o fine input = basta)."""
+    if args.shares_file:
+        return read_shares_file(Path(args.shares_file))
+    texts = _collect_shares(args)
+    allow = bool(args.shares_stdin)
+    while len(texts) < MAX_SHARES:
+        try:
+            line = _secret_line(f"Quota {len(texts) + 1} (invio per terminare): ", allow)
+        except RecoveryError:  # fine dell'input non interattivo
+            break
+        if not "".join(line.split()):
+            break
+        texts.append(line)
+    return texts
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    result = check_shares(_collect_shares_check(args))
+    print(f"OK: quote coerenti (identificatore {result.identifier}, soglia {result.threshold}, "
+          f"{result.n_shares} quote)")
+    print(f"Impronta del segreto (fingerprint, primi 8 esadecimali di SHA-256): {result.fingerprint}")
+    print(f"Verificati {result.subsets_checked} sottoinsiemi di {result.threshold} quote: tutti ricostruiscono "
+          "lo stesso segreto. Il segreto non viene mostrato.")
+    print(f"Promemoria: ripeti questo controllo (e una prova di recupero con 'recovery combine') ogni "
+          f"{CHECK_REMINDER_MONTHS} mesi, per accorgerti in tempo di quote perse o illeggibili.")
+    return 0
+
+
 def cmd_recovery(args: argparse.Namespace) -> int:
     handlers: dict[str, Callable[[argparse.Namespace], int]] = {
         "new": cmd_new,
         "split": cmd_split,
         "combine": cmd_combine,
+        "check": cmd_check,
     }
     return handlers[args.recovery_cmd](args)
 
@@ -756,7 +833,7 @@ def _add_common(p: argparse.ArgumentParser, with_bytes: bool = False) -> None:
 
 
 def register_cli(subparsers: Any) -> None:
-    """Registra il comando ``recovery`` (new, split, combine) su un oggetto subparsers di argparse."""
+    """Registra il comando ``recovery`` (new, split, combine, check) su un oggetto subparsers di argparse."""
     rec = subparsers.add_parser("recovery", help="Segreto di recupero con quote Shamir (codex32, BIP-93)")
     rsub = rec.add_subparsers(dest="recovery_cmd", required=True)
     new = rsub.add_parser("new", help="Genera un nuovo segreto casuale e stampa le quote")
@@ -772,6 +849,10 @@ def register_cli(subparsers: Any) -> None:
     co.add_argument("--shares-stdin", action="store_true", help="Legge le quote da stdin non interattivo")
     co.add_argument("--hex", action="store_true", help="Mostra sempre in esadecimale, anche se e' una passphrase")
     co.add_argument("--allow-non-tty", action="store_true", help="Consente l'uscita su pipe/file (sconsigliato)")
+    ck = rsub.add_parser("check", help="Verifica coerenza delle quote (checksum, set, soglia, ricostruzione) "
+                                       "senza mostrare il segreto")
+    ck.add_argument("--shares-file", help="File con una quota per riga (permessi 0600 obbligatori su POSIX)")
+    ck.add_argument("--shares-stdin", action="store_true", help="Legge le quote da stdin non interattivo")
     rec.set_defaults(func=cmd_recovery)
 
 

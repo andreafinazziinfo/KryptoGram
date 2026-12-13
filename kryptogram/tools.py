@@ -18,18 +18,21 @@ import contextlib
 import functools
 import hashlib
 import importlib.resources
+import io
 import json
 import math
 import os
 import re
 import secrets
+import shutil
 import struct
+import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from . import alphabet, pq
 from . import v4 as kryptogram_v4
@@ -109,6 +112,9 @@ class ScanEntry:
     fido2: bool | None = None
     kdf: dict[str, int] | None = None
     chunk_size: int | None = None  # solo KRG4
+    recipients_count: int | None = None  # solo KRG4, se l'intestazione lo espone (Fase C)
+    has_pass_slot: bool | None = None
+    psk: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -117,6 +123,9 @@ class ScanEntry:
         }
         if self.chunk_size is not None:
             out["chunk_size"] = self.chunk_size
+        for key in ("recipients_count", "has_pass_slot", "psk"):
+            if getattr(self, key) is not None:
+                out[key] = getattr(self, key)
         return out
 
 
@@ -184,6 +193,7 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
     notes = [f"Argon2id m={params.m_cost_kib // 1024} MiB t={params.t_cost} p={params.parallelism}",
              f"blocchi da {chunk_size // 1024} KiB"]
     n_slots: int | None = None
+    phase_c: dict[str, Any] = {}
     try:
         info = kryptogram_v4.inspect_header(data)
     except RuntimeError:  # backend PQ assente: la chiave del firmatario non e' validabile, il resto si'
@@ -194,6 +204,9 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
         info = None  # estensioni oltre i primi 64 KiB letti
     if info is not None:
         n_slots = len(info.slots)
+        for attr in ("recipients_count", "has_pass_slot", "psk"):
+            if hasattr(info, attr):
+                phase_c[attr] = getattr(info, attr)
         if container == "raw":
             try:
                 kryptogram_v4.stream_layout(info, size)
@@ -203,11 +216,22 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
         notes.append(pq.SignatureStrength.HYBRID_PQ.message)
     if fido2:
         notes.append(f"FIDO2 ({n_slots} slot)" if n_slots is not None else "FIDO2")
+    if phase_c.get("recipients_count"):
+        notes.append(f"destinatari: {phase_c['recipients_count']}")
+    if "has_pass_slot" in phase_c and (phase_c.get("recipients_count") or phase_c["has_pass_slot"]):
+        notes.append("passphrase: sì" if phase_c["has_pass_slot"] else "passphrase: no")
+    if phase_c.get("psk"):
+        notes.append("PSK")
     if params.m_cost_kib < KDF_PARAMS[KDFProfile.MOBILE_TERMINAL].m_cost_kib:
         notes.append("ATTENZIONE: KDF sotto il profilo mobile (64 MiB)")
-    return ScanEntry("", size, KIND_KRG4, container, RISK_OK, "; ".join(notes), signed, fido2,
-                     {"m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism},
-                     chunk_size)
+    entry = ScanEntry("", size, KIND_KRG4, container, RISK_OK, "; ".join(notes), signed, fido2,
+                      {"m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism},
+                      chunk_size)
+    if phase_c:
+        entry.recipients_count = int(phase_c.get("recipients_count", 0))
+        entry.has_pass_slot = bool(phase_c.get("has_pass_slot", False))
+        entry.psk = bool(phase_c.get("psk", False))
+    return entry
 
 
 def _classify_nxs2(data: bytes, container: str, size: int) -> ScanEntry:
@@ -362,9 +386,10 @@ def migrate_envelope(
     return new
 
 
-def migrate_to_v4(
+def migrate_to_v4_stream(
     envelope: bytes,
     passphrase: str,
+    dst: BinaryIO,
     *,
     kdf_params: KDFParams | None = None,
     profile: KDFProfile = KDFProfile.DESKTOP_VAULT,
@@ -373,11 +398,17 @@ def migrate_to_v4(
     signing_key: pq.CompositeSecretKey | None = None,
     fido2: Fido2EncryptParams | None = None,
     prf_provider: PrfProvider | None = None,
-) -> bytes:
-    """Converte una busta legacy o NXS3 in KRG4 e verifica che payload e testo originale coincidano byte per byte.
+) -> int:
+    """Converte una busta legacy o NXS3 in KRG4 scritta su ``dst`` e la verifica; restituisce i byte scritti.
 
-    ``prf_provider`` apre le sorgenti NXS3 con slot FIDO2 (e verifica le nuove buste con slot). Il file sorgente e'
-    in memoria (come per la migrazione verso NXS3): il limite pratico e' la RAM.
+    ``dst`` deve essere un file ricercabile in lettura/scrittura (``w+b``) vuoto e posizionato a 0: dopo la
+    scrittura viene riletto da ``decrypt_stream`` in un sink che calcola SHA-512 (nessuna copia in memoria) e
+    confrontato con l'hash del testo originale. Il chiaro intermedio passa da un file spool 0600 in una cartella
+    privata (0700) rimossa sempre alla fine.
+
+    Limite residuo: NXS3/NXS2/NEXA1 sono AEAD a file intero, quindi la busta sorgente e il suo chiaro devono stare
+    in memoria (RAM ~ 2x la dimensione del sorgente); l'uscita KRG4 invece e' in streaming O(``chunk_size``).
+    ``prf_provider`` apre le sorgenti NXS3 con slot FIDO2 (e verifica le nuove buste con slot).
     """
     if envelope.startswith(kryptogram_v4.MAGIC_KRG4):
         raise MigrationError("la busta e' gia' KRG4")
@@ -386,15 +417,57 @@ def migrate_to_v4(
     old = unpack_envelope(envelope, passphrase, prf_provider=prf_provider)
     orig = old.metadata.get("orig")
     orig_text = orig if isinstance(orig, str) else None
-    new = kryptogram_v4.pack_krg4(
-        old.payload, passphrase, profile=profile, kdf_params=kdf_params, min_pad=min_pad, chunk_size=chunk_size,
-        lossless_orig_text=orig_text, fido2=fido2, signing_key=signing_key,
-    )
-    expected = signing_key.public_key() if signing_key is not None else None
-    check = kryptogram_v4.unpack_krg4(new, passphrase, expected_signer=expected, prf_provider=prf_provider)
-    if check.payload != old.payload or check.metadata.get("orig") != orig_text:
-        raise MigrationError("verifica fallita: il contenuto ricifrato non coincide con l'originale")
-    return new
+    size = len(old.payload)
+    expected_hash = hashlib.sha512(old.payload).digest()
+    spool_dir = tempfile.mkdtemp(prefix="kryptogram-migrate-")  # 0700
+    try:
+        os.chmod(spool_dir, 0o700)
+        spool_path = os.path.join(spool_dir, "spool.bin")
+        fd = os.open(spool_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as spool:
+            spool.write(old.payload)
+        del old  # il chiaro non serve piu' in memoria: da qui in poi si lavora in streaming
+        with open(spool_path, "rb") as src:
+            written = kryptogram_v4.encrypt_stream(
+                src, size, dst, passphrase, profile=profile, kdf_params=kdf_params, min_pad=min_pad,
+                chunk_size=chunk_size, lossless_orig_text=orig_text, fido2=fido2, signing_key=signing_key,
+            )
+        dst.flush()
+        dst.seek(0)
+        sink = _HashSink()
+        seen: dict[str, Any] = {}
+        expected = signing_key.public_key() if signing_key is not None else None
+        kryptogram_v4.decrypt_stream(dst, sink, passphrase, expected_signer=expected,  # type: ignore[arg-type]
+                                     prf_provider=prf_provider, on_meta=seen.update)
+        if sink.digest() != expected_hash or sink.size != size or seen.get("orig") != orig_text:
+            raise MigrationError("verifica fallita: il contenuto ricifrato non coincide con l'originale")
+        dst.seek(0, os.SEEK_END)
+        return written
+    finally:
+        shutil.rmtree(spool_dir, ignore_errors=True)
+
+
+class _HashSink:
+    """Sink per ``decrypt_stream``: calcola SHA-512 e lunghezza senza conservare i dati."""
+
+    def __init__(self) -> None:
+        self._h = hashlib.sha512()
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        self._h.update(data)
+        self.size += len(data)
+        return len(data)
+
+    def digest(self) -> bytes:
+        return self._h.digest()
+
+
+def migrate_to_v4(envelope: bytes, passphrase: str, **kwargs: Any) -> bytes:
+    """Come :func:`migrate_to_v4_stream` ma restituisce la busta KRG4 in memoria (stessi parametri, senza ``dst``)."""
+    out = io.BytesIO()
+    migrate_to_v4_stream(envelope, passphrase, out, **kwargs)
+    return out.getvalue()
 
 
 def migrated_name(src: Path, out_dir: Path | None, root: Path | None, suffix: str = ".nxs3") -> Path:

@@ -64,6 +64,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     tmpd.mkdir()
     monkeypatch.chdir(work)
     monkeypatch.setattr(tempfile, "tempdir", str(tmpd))
+    monkeypatch.setattr(viewer, "RAM_TMP", str(tmp_path / "nessun-shm"))  # i test non usano il vero /dev/shm
     return tmp_path
 
 
@@ -687,3 +688,48 @@ def test_open_real_krg4_uses_name_from_metadata(
     sha, name, fmode, dmode, _ = report.read_text(encoding="utf-8").split("\n")
     assert sha == hashlib.sha256(payload).hexdigest() and name == "Bilancio 2026.xlsx"
     assert (fmode, dmode) == ("0o600", "0o700") and snapshot(sandbox / "systmp") == []
+
+
+# --------------------------------------------------------------------------------------
+# Base temporanea di ``open``: /dev/shm (RAM) su Linux se disponibile
+# --------------------------------------------------------------------------------------
+def test_default_tmp_base_prefers_ram_dir_on_linux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ram = tmp_path / "shm"
+    ram.mkdir()
+    monkeypatch.setattr(viewer, "RAM_TMP", str(ram))
+    monkeypatch.setattr(sys, "platform", "linux")
+    base, note = viewer.default_tmp_base(None)
+    assert base == str(ram) and "RAM" in note and "disco" in note
+    assert viewer.default_tmp_base("/altro")[0] == "/altro"  # --tmpdir vince
+
+
+def test_default_tmp_base_falls_back_to_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(viewer, "RAM_TMP", str(tmp_path / "manca"))
+    base, note = viewer.default_tmp_base(None)
+    assert base is None and "sistema" in note and "--tmpdir" in note
+    ram = tmp_path / "shm"
+    ram.mkdir()
+    monkeypatch.setattr(viewer, "RAM_TMP", str(ram))
+    monkeypatch.setattr(os, "access", lambda *a, **k: False)  # non scrivibile
+    assert viewer.default_tmp_base(None)[0] is None
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert viewer.default_tmp_base(None)[0] is None
+
+
+@posix_only
+def test_open_uses_ram_dir_and_says_so(
+    sandbox: Path, stdin_pw: None, fake_app: tuple[str, Path], monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app, report = fake_app
+    ram = sandbox / "shm"
+    ram.mkdir()
+    monkeypatch.setattr(viewer, "RAM_TMP", str(ram))
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(viewer, "wait_for_enter", lambda: None)
+    f = write_env(sandbox, make(b"%PDF-1.7 ram " * 20))
+    assert run("open", f, "--passphrase-stdin", "--app", app) == 0
+    assert Path(report.read_text(encoding="utf-8").split("\n")[4]).parent.parent == ram
+    assert snapshot(ram) == [] and snapshot(sandbox / "systmp") == []
+    assert "RAM" in capsys.readouterr().err
