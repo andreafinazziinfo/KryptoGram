@@ -14,17 +14,17 @@ Spunta una voce solo quando ottieni il risultato atteso. Se qualcosa non va, ann
 3. Imposta il PIN della YubiKey e registrala (sezione 3).
 4. Migra i file vecchi, crea identità e quote di recupero e prova gli strumenti quotidiani (sezioni 2, 4 e 6).
 5. Prova la Web Terminal sul PC e sul telefono (sezione 5).
-6. Quando la PR #18 è unita: server MCP su Proxmox (sezione 6).
+6. Server MCP su Proxmox (sezione 6).
 7. Il resto (editor, GUI, release firmate, revisione esterna) quando hai tempo.
 
 ## 1. GitHub: protezioni e dipendenze
 
-Le PR #1–#10 sono già **unite in `main`**; la #18 (server MCP) è in revisione.
+Le PR #1–#10 e la #18 (server MCP) sono già **unite in `main`**.
 
 - [ ] Settings → Branches: **protezione di `main`** (PR obbligatoria, controlli obbligatori: lint, type-check, security,
   test-matrix, web, interop).
-- [ ] Rivedi le **PR di Dependabot** (#11–#17) e il ramo `feature/deps-web` (aggiorna libsodium, hash-wasm, jsdom e le
-  copie vendorizzate): unisci solo con CI verde; per le copie in `web/vendor/` controlla `web/vendor/README.md`.
+- [ ] Rivedi le **PR di Dependabot** #11, #12, #13, #16 (Actions e pip-audit) e la **PR #19** (libsodium 0.8.4,
+  hash-wasm, jsdom e copie vendorizzate; sostituisce le #14, #15, #17, da chiudere dopo): unisci solo con CI verde; per le copie in `web/vendor/` controlla `web/vendor/README.md`.
 - [ ] Settings → Code security: **Private vulnerability reporting**, **Dependabot alerts** e **security updates**.
 - [ ] Settings → Actions → General: permessi del workflow in **sola lettura**.
 - [ ] Facoltativo: un job macOS a volte viene annullato perché GitHub non assegna una macchina in tempo (non è un
@@ -124,9 +124,9 @@ Specifica: `docs/spec-krg4-recipients.md`. Codice già in `main` (PR #10). Su Pr
 - [ ] `kryptogram scan` sulla cartella: le buste mostrano «destinatari: 2; passphrase: no».
 - [ ] Prova che una busta alterata di un byte venga rifiutata senza lasciare file in uscita.
 
-### Server MCP «AI cieca» su Proxmox (PR #18, in revisione)
+### Server MCP «AI cieca» su Proxmox
 
-Guida completa: [docs/mcp.md](./docs/mcp.md). Da fare dopo l'unione della #18 in `main`.
+Guida completa: [docs/mcp.md](./docs/mcp.md).
 
 - [ ] Crea l'utente `krgmcp` senza shell, il venv in `/opt/krg-mcp` e installa dal clone (`pip install '/percorso/clone[mcp]'`).
 - [ ] Copia sul server **solo** i `.krgpub` (principale ed eventuale recupero), mai i `.krgid`; scrivi

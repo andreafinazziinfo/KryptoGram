@@ -7,9 +7,9 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 
 - PR #1–#10 unite in `main`: audit, NXS3, YubiKey, rinomina, Web Terminal, release, KRG4, recupero, Web Terminal KRG4 e
   Fase C (destinatari a chiave pubblica ML-KEM-1024 + P-384, AI cieca).
-- PR #18 (`feature/mcp-server`): server MCP per Proxmox, solo cifratura e verifica. In revisione.
+- PR #18: server MCP per Proxmox, solo cifratura e verifica. Unita in `main`.
 - PR di Dependabot #11–#17 da gestire (unire con CI verde o chiudere).
-- Ramo `feature/deps-web`: aggiorna libsodium, hash-wasm e jsdom e le copie vendorizzate in `web/vendor/`.
+- PR #19 (`feature/deps-web`): aggiorna libsodium, hash-wasm e jsdom e le copie vendorizzate in `web/vendor/`.
 - Ramo `feature/docs-refresh`: manuale d'uso ([docs/MANUALE.md](./docs/MANUALE.md)) e documentazione allineata al codice.
 
 Il piano del miglioramento in cloud è completato. Resta quasi tutto lato locale (prove su PC, telefono, YubiKey e
@@ -17,9 +17,8 @@ Proxmox), più le voci qui sotto.
 
 ## Cosa resta (cloud)
 
-1. Unire la #18 (server MCP) dopo la revisione e la CI verde; poi la documentazione (`feature/docs-refresh`).
-2. Gestire le PR di Dependabot #11–#17 e il ramo `feature/deps-web` (aggiornamento dipendenze web e copie vendorizzate;
-   rieseguire `cd web && npm test` e `npm run build:vendor`).
+1. Unire la PR della documentazione (`feature/docs-refresh`) dopo la CI verde.
+2. Unire la PR #19 e le PR di Dependabot #11, #12, #13, #16 (CI verde); poi chiudere le #14, #15, #17, sostituite dalla #19.
 3. Facoltativo: `cli.py` può usare `tools.migrate_to_v4_stream` per scrivere direttamente sul file di destinazione.
 4. Facoltativo: la CLI potrebbe verificare la firma di una busta per destinatari prima di sbloccare l'identità
    (richiede una prima passata sul file).
