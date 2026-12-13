@@ -4,6 +4,22 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Formato KRG4, recupero, visione sicura e release
+- Formato **KRG4** in anteprima (`docs/spec-krg4.md`): `encrypt --v4 [--chunk-size] [--anonymize] [--no-name]
+  [--armor base64url|kg32]`, cifratura a blocchi in streaming, padding Padmé, metadati e nome cifrati, HKDF-SHA-512,
+  firma ibrida ML-DSA-87 + ECDSA P-384 (`keygen --pq`), YubiKey; `decrypt` riconosce KRG4 (binario, base64url, kg32)
+  e `--restore-name --out-dir`; `migrate --to v4`; `scan` riconosce KRG4. NXS3 resta il formato predefinito.
+- `kryptogram recovery new|split|combine`: quote Shamir codex32 (BIP-93, tutti i vettori ufficiali), quote in glifi e
+  pagine stampabili, entropia opzionale da dadi; `docs/spec-recovery.md`.
+- `kryptogram view` (decifratura solo in memoria) e `kryptogram open` (cartella temporanea privata, pulizia anche con
+  Ctrl+C); sanificazione di nomi e caratteri di controllo del terminale.
+- Release riproducibili con SBOM, attestazioni Sigstore e firma offline SLH-DSA-SHA2-256s (`scripts/release/`,
+  `docs/RELEASE.md`); pubblicazione su PyPI predisposta ma disattivata.
+- `decrypt` accetta l'armatura kg32 anche per NXS3; `scan` e `decrypt` segnalano le firme solo Ed25519.
+
+### Corretto
+- `migrate`: un file Base64url senza padding con lunghezza non multipla di 4 perdeva gli ultimi 1-3 caratteri.
+
 ### Web Terminal e YubiKey dal browser
 - Decifratura nel browser delle buste NXS3 con YubiKey (WebAuthn PRF) e pulsante «Registra YubiKey per questo sito»,
   che esporta un descrittore JSON; la cifratura con YubiKey resta nella CLI. Richiede https o localhost.

@@ -18,6 +18,12 @@ Non aprire una issue pubblica. Usa le **GitHub Security Advisories** del reposit
 (scheda *Security* > *Report a vulnerability*). Indica versione, passi per riprodurre e impatto. Si punta a una
 prima risposta entro 7 giorni.
 
+## Verifica delle release
+
+Le release sono firmate offline con SLH-DSA-SHA2-256s (FIPS 205) e attestate con Sigstore; procedura in
+`docs/RELEASE.md`. L'impronta della chiave pubblica di release va verificata anche su un canale indipendente dal
+repository. Se la chiave di release venisse compromessa o sostituita, lo annunceremo qui.
+
 ## Limiti noti
 
 - Nessuna crittografia post-quantum: NXS3 e' simmetrico (XChaCha20-Poly1305 + Argon2id); un attaccante quantistico

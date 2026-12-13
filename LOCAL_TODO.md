@@ -122,7 +122,17 @@ Prerequisito: branch `feature/yubikey-fido2`. Specifica: `docs/spec-nxs3-fido2.m
 - [ ] `kryptogram armor --kind env` e `dearmor` di una busta reale; stampa e ricopia a mano una riga per provare la segnalazione degli errori. Verifica che i glifi si vedano bene nel font del tuo terminale (Windows Terminal).
 - [ ] `pip install .` in un ambiente pulito: `kryptogram passgen` deve funzionare (la lista di parole va in `<venv>/share/kryptogram`).
 
-## 10. Decisioni aperte
+## 10. Formato KRG4, recupero, visione sicura e release
+
+- [ ] `kryptogram keygen --pq`, poi `encrypt --v4 --sign-key` di un file grande (qualche GB) e `decrypt --verify-key --require-signature`: memoria costante (Gestione attività di Windows) e file identico (confronta l'hash).
+- [ ] `encrypt --v4 --fido2` con la YubiKey e decifratura; `--anonymize` e `decrypt --restore-name --out-dir`.
+- [ ] `kryptogram recovery new --threshold 2 --shares 3 --print ./quote`: stampa le quote, cancella i file, ricostruisci con `recovery combine` copiando a mano 2 quote (prova anche un errore di battitura: deve indicarlo e proporre la correzione).
+- [ ] `kryptogram view` su un file di testo e `kryptogram open` su un PDF o un documento: alla chiusura la cartella temporanea deve sparire.
+- [ ] **Release** (una tantum, offline): installa liboqs, `python scripts/release/slhdsa.py keygen --out kg-release`, custodisci la chiave segreta come in `docs/RELEASE.md`, pubblica l'impronta in README e SECURITY.
+- [ ] GitHub: ambiente `pypi` con revisori obbligatori, regola che protegge i tag `v*`, permessi Actions in sola lettura; fissa le azioni a SHA (`gh api repos/<owner>/<azione>/commits/<tag> --jq .sha`); prova una release su un tag di test.
+- [ ] PyPI (solo quando vuoi pubblicare): Trusted Publisher per `release.yml` e variabile `KRYPTOGRAM_PUBLISH_PYPI=true`.
+
+## 11. Decisioni aperte
 
 - [x] **Roadmap PQ** (decisa il 3 dicembre 2026): firma ibrida ML-DSA-87 + ECDSA P-384; la Web Terminal solo verifica; i file firmati solo Ed25519 restano leggibili e vengono segnalati, mai rifiutati. Modalità a chiave pubblica ML-KEM-1024 + P-384 con `cryptography >= 47` (Fase C del piano).
 - [ ] **Audit**: commissionare una revisione crittografica indipendente prima di rimuovere "Alpha" o di dichiarare il progetto "sicuro".

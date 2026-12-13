@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""KryptoGram - interfaccia a riga di comando (v1.1, formato NXS3).
+"""KryptoGram - interfaccia a riga di comando (v1.1, formato NXS3; anteprima del formato KRG4).
 
 Comandi:
-- ``encrypt`` / ``decrypt``: cifratura a passphrase (Argon2id + XChaCha20-Poly1305), firma Ed25519 opzionale
-- ``keygen``: genera una coppia di chiavi Ed25519 (``PREFIX.sk`` / ``PREFIX.pk``, esadecimale)
+- ``encrypt`` / ``decrypt``: cifratura a passphrase (Argon2id + XChaCha20-Poly1305), firma Ed25519 opzionale;
+  ``encrypt --v4`` (anteprima) scrive il formato KRG4 a blocchi (``docs/spec-krg4.md``): file di qualsiasi
+  dimensione in streaming, padding Padme, nome cifrato, firma ibrida ML-DSA-87 + ECDSA P-384; ``decrypt``
+  riconosce da solo NXS3, legacy e KRG4 (binario, Base64url o armatura kg32)
+- ``keygen``: coppia di chiavi Ed25519 (``PREFIX.sk`` / ``PREFIX.pk``, esadecimale) per NXS3; ``keygen --pq``:
+  coppia composita ML-DSA-87 + ECDSA P-384 (``PREFIX.pqsk`` / ``PREFIX.pqpk``) per KRG4
 - ``fido2 enroll|list|remove|import|export``: gestione delle YubiKey (FIDO2) registrate come secondo fattore
 - ``encrypt --fido2`` / ``decrypt``: con ``--fido2`` servono passphrase **e** una YubiKey (PIN + tocco);
   ``decrypt`` usa la chiavetta in automatico se la busta lo richiede (``pip install kryptogram[yubikey]``)
@@ -32,12 +36,22 @@ import base64
 import binascii
 import getpass
 import hashlib
+import io
 import json
 import os
+import re
+import secrets
 import sys
+import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, BinaryIO
 
 from . import glyphs as kryptogram_glyphs
+from . import pq
+from . import recovery as kryptogram_recovery
+from . import v4 as kryptogram_v4
+from . import viewer as kryptogram_viewer
 from .alphabet import glyphs_to_italian, italian_to_glyphs
 from .crypto import (
     FLAG_FIDO2,
@@ -75,6 +89,7 @@ from .tools import (
     DICE_SPACE,
     KIND_NXS2_WEB,
     MIGRATABLE_KINDS,
+    MIGRATABLE_TO_V4,
     ScanEntry,
     ToolError,
     calibrate,
@@ -87,6 +102,7 @@ from .tools import (
     glyph_view,
     iter_files,
     migrate_envelope,
+    migrate_to_v4,
     migrated_name,
     resolve_profile,
     save_profile,
@@ -100,7 +116,10 @@ ENV_FAST_KDF = "KRYPTOGRAM_TEST_FAST_KDF"
 ENV_FAKE_FIDO2 = "KRYPTOGRAM_TEST_FAKE_FIDO2"
 ENV_FAKE_FIDO2_PRESENT = "KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT"
 _FAKE_FIDO2_SEED = hashlib.sha256(b"KRYPTOGRAM-TEST-FAKE-FIDO2-INSECURE").digest()
-_RAW_MAGICS = (MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY)
+MAGIC_KRG4 = kryptogram_v4.MAGIC_KRG4
+_RAW_MAGICS = (MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY, MAGIC_KRG4)
+_KG32_ARMOR_LIMIT = 8 * 1024 * 1024  # l'armatura kg32 lavora in memoria: oltre si usa il binario o Base64url
+_B64_HEAD_RE = re.compile(rb"[A-Za-z0-9_+/-]{8}")
 
 
 class CliError(Exception):
@@ -176,6 +195,44 @@ def _read_hex_key(path: str, what: str) -> bytes:
     return key
 
 
+def _read_pq_key(path: str, what: str, expected_len: int) -> bytes:
+    """Legge una chiave composita esadecimale (``keygen --pq``); spiega l'errore se e' una chiave Ed25519."""
+    try:
+        key = bytes.fromhex("".join(_read_text_file(path, what).split()))
+    except ValueError as exc:
+        raise CliError(f"{what} '{path}' non e' esadecimale valido") from exc
+    if len(key) == 32:
+        raise CliError(f"{what} '{path}' e' una chiave Ed25519 (NXS3): per KRG4 serve una chiave composita "
+                       "ML-DSA-87 + ECDSA P-384 (kryptogram keygen --pq --out PREFIX)")
+    if len(key) != expected_len:
+        raise CliError(f"{what} '{path}' deve contenere {expected_len} byte (chiave composita), ne ha {len(key)}")
+    return key
+
+
+def _read_pq_secret(path: str) -> pq.CompositeSecretKey:
+    try:
+        return pq.CompositeSecretKey.from_bytes(_read_pq_key(path, "chiave di firma", pq.SECRET_KEY_LEN))
+    except pq.PQFormatError as exc:
+        raise CliError(f"chiave di firma '{path}' non valida: {exc}") from exc
+
+
+def _read_pq_public(path: str) -> pq.CompositePublicKey:
+    try:
+        return pq.CompositePublicKey.from_bytes(_read_pq_key(path, "chiave pubblica", pq.PUBLIC_KEY_LEN))
+    except pq.PQFormatError as exc:
+        raise CliError(f"chiave pubblica '{path}' non valida: {exc}") from exc
+
+
+def _parse_size(text: str) -> int:
+    """Intero con suffisso opzionale k/m (potenze di 1024): ``4096``, ``64k``, ``1m``."""
+    t = text.strip().lower().removesuffix("b").removesuffix("i")
+    mult = {"k": 1 << 10, "m": 1 << 20}.get(t[-1:], 1)
+    try:
+        return int(t[:-1] if mult != 1 else t) * mult
+    except ValueError as exc:
+        raise CliError(f"dimensione non valida: '{text}' (usare un intero, es. 4096, 64k, 1m)") from exc
+
+
 def _write_private(path: Path, data: bytes, force: bool) -> None:
     """Scrive ``data`` con permessi 0600; rifiuta di sovrascrivere senza ``force``."""
     flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
@@ -197,6 +254,14 @@ def decode_envelope_bytes(raw: bytes) -> bytes:
     """Accetta binario grezzo, Base64url senza padding, o con padding (anche Base64 standard)."""
     if raw.startswith(_RAW_MAGICS):
         return raw
+    if raw.lstrip().startswith(b"kgenv"):  # armatura kg32 (HRP in chiaro anche con i glifi)
+        try:
+            kind, payload = kryptogram_glyphs.dearmor(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise CliError(f"Armatura kg32 non valida: {exc}") from exc
+        if kind != "env":
+            raise CliError(f"L'armatura kg32 e' di tipo '{kind}', non una busta (atteso 'env')")
+        return payload
     text = b"".join(raw.split())
     text += b"=" * (-len(text) % 4)
     try:
@@ -206,7 +271,8 @@ def decode_envelope_bytes(raw: bytes) -> bytes:
     try:
         return base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise CliError("Formato busta non riconosciuto (atteso Base64url o binario NXS3/NXS2/NEXA1)") from exc
+        raise CliError("Formato busta non riconosciuto (atteso Base64url, armatura kg32 o binario "
+                       "KRG4/NXS3/NXS2/NEXA1)") from exc
 
 
 def encode_envelope_text(envelope: bytes) -> bytes:
@@ -259,7 +325,8 @@ def _get_provider() -> PrfProvider:
 
 
 def _envelope_needs_fido2(envelope: bytes) -> bool:
-    return envelope.startswith(MAGIC_NXS3) and len(envelope) > 5 and bool(envelope[5] & FLAG_FIDO2)
+    """NXS3 e KRG4 hanno il flag FIDO2 nello stesso byte (offset 5)."""
+    return envelope.startswith((MAGIC_NXS3, MAGIC_KRG4)) and len(envelope) > 5 and bool(envelope[5] & FLAG_FIDO2)
 
 
 def _confirm_insert(cred: Credential) -> bool:
@@ -302,9 +369,21 @@ def _add_legacy_glyphs_alias(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--nexa", dest="legacy_glyphs_flag", action="store_true", help=argparse.SUPPRESS)
 
 
+def _reject_v4_only_options(args: argparse.Namespace) -> None:
+    for flag, used in (("--chunk-size", args.chunk_size), ("--anonymize", args.anonymize),
+                       ("--armor", args.armor), ("--no-name", args.no_name)):
+        if used:
+            raise CliError(f"{flag} richiede --v4 (formato KRG4, anteprima)")
+
+
 def cmd_encrypt(args: argparse.Namespace) -> int:
     if args.pq:
         raise CliError("--pq non supportato in v1.1: KryptoGram non ha componenti post-quantum")
+    if args.v4:
+        return _cmd_encrypt_v4(args)
+    _reject_v4_only_options(args)
+    if not args.outp:
+        raise CliError("--out e' obbligatorio")
     raw_data = _read_input(args.inp)
     out_path = Path(args.outp)
     if out_path.exists() and not args.force:
@@ -346,7 +425,19 @@ def cmd_encrypt(args: argparse.Namespace) -> int:
 
 
 def cmd_decrypt(args: argparse.Namespace) -> int:
+    in_path = Path(args.inp)
+    if not in_path.is_file():
+        raise CliError(f"il file di input '{in_path}' non esiste")
+    sniffed = _sniff_krg4(in_path)
+    if sniffed is not None:
+        return _cmd_decrypt_v4(args, in_path, sniffed)
     envelope = decode_envelope_bytes(_read_input(args.inp))
+    if envelope.startswith(MAGIC_KRG4):  # KRG4 dentro armatura kg32
+        return _cmd_decrypt_v4(args, in_path, "kg32", envelope)
+    if args.restore_name or args.out_dir:
+        raise CliError("--restore-name e --out-dir valgono solo per le buste KRG4")
+    if not args.outp:
+        raise CliError("--out e' obbligatorio")
     out_path = Path(args.outp)
     if out_path.exists() and not args.force:
         raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
@@ -375,11 +466,288 @@ def cmd_decrypt(args: argparse.Namespace) -> int:
     info = f"formato {result.format}"
     if result.signed and result.signer_pk is not None:
         info += f", firma Ed25519 valida (firmatario {result.signer_pk.hex()})"
+        print(f"Avviso: {pq.SignatureStrength.LEGACY_ED25519.message}", file=sys.stderr)
     else:
         info += ", non firmata"
     if result.fido2_cred_id is not None:
         info += ", YubiKey verificata"
     print(f"File decifrato: {out_path} ({len(final)} byte, {info})")
+    return 0
+
+
+# --------------------------------------------------------------------------------------
+# KRG4 (anteprima): cifratura e decifratura in streaming
+# --------------------------------------------------------------------------------------
+def _v4_output_path(args: argparse.Namespace, in_path: Path) -> Path:
+    """``--out`` oppure, con ``--anonymize``, un nome casuale ``<hex>.krg`` (in ``--out`` se e' una cartella)."""
+    if not args.anonymize:
+        if not args.outp:
+            raise CliError("--out e' obbligatorio")
+        return Path(args.outp)
+    folder = Path(args.outp) if args.outp else in_path.resolve().parent
+    if not folder.is_dir():
+        raise CliError(f"con --anonymize --out deve essere una cartella esistente (trovato '{folder}')")
+    while True:
+        candidate = folder / f"{secrets.token_hex(8)}.krg"
+        if not candidate.exists():
+            return candidate
+
+
+def _read_full(src: BinaryIO, n: int) -> bytes:
+    parts: list[bytes] = []
+    got = 0
+    while got < n:
+        piece = src.read(n - got)
+        if not piece:
+            break
+        parts.append(piece)
+        got += len(piece)
+    return b"".join(parts)
+
+
+def _stream_base64url(src: BinaryIO, dst: BinaryIO) -> None:
+    """Base64url senza padding in streaming (blocchi multipli di 3 byte: solo l'ultimo ha resto)."""
+    block = 3 * 16384
+    while True:
+        piece = _read_full(src, block)
+        if not piece:
+            return
+        dst.write(base64.urlsafe_b64encode(piece).rstrip(b"="))
+
+
+def _armor_envelope(tmp: BinaryIO, out_path: Path, kind: str, force: bool) -> None:
+    """Converte la busta binaria ``tmp`` in testo (Base64url o kg32) e la scrive in modo atomico."""
+    tmp.seek(0)
+    with kryptogram_v4.atomic_write(out_path, overwrite=force) as out:
+        if kind == "kg32":
+            tmp.seek(0, os.SEEK_END)
+            if tmp.tell() > _KG32_ARMOR_LIMIT:
+                raise CliError("busta troppo grande per l'armatura kg32 (massimo 8 MiB): usare il binario o --armor "
+                               "base64url")
+            tmp.seek(0)
+            out.write(kryptogram_glyphs.armor(tmp.read(), "env").encode("utf-8"))
+        else:
+            _stream_base64url(tmp, out)
+
+
+def _cmd_encrypt_v4(args: argparse.Namespace) -> int:
+    in_path = Path(args.inp)
+    if not in_path.is_file():
+        raise CliError(f"il file di input '{in_path}' non esiste")
+    chunk_size = _parse_size(args.chunk_size) if args.chunk_size else kryptogram_v4.CHUNK_DEFAULT
+    out_path = _v4_output_path(args, in_path)
+    if out_path.exists() and not args.force:
+        raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
+    signing_key = _read_pq_secret(args.sign_key) if args.sign_key else None
+    fido2_params, unselected = _fido2_encrypt_params(args)
+    passphrase = read_passphrase(args, confirm=args.new_passphrase or _stdin_is_tty())
+    alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
+    profile, kdf_params = _kdf_selection(args.profile)
+
+    size = in_path.stat().st_size
+    orig_text: str | None = None
+    memory: bytes | None = None
+    if args.glyphs:
+        try:
+            text = in_path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            print("Avviso: il file e' binario, traslitterazione fonetica ignorata.", file=sys.stderr)
+        else:
+            memory = italian_to_glyphs(text, alphabet_key=alphabet_key).encode("utf-8")
+            orig_text = text if args.lossless else None
+            size = len(memory)
+    options: dict[str, Any] = {
+        "profile": profile, "kdf_params": kdf_params, "chunk_size": chunk_size, "min_pad": args.pad,
+        "name": None if args.no_name else in_path.name,
+        "lossless_orig_text": orig_text, "fido2": fido2_params, "signing_key": signing_key,
+    }
+
+    def run(dst: BinaryIO) -> int:
+        if memory is not None:
+            return kryptogram_v4.encrypt_stream(io.BytesIO(memory), size, dst, passphrase, **options)
+        with in_path.open("rb") as fin:
+            return kryptogram_v4.encrypt_stream(fin, size, dst, passphrase, **options)
+
+    try:
+        if args.armor:
+            with tempfile.TemporaryFile(dir=out_path.resolve().parent) as tmp:
+                written = run(tmp)
+                _armor_envelope(tmp, out_path, args.armor, args.force)
+        else:
+            with kryptogram_v4.atomic_write(out_path, overwrite=args.force) as out:
+                written = run(out)
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
+    n_slots = 0
+    if fido2_params is not None:
+        n_slots = len(fido2_params.credentials) - len(fido2_params.skipped)
+        for cred in [*fido2_params.skipped, *unselected]:
+            print(f"Avviso: la YubiKey '{cred.name}' NON ha ricevuto uno slot: non potra' aprire questa busta.",
+                  file=sys.stderr)
+    extra = (", firmata (ibrida ML-DSA-87 + ECDSA P-384)" if signing_key else "")
+    extra += f", {n_slots} slot YubiKey" if fido2_params else ""
+    print(f"Busta KRG4 (anteprima) creata: {out_path} ({written} byte{extra})")
+    return 0
+
+
+_URL_TO_STD = bytes.maketrans(b"-_", b"+/")
+
+
+def _sniff_krg4(path: Path) -> str | None:
+    """``"raw"`` (binario KRG4) o ``"base64"`` (KRG4 in Base64url/standard); ``None`` per ogni altro file."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError as exc:
+        raise CliError(f"Impossibile leggere '{path}': {exc.strerror or exc}") from exc
+    if head.startswith(MAGIC_KRG4):
+        return "raw"
+    compact = b"".join(head.split())[:8]
+    if _B64_HEAD_RE.fullmatch(compact):
+        try:
+            if base64.b64decode(compact.translate(_URL_TO_STD), validate=True).startswith(MAGIC_KRG4):
+                return "base64"
+        except (binascii.Error, ValueError):
+            return None
+    return None
+
+
+def _b64_decode_piece(piece: bytes) -> bytes:
+    try:
+        return base64.b64decode(piece.translate(_URL_TO_STD), validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise CliError("Formato busta non riconosciuto (Base64 non valido)") from exc
+
+
+def _stream_decode_base64(path: Path, dst: BinaryIO) -> None:
+    """Decodifica Base64url/standard (anche con padding e a capo) di ``path`` su ``dst`` senza caricarlo tutto."""
+    pending = b""
+    with path.open("rb") as fh:
+        while True:
+            block = fh.read(1 << 16)
+            if not block:
+                break
+            pending += b"".join(block.split())
+            usable = len(pending) - len(pending) % 4
+            piece, pending = pending[:usable], pending[usable:]
+            if piece:
+                dst.write(_b64_decode_piece(piece))
+    pending = pending.rstrip(b"=")
+    if pending:
+        if len(pending) % 4 == 1:
+            raise CliError("Base64 non valido: lunghezza incoerente")
+        dst.write(_b64_decode_piece(pending + b"=" * (-len(pending) % 4)))
+
+
+def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, envelope: bytes | None = None) -> int:
+    if args.restore_name:
+        if args.outp:
+            raise CliError("usare --out oppure --restore-name con --out-dir, non entrambi")
+        if not args.out_dir:
+            raise CliError("--restore-name richiede --out-dir DIRECTORY")
+    else:
+        if args.out_dir:
+            raise CliError("--out-dir ha senso solo con --restore-name")
+        if not args.outp:
+            raise CliError("--out e' obbligatorio")
+    out_path = Path(args.outp) if args.outp else None
+    if out_path is not None and out_path.exists() and not args.force:
+        raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
+    expected = _read_pq_public(args.verify_key) if args.verify_key else None
+    passphrase = read_passphrase(args)
+    alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
+
+    tmp_file: BinaryIO | None = None
+    try:
+        src: BinaryIO
+        if envelope is not None:
+            src = io.BytesIO(envelope)
+        elif container == "base64":
+            tmp_file = tempfile.TemporaryFile()  # noqa: SIM115 - chiuso nel finally
+            _stream_decode_base64(in_path, tmp_file)
+            tmp_file.seek(0)
+            src = tmp_file
+        else:
+            src = in_path.open("rb")
+        try:
+            return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key)
+        finally:
+            src.close()
+    finally:
+        if tmp_file is not None:
+            tmp_file.close()
+
+
+def _run_decrypt_v4(
+    args: argparse.Namespace,
+    src: BinaryIO,
+    out_path: Path | None,
+    expected: pq.CompositePublicKey | None,
+    passphrase: str,
+    alphabet_key: str | None,
+) -> int:
+    src.seek(0)
+    provider: PrfProvider | None = None
+    if _envelope_needs_fido2(src.read(6)):
+        print("Questa busta richiede la YubiKey (PIN + tocco).", file=sys.stderr)
+        provider = _get_provider()
+    src.seek(0)
+
+    def finalize(partial: Path, result: kryptogram_v4.V4Result) -> None:
+        """Con ``orig`` (lossless) o ``--glyphs`` il file finale e' il testo originale, non i glifi."""
+        orig = result.meta.get("orig")
+        if isinstance(orig, str):
+            partial.write_bytes(orig.encode("utf-8"))
+        elif args.glyphs:
+            if partial.stat().st_size > _KG32_ARMOR_LIMIT:
+                raise CliError("file troppo grande per la ritraslitterazione (massimo 8 MiB)")
+            try:
+                text = partial.read_bytes().decode("utf-8")
+            except UnicodeDecodeError:
+                return
+            partial.write_bytes(glyphs_to_italian(text, alphabet_key=alphabet_key).encode("utf-8"))
+
+    target: Path | Callable[[dict[str, Any]], Path]
+    partial_dir: Path | None = None
+    if args.restore_name:
+        out_dir = Path(args.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        partial_dir = out_dir
+        base = out_dir.resolve()
+
+        def restored_target(meta: dict[str, Any]) -> Path:
+            """Risolve il nome dai metadati gia' autenticati (basename sanificato, niente sovrascrittura)."""
+            name = meta.get("name")
+            if not isinstance(name, str):
+                raise CliError("la busta non contiene il nome originale (creata senza nome o con --no-name): "
+                               "usare --out")
+            try:
+                safe = kryptogram_v4.sanitize_restored_name(name)
+            except ValueError as exc:
+                raise CliError(f"{exc}: usare --out per scegliere il nome") from exc
+            dest = base / safe
+            if dest.parent != base:  # difesa in profondita'
+                raise CliError("nome file originale non utilizzabile: usare --out")
+            if os.path.lexists(dest) and not args.force:
+                raise CliError(f"'{dest}' esiste gia': usare --force per sovrascrivere")
+            return dest
+
+        target = restored_target
+    else:
+        assert out_path is not None  # noqa: S101  (garantito da _cmd_decrypt_v4)
+        target = out_path
+    result, final = kryptogram_v4.decrypt_file(
+        src, target, passphrase, overwrite=args.force, partial_dir=partial_dir, finalize=finalize,
+        expected_signer=expected, require_signature=args.require_signature, prf_provider=provider)
+    info = "formato KRG4 (anteprima)"
+    if result.signed and result.signer_pk is not None:
+        fingerprint = pq.CompositePublicKey.from_bytes(result.signer_pk).fingerprint().hex()
+        info += f", {result.signature_strength.message} valida (firmatario SHA3-256 {fingerprint})"
+    else:
+        info += ", non firmata"
+    if result.fido2_cred_id is not None:
+        info += ", YubiKey verificata"
+    print(f"File decifrato: {final} ({final.stat().st_size} byte, {info})")
     return 0
 
 
@@ -482,7 +850,17 @@ def _ask_yes_no(question: str) -> bool:
 
 def cmd_migrate(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir) if args.out_dir else None
-    signing_key = _read_hex_key(args.sign_key, "chiave di firma") if args.sign_key else None
+    to_v4 = args.to == "v4"
+    if args.chunk_size and not to_v4:
+        raise CliError("--chunk-size richiede --to v4")
+    chunk_size = _parse_size(args.chunk_size) if args.chunk_size else kryptogram_v4.CHUNK_DEFAULT
+    signing_key: bytes | None = None
+    pq_key: pq.CompositeSecretKey | None = None
+    if args.sign_key:
+        if to_v4:
+            pq_key = _read_pq_secret(args.sign_key)
+        else:
+            signing_key = _read_hex_key(args.sign_key, "chiave di firma")
     jobs: list[tuple[Path, Path | None]] = []
     for raw in args.paths:
         top = Path(raw)
@@ -495,7 +873,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
     skipped = 0
     for path, root in jobs:
         entry = scan_file(path)
-        if entry.kind in MIGRATABLE_KINDS:
+        if entry.kind in (MIGRATABLE_TO_V4 if to_v4 else MIGRATABLE_KINDS):
             candidates.append((path, root, entry.kind))
         else:
             skipped += 1
@@ -514,7 +892,7 @@ def cmd_migrate(args: argparse.Namespace) -> int:
             out_dir.mkdir(parents=True, exist_ok=True)
         cached: str | None = None
         for index, (path, root, _kind) in enumerate(candidates):
-            target = migrated_name(path, out_dir, root)
+            target = migrated_name(path, out_dir, root, ".krg" if to_v4 else ".nxs3")
             if target.exists() and not args.force:
                 print(f"ERRORE  {path}: '{target}' esiste gia' (usare --force); originale intatto")
                 failed += 1
@@ -525,16 +903,25 @@ def cmd_migrate(args: argparse.Namespace) -> int:
                     cached = passphrase
                 raw = path.read_bytes()
                 envelope, container = decode_text_or_raw(raw)
-                new = migrate_envelope(envelope, passphrase, kdf_params=kdf_params, profile=profile,
-                                       min_pad=args.pad, signing_key=signing_key, fido2=fido2_params,
-                                       prf_provider=provider)
+                if to_v4:
+                    src_provider = provider
+                    if src_provider is None and _envelope_needs_fido2(envelope):
+                        print("Questa busta richiede la YubiKey (PIN + tocco).", file=sys.stderr)
+                        src_provider = provider = _get_provider()
+                    new = migrate_to_v4(envelope, passphrase, kdf_params=kdf_params, profile=profile,
+                                        min_pad=args.pad, chunk_size=chunk_size, signing_key=pq_key,
+                                        fido2=fido2_params, prf_provider=src_provider)
+                else:
+                    new = migrate_envelope(envelope, passphrase, kdf_params=kdf_params, profile=profile,
+                                           min_pad=args.pad, signing_key=signing_key, fido2=fido2_params,
+                                           prf_provider=provider)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _write_private(target, new if container == "raw" else encode_envelope_text(new), args.force)
             except AuthenticationError:
                 print(f"ERRORE  {path}: passphrase errata o file alterato; originale intatto")
                 failed += 1
                 continue
-            except (EnvelopeError, ToolError, OSError, Fido2Error, ValueError, CliError) as exc:
+            except (EnvelopeError, ToolError, OSError, Fido2Error, ValueError, RuntimeError, CliError) as exc:
                 print(f"ERRORE  {path}: {exc}; originale intatto")
                 failed += 1
                 continue
@@ -625,8 +1012,20 @@ def cmd_calibrate(args: argparse.Namespace) -> int:
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
-    pk, sk = generate_ed25519_keypair()
     prefix = str(args.outp)
+    if args.pq:
+        sk_path, pk_path = Path(prefix + ".pqsk"), Path(prefix + ".pqpk")
+        if not args.force and (sk_path.exists() or pk_path.exists()):
+            raise CliError(f"'{sk_path}' o '{pk_path}' esistono gia': usare --force per sovrascrivere")
+        pq_sk, pq_pk = pq.generate_keypair()
+        _write_private(sk_path, pq_sk.to_bytes().hex().encode("ascii") + b"\n", args.force)
+        _write_private(pk_path, pq_pk.to_bytes().hex().encode("ascii") + b"\n", args.force)
+        print(f"Chiavi composite ML-DSA-87 + ECDSA P-384 create: {sk_path} (SEGRETA, 0600), {pk_path}")
+        print(f"Impronta della chiave pubblica (SHA3-256): {pq_pk.fingerprint().hex()}")
+        print("Uso: kryptogram encrypt --v4 --sign-key PREFIX.pqsk ...; "
+              "kryptogram decrypt --verify-key PREFIX.pqpk ...")
+        return 0
+    pk, sk = generate_ed25519_keypair()
     sk_path, pk_path = Path(prefix + ".sk"), Path(prefix + ".pk")
     if not args.force and (sk_path.exists() or pk_path.exists()):
         raise CliError(f"'{sk_path}' o '{pk_path}' esistono gia': usare --force per sovrascrivere")
@@ -634,6 +1033,8 @@ def cmd_keygen(args: argparse.Namespace) -> int:
     _write_private(pk_path, pk.hex().encode("ascii") + b"\n", args.force)
     print(f"Chiavi Ed25519 create: {sk_path} (SEGRETA, 0600), {pk_path}")
     print(f"Chiave pubblica: {pk.hex()}")
+    print(f"Nota: {pq.SignatureStrength.LEGACY_ED25519.message}. Per le nuove firme usare "
+          "'kryptogram keygen --pq' con 'encrypt --v4'.", file=sys.stderr)
     return 0
 
 
@@ -669,9 +1070,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    enc = sub.add_parser("encrypt", help="Cifra un file in busta NXS3")
+    enc = sub.add_parser("encrypt", help="Cifra un file in busta NXS3 (con --v4: KRG4, anteprima)")
     enc.add_argument("--in", dest="inp", required=True, help="File sorgente")
-    enc.add_argument("--out", dest="outp", required=True, help="File busta generato")
+    enc.add_argument("--out", dest="outp", default=None,
+                     help="File busta generato (con --v4 --anonymize: cartella di destinazione, opzionale)")
+    enc.add_argument("--v4", action="store_true",
+                     help="ANTEPRIMA: scrive il formato KRG4 (streaming a blocchi, padding Padme, nome cifrato, "
+                          "firma ibrida post-quantum); uscita binaria salvo --armor. Default resta NXS3")
+    enc.add_argument("--chunk-size", default=None, metavar="N",
+                     help="Solo --v4: dimensione dei blocchi, potenza di 2 tra 4096 e 16M (es. 64k, 1m; default 1m)")
+    enc.add_argument("--anonymize", action="store_true",
+                     help="Solo --v4: nome del file di uscita casuale (<hex>.krg); il nome vero resta cifrato nei "
+                          "metadati (ripristino con 'decrypt --restore-name')")
+    enc.add_argument("--no-name", action="store_true", help="Solo --v4: non salva il nome originale nei metadati")
+    enc.add_argument("--armor", nargs="?", const="base64url", choices=["base64url", "kg32"], default=None,
+                     help="Solo --v4: scrive testo (base64url, default se senza valore, oppure armatura kg32) "
+                          "anziche' binario")
     enc.add_argument("--pad", type=int, default=4096, help="Padding minimo (potenza di 2 >= 256, default 4096)")
     enc.add_argument("--profile", default="desktop", metavar="NOME",
                      help="Profilo KDF Argon2id: desktop (default), mobile o un profilo salvato con 'calibrate'")
@@ -681,7 +1095,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Con --glyphs conserva il testo originale nella busta (default; --no-lossless per "
                           "disattivare)")
     _add_alphabet_args(enc)
-    enc.add_argument("--sign-key", default=None, help="File con il seed Ed25519 (esadecimale) per firmare la busta")
+    enc.add_argument("--sign-key", default=None,
+                     help="File con il seed Ed25519 (esadecimale, NXS3) oppure, con --v4, la chiave segreta "
+                          "composita PREFIX.pqsk (creata dal comando keygen) per firmare la busta")
     enc.add_argument("--fido2", action="store_true",
                      help="Secondo fattore YubiKey: tutte le chiavi registrate (vedi 'fido2 enroll')")
     enc.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
@@ -689,17 +1105,22 @@ def build_parser() -> argparse.ArgumentParser:
     enc.add_argument("--new-passphrase", action="store_true",
                      help="Chiede conferma anche da stdin (da terminale la conferma e' sempre chiesta)")
     _add_stdin_arg(enc)
-    enc.add_argument("--raw-binary", action="store_true", help="Scrive binario anziche' Base64url")
+    enc.add_argument("--raw-binary", action="store_true",
+                     help="Scrive binario anziche' Base64url (con --v4 l'uscita e' gia' binaria)")
     enc.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
     enc.add_argument("--pq", action="store_true", help=argparse.SUPPRESS)
 
-    dec = sub.add_parser("decrypt", help="Decifra una busta NXS3 (o legacy NXS2/NEXA1)")
-    dec.add_argument("--in", dest="inp", required=True, help="File busta")
-    dec.add_argument("--out", dest="outp", required=True, help="File decifrato")
+    dec = sub.add_parser("decrypt", help="Decifra una busta NXS3, KRG4 (anteprima) o legacy NXS2/NEXA1")
+    dec.add_argument("--in", dest="inp", required=True, help="File busta (binario, Base64url o armatura kg32)")
+    dec.add_argument("--out", dest="outp", default=None, help="File decifrato")
+    dec.add_argument("--restore-name", action="store_true",
+                     help="Solo KRG4: scrive il file con il nome originale (da meta.name, sanificato) in --out-dir")
+    dec.add_argument("--out-dir", default=None, metavar="DIR", help="Cartella di uscita per --restore-name")
     dec.add_argument("--glyphs", action="store_true", help="Ritraslittera da glifi KryptoGram a testo")
     _add_legacy_glyphs_alias(dec)
     _add_alphabet_args(dec)
-    dec.add_argument("--verify-key", default=None, help="File con la chiave pubblica Ed25519 attesa (esadecimale)")
+    dec.add_argument("--verify-key", default=None,
+                     help="File con la chiave pubblica attesa (esadecimale): Ed25519 per NXS3, PREFIX.pqpk per KRG4")
     dec.add_argument("--require-signature", action="store_true", help="Rifiuta buste non firmate")
     _add_stdin_arg(dec)
     dec.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
@@ -720,7 +1141,10 @@ def build_parser() -> argparse.ArgumentParser:
     fr = fsub.add_parser("remove", help="Rimuove una chiave dall'elenco locale")
     fr.add_argument("--name", required=True, help="Nome della credenziale")
 
-    kg = sub.add_parser("keygen", help="Genera una coppia di chiavi Ed25519 (PREFIX.sk / PREFIX.pk)")
+    kg = sub.add_parser("keygen", help="Genera una coppia di chiavi: Ed25519 (PREFIX.sk / PREFIX.pk, NXS3) o con "
+                                       "--pq composita ML-DSA-87 + ECDSA P-384 (PREFIX.pqsk / PREFIX.pqpk, KRG4)")
+    kg.add_argument("--pq", action="store_true",
+                    help="Chiavi composite post-quantum ML-DSA-87 + ECDSA P-384 per KRG4 (richiede cryptography>=47)")
     kg.add_argument("--out", dest="outp", required=True, help="Prefisso dei file di chiave")
     kg.add_argument("--force", action="store_true", help="Sovrascrive chiavi esistenti")
 
@@ -734,18 +1158,23 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("paths", nargs="+", metavar="PATH", help="File o cartelle (ricorsivo)")
     sc.add_argument("--json", action="store_true", help="Output JSON")
 
-    mg = sub.add_parser("migrate", help="Migra buste legacy NXS2/NEXA1 a NXS3 (originali mai toccati)")
+    mg = sub.add_parser("migrate", help="Migra buste legacy NXS2/NEXA1 a NXS3, o con --to v4 anche NXS3 a KRG4 "
+                                        "(originali mai toccati)")
+    mg.add_argument("--to", choices=["nxs3", "v4"], default="nxs3",
+                    help="Formato di destinazione: nxs3 (default) o v4 (KRG4, anteprima; converte anche NXS3)")
+    mg.add_argument("--chunk-size", default=None, metavar="N", help="Solo --to v4: dimensione dei blocchi (es. 1m)")
     mg.add_argument("paths", nargs="+", metavar="PATH", help="File o cartelle (ricorsivo)")
     mg.add_argument("--out-dir", default=None, help="Cartella di destinazione (default: accanto all'originale)")
     mg.add_argument("--pad", type=int, default=4096, help="Padding minimo (potenza di 2 >= 256, default 4096)")
     mg.add_argument("--profile", default="desktop", metavar="NOME", help="Profilo KDF (come per encrypt)")
-    mg.add_argument("--sign-key", default=None, help="File con il seed Ed25519 per firmare le nuove buste")
+    mg.add_argument("--sign-key", default=None,
+                    help="File con il seed Ed25519 (NXS3) o, con --to v4, la chiave composita .pqsk per firmare")
     mg.add_argument("--fido2", action="store_true", help="Secondo fattore YubiKey (usato anche in verifica)")
     mg.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
                     help="Usa solo questa YubiKey registrata (ripetibile; implica --fido2)")
     mg.add_argument("--reuse-passphrase", action="store_true",
                     help="Chiede la passphrase una volta e la riusa per tutti i file")
-    mg.add_argument("--force", action="store_true", help="Sovrascrive i file .nxs3 di destinazione")
+    mg.add_argument("--force", action="store_true", help="Sovrascrive i file .nxs3/.krg di destinazione")
     _add_stdin_arg(mg)
 
     pg = sub.add_parser("passgen", help="Genera una passphrase a parole (CSPRNG, lista fissa di 8192 parole)")
@@ -765,6 +1194,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Memoria massima in MiB (default 1024, massimo del formato)")
     cb.add_argument("--name", default="calibrato", help="Nome del profilo (default calibrato)")
     kryptogram_glyphs.register_cli(sub)
+    kryptogram_recovery.register_cli(sub)
+    kryptogram_viewer.register_cli(sub)
     return parser
 
 
@@ -780,6 +1211,8 @@ _COMMANDS = {
     "dice": cmd_dice,
     "calibrate": cmd_calibrate,
     **kryptogram_glyphs.COMMANDS,
+    **kryptogram_recovery.COMMANDS,
+    **kryptogram_viewer.COMMANDS,
 }
 
 

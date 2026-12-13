@@ -796,3 +796,181 @@ def test_new_commands_are_registered(name: str) -> None:
     assert name in kg_cli._COMMANDS
     assert kg_cli.build_parser().parse_args([name, *(["x"] if name in ("scan", "migrate") else []),
                                                    *(["--words", "1"] if name == "dice" else [])]).cmd == name
+
+
+# --------------------------------------------------------------------------------------
+# KRG4: scan e migrate --to v4
+# --------------------------------------------------------------------------------------
+def _krg4(payload: bytes = b"dati", **kw: Any) -> bytes:
+    from kryptogram import v4
+
+    kw.setdefault("kdf_params", FAST)
+    return v4.pack_krg4(payload, PW, **kw)
+
+
+def test_scan_recognizes_krg4_variants(tmp_path: Path) -> None:
+    from kryptogram import pq
+
+    sk, _ = pq.generate_keypair()
+    provider = FakePrfProvider(b"scan-seed")
+    creds = [provider.enroll("kryptogram.local", n) for n in ("a", "b")]
+    plain = _krg4(chunk_size=65536)
+    signed = _krg4(signing_key=sk, chunk_size=4096)
+    fido = _krg4(fido2=Fido2EncryptParams(provider, creds))
+    d = tmp_path / "krg"
+    d.mkdir()
+    (d / "plain.krg").write_bytes(plain)
+    (d / "text.krg").write_bytes(b64u(plain) + b"\n")
+    (d / "signed.krg").write_bytes(signed)
+    (d / "fido.krg").write_bytes(fido)
+    e = _by_name(kt.scan_paths([d]))
+
+    p = e["plain.krg"]
+    assert (p.kind, p.container, p.risk, p.signed, p.fido2, p.chunk_size) == ("KRG4", "raw", "ok", False, False, 65536)
+    assert p.kdf == {"m_cost_kib": 8192, "t_cost": 1, "parallelism": 1} and "64 KiB" in p.note
+    assert p.to_dict()["chunk_size"] == 65536
+    assert (e["text.krg"].kind, e["text.krg"].container, e["text.krg"].risk) == ("KRG4", "base64url", "ok")
+    s = e["signed.krg"]
+    assert (s.risk, s.signed, s.chunk_size) == ("ok", True, 4096) and "ML-DSA-87 + ECDSA P-384" in s.note
+    f = e["fido.krg"]
+    assert (f.risk, f.fido2) == ("ok", True) and "FIDO2 (2 slot)" in f.note
+    assert e["text.krg"].chunk_size == 65536
+
+
+def test_scan_krg4_invalid_headers_have_no_verdict() -> None:
+    good = _krg4(chunk_size=4096)
+    cases = {
+        "flag riservato": good[:5] + b"\x04" + good[6:],
+        "suite": good[:6] + b"\x00\x09" + good[8:],
+        "kdf_id": good[:8] + b"\x02" + good[9:],
+        "m fuori limite": good[:10] + struct.pack(">I", 1) + good[14:],
+        "chunk non potenza di 2": good[:50] + struct.pack(">I", 5000) + good[54:],
+        "ext_len enorme": good[:54] + struct.pack(">I", 2**31) + good[58:],
+        "tlv sconosciuto": good[:5] + b"\x00" + good[6:54] + struct.pack(">I", 6)
+        + struct.pack(">HI", 9, 0) + good[58:],
+        "troncata": good[:30],
+        "dimensione incoerente": good[:82 + 10],
+    }
+    for label, data in cases.items():
+        entry = kt.classify_head(data, len(data))
+        assert entry.kind in ("KRG4", "SCONOSCIUTO") and entry.risk is None, label
+        assert entry.kind != "KRG4" or "non valida" in entry.note, label
+
+
+def test_scan_krg4_head_limit_and_large_extension(tmp_path: Path) -> None:
+    big = tmp_path / "big.krg"
+    data = _krg4(b"x" * 200_000, chunk_size=65536)
+    big.write_bytes(data)
+    assert kt.scan_file(big).risk == "ok"
+    assert kt.scan_file(big).size == len(data)
+
+
+def _legacy_inputs(fast: None) -> dict[str, bytes]:
+    _, sk = ed25519_keypair_from_seed(b"\x31" * 32)
+    return {
+        "nxs2": make_nxs2(b"contenuto A", PW),
+        "nexa1": make_nexa1(b"contenuto B", PW),
+        "nxs3": pack_nxs3_envelope(b"contenuto C", PW, kdf_params=FAST),
+        "nxs3-signed": pack_nxs3_envelope(b"contenuto D", PW, kdf_params=FAST, signing_key=sk),
+        "nxs3-orig": pack_nxs3_envelope(b"glifi", PW, kdf_params=FAST, lossless_orig_text="testo originale"),
+    }
+
+
+def test_migrate_to_v4_unit_all_sources(fast_legacy: None) -> None:
+    from kryptogram import pq
+    from kryptogram import v4 as kv4
+
+    sk, pk = pq.generate_keypair()
+    expected = {"nxs2": b"contenuto A", "nexa1": b"contenuto B", "nxs3": b"contenuto C",
+                "nxs3-signed": b"contenuto D", "nxs3-orig": b"glifi"}
+    for label, env in _legacy_inputs(fast_legacy).items():
+        new = kt.migrate_to_v4(env, PW, kdf_params=FAST, signing_key=sk, chunk_size=4096)
+        res = kv4.unpack_krg4(new, PW, expected_signer=pk)
+        assert new.startswith(b"KRG4") and res.payload == expected[label] and res.signed, label
+    orig = kv4.unpack_krg4(kt.migrate_to_v4(_legacy_inputs(fast_legacy)["nxs3-orig"], PW, kdf_params=FAST), PW)
+    assert orig.metadata["orig"] == "testo originale"
+    with pytest.raises(nc.AuthenticationError):
+        kt.migrate_to_v4(make_nxs2(b"x", PW), "sbagliata", kdf_params=FAST)
+    with pytest.raises(kt.MigrationError, match="gia' KRG4"):
+        kt.migrate_to_v4(_krg4(), PW, kdf_params=FAST)
+    with pytest.raises(kt.MigrationError):
+        kt.migrate_to_v4(b"altro", PW, kdf_params=FAST)
+
+
+def test_migrate_to_v4_byte_verification_fails_loudly(fast_legacy: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kryptogram import v4 as kv4
+
+    real = kv4.unpack_krg4
+
+    def lying(envelope: bytes, passphrase: str, **kw: Any) -> nc.DecryptResult:
+        res = real(envelope, passphrase, **kw)
+        return nc.DecryptResult(res.payload + b"!", res.metadata, res.format, res.signed, res.signer_pk)
+
+    monkeypatch.setattr(kv4, "unpack_krg4", lying)
+    with pytest.raises(kt.MigrationError, match="verifica fallita"):
+        kt.migrate_to_v4(make_nxs2(b"x", PW), PW, kdf_params=FAST)
+
+
+def test_migrate_to_v4_nxs3_with_fido2_source_and_target(fast_legacy: None) -> None:
+    from kryptogram import v4 as kv4
+
+    provider = FakePrfProvider(b"mig-seed")
+    cred = provider.enroll("kryptogram.local", "principale")
+    src = pack_nxs3_envelope(b"x segreto", PW, kdf_params=FAST, fido2=Fido2EncryptParams(provider, [cred]))
+    with pytest.raises(nc.EnvelopeError, match="YubiKey"):
+        kt.migrate_to_v4(src, PW, kdf_params=FAST)
+    new = kt.migrate_to_v4(src, PW, kdf_params=FAST, prf_provider=provider)  # solo sorgente con FIDO2
+    assert new[5] == 0 and kv4.unpack_krg4(new, PW).payload == b"x segreto"
+    new2 = kt.migrate_to_v4(src, PW, kdf_params=FAST, fido2=Fido2EncryptParams(provider, [cred]),
+                            prf_provider=provider)
+    assert new2[5] == 2 and kv4.unpack_krg4(new2, PW, prf_provider=provider).payload == b"x segreto"
+
+
+def test_migrate_cli_to_v4_files_and_default_unchanged(cli: _Cli, legacy_dir: Path, tmp_path: Path) -> None:
+    from kryptogram import v4 as kv4
+
+    before = {p: _digest(p) for p in legacy_dir.rglob("*") if p.is_file()}
+    # senza --to v4: NXS3 resta saltato (comportamento invariato)
+    code, out, _ = cli("migrate", str(legacy_dir / "c.nxs3"), "--passphrase-stdin", stdin=f"{PW}\n")
+    assert code == 0 and "0 migrati" in out and "1 saltati" in out
+    code, out, err = cli("migrate", str(legacy_dir), "--to", "v4", "--reuse-passphrase", "--passphrase-stdin",
+                         "--chunk-size", "4k", stdin=f"{PW}\n")
+    assert code == 0, out + err
+    assert "3 migrati, 0 falliti, 2 saltati" in out and "verificato byte per byte" in out
+    a, b, c = legacy_dir / "a.krg", legacy_dir / "sub" / "b.krg", legacy_dir / "c.krg"
+    assert b.read_bytes().startswith(b"KRG4") and c.read_bytes().startswith(b"KRG4")  # originale binario -> binario
+    assert not a.read_bytes().startswith(b"KRG4")  # NXS2 in Base64url -> testo
+    assert kv4.unpack_krg4(base64.urlsafe_b64decode(a.read_bytes() + b"=="), PW).payload == b"contenuto A"
+    assert kv4.unpack_krg4(b.read_bytes(), PW).payload == b"contenuto B"
+    res = kv4.unpack_krg4(c.read_bytes(), PW)
+    assert res.payload == b"gia' nuovo" and struct.unpack_from(">I", c.read_bytes(), 50)[0] == 4096
+    assert {p: _digest(p) for p in before} == before  # originali intatti
+    assert kt.scan_file(b).kind == "KRG4"
+    # seconda esecuzione: niente sovrascrittura senza --force
+    code, out, _ = cli("migrate", str(legacy_dir / "c.nxs3"), "--to", "v4", "--passphrase-stdin", stdin=f"{PW}\n")
+    assert code == 1 and "--force" in out
+    code, out, _ = cli("migrate", str(legacy_dir / "c.nxs3"), "--to", "v4", "--force", "--passphrase-stdin",
+                       stdin=f"{PW}\n")
+    assert code == 0
+
+
+def test_migrate_cli_to_v4_signed_and_option_errors(cli: _Cli, legacy_dir: Path, tmp_path: Path) -> None:
+    from kryptogram import pq
+    from kryptogram import v4 as kv4
+
+    sk, pk = pq.generate_keypair()
+    keyfile = tmp_path / "k.pqsk"
+    keyfile.write_text(sk.to_bytes().hex(), encoding="utf-8")
+    code, out, err = cli("migrate", str(legacy_dir / "sub" / "b.bin"), "--to", "v4", "--sign-key", str(keyfile),
+                         "--passphrase-stdin", stdin=f"{PW}\n")
+    assert code == 0, out + err
+    res = kv4.unpack_krg4((legacy_dir / "sub" / "b.krg").read_bytes(), PW, expected_signer=pk)
+    assert res.signed and res.payload == b"contenuto B"
+    ed = tmp_path / "ed.sk"
+    ed.write_text(("11" * 32), encoding="utf-8")
+    code, out, err = cli("migrate", str(legacy_dir / "a.kg"), "--to", "v4", "--sign-key", str(ed),
+                         "--passphrase-stdin", stdin=f"{PW}\n")
+    assert code == 1 and "composita" in err
+    code, out, err = cli("migrate", str(legacy_dir / "a.kg"), "--chunk-size", "4k", "--passphrase-stdin",
+                         stdin=f"{PW}\n")
+    assert code == 1 and "--to v4" in err

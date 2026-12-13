@@ -147,12 +147,51 @@ bech32m e una riga finale controlla l'insieme; con un solo simbolo sbagliato `de
 Il nome pronunciabile del Sigillo è un aiuto rapido (24 bit): per confrontare due chiavi usa l'impronta completa.
 Dettagli in `docs/spec-kg32.md`.
 
-## Post-quantum (sperimentale)
+## Formato KRG4 (anteprima) e firma post-quantum
 
-`pip install ".[pq]"` abilita il prototipo di firma ibrida **ML-DSA-87 + ECDSA P-384** (`kryptogram/pq.py`,
-progetto in `docs/pq-design.md`). Non è ancora usato nel formato delle buste: NXS3 resta invariato. Dopo l'avviso
-NSA del 2 dicembre 2026 le firme solo Ed25519 sono considerate non più sufficienti da sole: i file esistenti restano
-leggibili e verranno segnalati, mai rifiutati. La Web Terminal verificherà le firme post-quantum ma non firmerà.
+`kryptogram encrypt --v4` scrive il nuovo formato **KRG4** ([docs/spec-krg4.md](./docs/spec-krg4.md)). NXS3 resta il
+formato predefinito e tutti i formati restano leggibili.
+
+- File di qualsiasi dimensione cifrati **a blocchi** in streaming (memoria costante), padding **Padmé** (al massimo
+  ~12% in più), nome del file e metadati sempre cifrati, derivazioni **HKDF-SHA-512**.
+- Firma ibrida post-quantum **ML-DSA-87 + ECDSA P-384**, verificata prima di derivare la chiave. Richiede
+  `pip install ".[pq]"` (`cryptography >= 47`).
+- YubiKey come in NXS3; file decifrato rinominato solo dopo la verifica dell'ultimo blocco.
+
+```bash
+kryptogram keygen --pq --out chiave                                   # chiave.pqsk (0600) e chiave.pqpk
+kryptogram encrypt --v4 --in archivio.zip --out archivio.krg --sign-key chiave.pqsk [--fido2]
+kryptogram decrypt --in archivio.krg --out archivio.zip --verify-key chiave.pqpk --require-signature
+kryptogram encrypt --v4 --anonymize --in relazione.docx --out ./cartella   # nome pubblico casuale
+kryptogram decrypt --in ./cartella/3f9a....krg --restore-name --out-dir ./ripristino
+kryptogram migrate ./archivio --to v4 --reuse-passphrase
+```
+
+Per `--v4` l'uscita è binaria; per testo usa `--armor base64url` o `--armor kg32`. Dopo l'avviso NSA del 2 dicembre
+2026 le firme solo Ed25519 di NXS3 sono segnalate come non più sufficienti da sole, mai rifiutate.
+
+## Recupero con quote Shamir
+
+`kryptogram recovery` divide un segreto in **K di N** quote con lo standard **codex32 (BIP-93)**: con meno di K quote
+non si ricava nulla. Ogni quota ha un checksum che individua gli errori di copiatura e propone la correzione.
+
+```bash
+kryptogram recovery new --threshold 2 --shares 3 --glyphs --print ./quote    # nuovo segreto di recupero, quote stampabili
+kryptogram recovery split -k 2 -n 3 --passphrase                            # divide una passphrase (max 61 byte UTF-8)
+kryptogram recovery combine                                                  # ricostruisce dalle quote, solo sul terminale
+```
+
+Conserva le quote in luoghi diversi e non fotografarle nel cloud. Procedura e prova periodica:
+[docs/spec-recovery.md](./docs/spec-recovery.md).
+
+## Visione sicura
+
+- `kryptogram view FILE`: decifra in memoria e mostra il testo nel terminale, senza scrivere nulla su disco.
+- `kryptogram open FILE [--app CMD]`: decifra in una cartella temporanea privata (0700), apre il file e alla chiusura
+  lo sovrascrive e rimuove la cartella, anche con Ctrl+C. Su SSD e file system moderni la sovrascrittura non è
+  garantita, e le applicazioni possono tenere copie in cache.
+
+Entrambi supportano NXS3, NXS2, NEXA1 e KRG4, firme e YubiKey.
 
 ## Web Terminal
 
@@ -215,11 +254,20 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 Mappatura canonica pubblica (dialetto dimostrativo): [assets/glyph_table.svg](./assets/glyph_table.svg). Con una chiave
 d'alfabeto la mappatura viene permutata, ma resta notazione, non cifratura (vedi sopra).
 
+## Verifica delle release
+
+Le release sono costruite da GitHub Actions in modo riproducibile, con attestazioni Sigstore
+(`gh attestation verify`) e SBOM CycloneDX; il file `SHA512SUMS` è firmato offline con **SLH-DSA-SHA2-256s**
+(FIPS 205, basato solo su funzioni hash). Impronta SHA-256 della chiave pubblica di release: *da pubblicare alla
+prima release*. Procedura e comandi: [docs/RELEASE.md](./docs/RELEASE.md). Se impronta o firma non coincidono, non
+installare.
+
 ## Roadmap
 
-- Modalità a chiave pubblica con **KEM ibrido** (X25519 + ML-KEM) via libreria validata: lavoro futuro, non implementato.
+- KRG4 come formato predefinito dopo una revisione indipendente; KRG4 nella Web Terminal (decifratura e verifica).
+- Modalità a chiave pubblica **ML-KEM-1024 + P-384** (CNSA 2.0), con il segreto di recupero come destinatario.
+- Server MCP per far cifrare un agente AI senza che possa decifrare.
 - Audit crittografico indipendente prima di qualsiasi dichiarazione di "sicuro".
-- Release pubblicate e firmate.
 
 ## Licenza
 
