@@ -920,7 +920,10 @@ def _open_recipients_envelope(
             except AuthenticationError:
                 pass
         if info.slots and provider is not None:
-            dek, cred = _unwrap_dek(info, pw_key, provider)
+            try:
+                dek, cred = _unwrap_dek(info, pw_key, provider)
+            except AuthenticationError:
+                raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS) from None  # stesso messaggio di ogni altro modo
             return _Opened(dek, "fido2", cred)
     raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
 
@@ -1132,7 +1135,13 @@ def decrypt_stream(
 # --------------------------------------------------------------------------------------
 def _open_partial(path: Path) -> tuple[BinaryIO, Path]:
     partial = path.with_name(path.name + ".partial")
-    fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # Un .partial rimasto (anche un symlink messo li' da altri) si elimina: il nuovo file si crea in esclusiva e senza
+    # seguire link, cosi' la scrittura non puo' finire su un altro file.
+    with contextlib.suppress(FileNotFoundError):
+        if os.path.islink(partial) or partial.exists():
+            partial.unlink()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(partial, flags, 0o600)
     with contextlib.suppress(OSError):
         os.chmod(partial, 0o600)
     return os.fdopen(fd, "wb"), partial

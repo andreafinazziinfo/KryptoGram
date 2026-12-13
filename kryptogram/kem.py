@@ -196,29 +196,59 @@ class RecipientPublicKey:
 
 @dataclass(frozen=True)
 class RecipientSecretKey:
-    """Chiave segreta: ``0x01 || seed_PQ (64, d||z) || scalare P-384 (48)`` = 113 byte."""
+    """Chiave segreta: ``0x01 || seed_PQ (64, d||z) || scalare P-384 (48)`` = 113 byte.
 
-    seed_pq: bytes = field(repr=False)
-    scalar: bytes = field(repr=False)
+    I segreti sono tenuti in ``bytearray`` e si azzerano con :meth:`wipe` (o uscendo da un blocco ``with``): dopo
+    l'azzeramento ogni uso solleva ``KemError``. L'azzeramento e' "best effort": le copie temporanee create da
+    Python/OpenSSL durante le operazioni non sono controllabili.
+    """
+
+    seed_pq: bytes | bytearray = field(repr=False)
+    scalar: bytes | bytearray = field(repr=False)
+    _wiped: list[bool] = field(default_factory=lambda: [False], init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.seed_pq, (bytes, bytearray)) or len(self.seed_pq) != SEED_PQ_LEN:
             raise KemError(f"seed ML-KEM-1024: attesi {SEED_PQ_LEN} byte")
         if not isinstance(self.scalar, (bytes, bytearray)) or not _scalar_valid(bytes(self.scalar)):
             raise KemError("scalare P-384 non valido (48 byte, 1..n-1)")
-        object.__setattr__(self, "seed_pq", bytes(self.seed_pq))
-        object.__setattr__(self, "scalar", bytes(self.scalar))
+        object.__setattr__(self, "seed_pq", bytearray(self.seed_pq))
+        object.__setattr__(self, "scalar", bytearray(self.scalar))
+
+    __hash__ = None  # type: ignore[assignment]  # contiene bytearray modificabili: non utilizzabile come chiave
 
     def __repr__(self) -> str:
         return "RecipientSecretKey(<segreto>)"
 
+    def __enter__(self) -> RecipientSecretKey:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.wipe()
+
+    def wipe(self) -> None:
+        """Azzera in place seed e scalare (idempotente). Dopo ``wipe`` la chiave non e' piu' utilizzabile."""
+        for buf in (self.seed_pq, self.scalar):
+            if isinstance(buf, bytearray):
+                buf[:] = bytes(len(buf))
+        self._wiped[0] = True
+
+    @property
+    def wiped(self) -> bool:
+        return self._wiped[0]
+
+    def _live(self) -> None:
+        if self._wiped[0]:
+            raise KemError("chiave segreta gia' azzerata")
+
     def to_bytes(self) -> bytes:
-        return bytes([KEM_SUITE_MLKEM1024_P384]) + self.seed_pq + self.scalar
+        self._live()
+        return bytes([KEM_SUITE_MLKEM1024_P384]) + bytes(self.seed_pq) + bytes(self.scalar)
 
     encode = to_bytes
 
     @classmethod
-    def from_bytes(cls, data: bytes) -> RecipientSecretKey:
+    def from_bytes(cls, data: bytes | bytearray | memoryview) -> RecipientSecretKey:
         raw = bytes(data)
         if len(raw) != SECRET_KEY_LEN:
             raise KemError(f"chiave segreta di destinatario: attesi {SECRET_KEY_LEN} byte")
@@ -229,9 +259,10 @@ class RecipientSecretKey:
     decode = from_bytes
 
     def public_key(self) -> RecipientPublicKey:
+        self._live()
         _, mlkem, _, _ = _backend()
-        ek_pq = mlkem.MLKEM1024PrivateKey.from_seed_bytes(self.seed_pq).public_key().public_bytes_raw()
-        return RecipientPublicKey(bytes(ek_pq) + _p384_public(self.scalar))
+        ek_pq = mlkem.MLKEM1024PrivateKey.from_seed_bytes(bytes(self.seed_pq)).public_key().public_bytes_raw()
+        return RecipientPublicKey(bytes(ek_pq) + _p384_public(bytes(self.scalar)))
 
 
 # --------------------------------------------------------------------------------------
@@ -267,18 +298,19 @@ def decapsulate(sk: RecipientSecretKey, ct: bytes) -> bytes:
     """Decapsulation. Lunghezza o punto ``ct_T`` non validi: ``KemError``. ML-KEM usa il rifiuto implicito: con la
     chiave sbagliata (o ``ct_PQ`` alterato) si ottiene un segreto diverso, mai un'eccezione che distingua i casi."""
     ec, mlkem, _, _ = _backend()
+    sk._live()
     ct = bytes(ct)
     validate_ciphertext(ct)
     ct_pq, ct_t = ct[:CT_PQ_LEN], ct[CT_PQ_LEN:]
     try:
-        pq_priv = mlkem.MLKEM1024PrivateKey.from_seed_bytes(sk.seed_pq)
+        pq_priv = mlkem.MLKEM1024PrivateKey.from_seed_bytes(bytes(sk.seed_pq))
         ss_pq = bytes(pq_priv.decapsulate(ct_pq))
-        t_priv = ec.derive_private_key(int.from_bytes(sk.scalar, "big"), ec.SECP384R1())
+        t_priv = ec.derive_private_key(int.from_bytes(bytes(sk.scalar), "big"), ec.SECP384R1())
         peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), ct_t)
         ss_t = bytes(t_priv.exchange(ec.ECDH(), peer))
     except ValueError as exc:  # input gia' validati: difesa in profondita'
         raise KemError("decapsulation non riuscita: ciphertext non valido") from exc
-    return _combine(ss_pq, ss_t, ct_t, _p384_public(sk.scalar))
+    return _combine(ss_pq, ss_t, ct_t, _p384_public(bytes(sk.scalar)))
 
 
 def recovery_keypair(secret: bytes) -> tuple[RecipientSecretKey, RecipientPublicKey]:

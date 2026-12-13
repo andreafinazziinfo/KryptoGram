@@ -106,6 +106,7 @@ jobs:
       # I vettori in tests/vectors/nxs3_vectors.json devono essere riproducibili da Python...
       - run: python tests/vectors/generate_vectors.py --check
       - run: python tests/vectors/make_krg4_vectors.py --check
+      - run: python tests/vectors/make_krg4_recipients_vectors.py --check
       - run: python tests/vectors/make_sigil_vectors.py --check
       - run: python scripts/make_wordlist.py --check
       - run: pytest -q -k vectors
@@ -114,6 +115,12 @@ jobs:
         working-directory: web
       - run: npm test
         working-directory: web
+      # KEM ibrido ML-KEM-1024 + P-384: confronto byte per byte con @noble/post-quantum (devDependency di web/,
+      # installata da 'npm ci'). Con CI_REQUIRE_NOBLE=1 il test fallisce invece di essere saltato.
+      - name: Cross-check KEM con @noble/post-quantum
+        run: pytest -q -rs tests/test_kem.py -k "noble"
+        env:
+          CI_REQUIRE_NOBLE: "1"
 
   release-tools:
     name: Strumenti di release (SLH-DSA, liboqs)

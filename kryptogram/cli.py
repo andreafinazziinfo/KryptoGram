@@ -709,8 +709,12 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
         try:
             info = _peek_header(src)
             passphrase, identities, labels = _collect_decrypt_secrets(args, info)
-            alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
-            return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key, identities, labels)
+            try:
+                alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
+                return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key, identities, labels)
+            finally:
+                for secret_key in identities:  # le chiavi segrete non restano in memoria oltre l'uso (best effort)
+                    secret_key.wipe()
         finally:
             src.close()
     finally:
@@ -815,11 +819,19 @@ def _peek_header(src: BinaryIO) -> kryptogram_v4.V4Info:
     if ext_len > kryptogram_v4.EXT_MAX:
         raise CliError("busta KRG4 non valida: blocco estensioni troppo grande")
     info = kryptogram_v4.inspect_header(fixed + _read_full(src, ext_len))
+    src.seek(0, os.SEEK_END)
+    file_size = src.tell()
     src.seek(0)
+    if file_size < info.prefix_len:
+        raise CliError("busta KRG4 troncata")
+    try:  # dimensione coerente con chunk_size: prima di chiedere segreti o sbloccare identita' (Argon2id)
+        kryptogram_v4.stream_layout(info, file_size)
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
     return info
 
 
-def _collect_recovery_secret(args: argparse.Namespace) -> bytes:
+def _collect_recovery_secret(args: argparse.Namespace) -> bytearray:
     """Chiede le quote codex32 (getpass; stdin solo con ``--passphrase-stdin``; oppure ``--shares-file``) e
     restituisce il segreto di recupero. Il segreto non viene mai stampato."""
     shares_file = getattr(args, "shares_file", None)
@@ -847,7 +859,7 @@ def _collect_recovery_secret(args: argparse.Namespace) -> bytes:
                 texts.append(line)
                 if len(texts) == 1:
                     needed = max(share.threshold, 1)
-        return kryptogram_recovery.combine_strings(texts).seed
+        return bytearray(kryptogram_recovery.combine_strings(texts).seed)
     except kryptogram_recovery.RecoveryError as exc:
         raise CliError(str(exc)) from exc
 
@@ -872,25 +884,32 @@ def _collect_decrypt_secrets(
         return read_passphrase(args), [], []
     identities: list[kem.RecipientSecretKey] = []
     labels: list[str] = []
-    for name in dict.fromkeys(names):
-        try:
-            uses_fido2 = kryptogram_identity.identity_uses_fido2(name)
-        except kryptogram_identity.IdentityError as exc:
-            raise CliError(str(exc)) from exc
-        id_pass = _read_secret_line(f"Passphrase dell'identita' '{name}': ", bool(args.passphrase_stdin))
-        if not id_pass:
-            raise CliError("Passphrase vuota non ammessa")
-        provider = _get_provider() if uses_fido2 else None
-        if uses_fido2:
-            print("Questa identita' richiede la YubiKey (PIN + tocco).", file=sys.stderr)
-        identities.append(kryptogram_identity.load_identity(name, id_pass, provider))
-        labels.append(f"identita' '{name}'")
-    if use_recovery:
-        secret = _collect_recovery_secret(args)
-        identities.append(kem.recovery_keypair(secret)[0])
-        labels.append("recupero (quote codex32)")
-        del secret
-    passphrase = read_passphrase(args) if info.psk else None
+    try:
+        for name in dict.fromkeys(names):
+            try:
+                uses_fido2 = kryptogram_identity.identity_uses_fido2(name)
+            except kryptogram_identity.IdentityError as exc:
+                raise CliError(str(exc)) from exc
+            id_pass = _read_secret_line(f"Passphrase dell'identita' '{name}': ", bool(args.passphrase_stdin))
+            if not id_pass:
+                raise CliError("Passphrase vuota non ammessa")
+            provider = _get_provider() if uses_fido2 else None
+            if uses_fido2:
+                print("Questa identita' richiede la YubiKey (PIN + tocco).", file=sys.stderr)
+            identities.append(kryptogram_identity.load_identity(name, id_pass, provider))
+            labels.append(f"identita' '{name}'")
+        if use_recovery:
+            secret = _collect_recovery_secret(args)
+            try:
+                identities.append(kem.recovery_keypair(bytes(secret))[0])
+            finally:
+                secret[:] = bytes(len(secret))
+            labels.append("recupero (quote codex32)")
+        passphrase = read_passphrase(args) if info.psk else None
+    except BaseException:
+        for secret_key in identities:
+            secret_key.wipe()
+        raise
     return passphrase, identities, labels
 
 
@@ -955,8 +974,10 @@ def cmd_identity(args: argparse.Namespace) -> int:
         return 0
     if sub == "from-recovery":
         secret = _collect_recovery_secret(args)
-        pk = kryptogram_identity.public_from_recovery(secret)
-        del secret
+        try:
+            pk = kryptogram_identity.public_from_recovery(bytes(secret))
+        finally:
+            secret[:] = bytes(len(secret))
         if args.outp:
             _public_output(pk, args)
         else:

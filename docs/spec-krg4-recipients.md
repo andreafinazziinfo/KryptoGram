@@ -1,6 +1,9 @@
 # KRG4, estensione: destinatari a chiave pubblica (Fase C)
 
-Stato: **normativa, bozza 1** (5 dicembre 2026). Estende `docs/spec-krg4.md`. Le buste KRG4 senza questa estensione
+Stato: **normativa, bozza 1** (5 dicembre 2026); **implementata, anteprima** (`kryptogram/kem.py`,
+`kryptogram/identity.py`, `kryptogram/v4.py`, CLI `identity` / `encrypt --to` / `decrypt --identity|--recovery`; vettori in
+`tests/vectors/krg4_recipients_vectors.json`, KEM confrontato con `@noble/post-quantum` in CI). Come il resto di KRG4
+resta in anteprima fino alla revisione indipendente. Estende `docs/spec-krg4.md`. Le buste KRG4 senza questa estensione
 restano identiche (i vettori esistenti non cambiano).
 
 Obiettivo: cifrare un file **senza conoscere alcun segreto**, usando solo una chiave pubblica. Serve a tre cose:

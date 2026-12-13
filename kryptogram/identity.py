@@ -152,6 +152,12 @@ def describe_public(pk: kem.RecipientPublicKey, ascii_mode: bool = False) -> str
 # --------------------------------------------------------------------------------------
 # Identita' su disco
 # --------------------------------------------------------------------------------------
+def _zero(buf: io.BytesIO) -> None:
+    """Azzera in place il contenuto di un ``BytesIO`` che ha ospitato un segreto (best effort)."""
+    with contextlib.suppress(ValueError, BufferError), buf.getbuffer() as view:
+        view[:] = bytes(len(view))
+
+
 def _write_new(path: Path, data: bytes, mode: int) -> None:
     """Scrive ``data`` in un file nuovo (mai sovrascrive), con i permessi ``mode``, passando da ``.partial``."""
     with kv4.atomic_write(path, overwrite=False) as out:
@@ -177,10 +183,14 @@ def create_identity(
     if krgid.exists() or krgpub.exists():
         raise IdentityError(f"l'identita' '{name}' esiste gia' (non si sovrascrive)")
     sk, pk = kem.generate()
-    secret = sk.to_bytes()
+    secret = io.BytesIO(sk.to_bytes())
     envelope = io.BytesIO()
-    kv4.encrypt_stream(io.BytesIO(secret), len(secret), envelope, passphrase, profile=profile, kdf_params=kdf_params,
-                       min_pad=256, name=name, fido2=fido2_params)
+    try:
+        kv4.encrypt_stream(secret, kem.SECRET_KEY_LEN, envelope, passphrase, profile=profile, kdf_params=kdf_params,
+                           min_pad=256, name=name, fido2=fido2_params)
+    finally:
+        _zero(secret)
+        sk.wipe()
     _ensure_private_dir(krgid.parent)
     _write_new(krgid, envelope.getvalue(), 0o600)
     try:
@@ -216,16 +226,27 @@ def load_identity(
     if not krgid.is_file():
         raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
     out = io.BytesIO()
-    result = kv4.decrypt_stream(krgid, out, passphrase, prf_provider=prf_provider)
-    if result.meta.get("name") != name:
-        raise IdentityError(f"il file {krgid.name} contiene l'identita' '{result.meta.get('name')}', non '{name}' "
-                            "(file rinominato o scambiato)")
     try:
-        sk = kem.RecipientSecretKey.from_bytes(out.getvalue())
-    except kem.KemError as exc:
-        raise IdentityError(f"il file {krgid.name} non contiene una chiave segreta valida: {exc}") from exc
-    if krgpub.is_file() and sk.public_key() != read_public_file(krgpub):
-        raise IdentityError(f"la chiave pubblica {krgpub.name} non corrisponde alla chiave segreta di {krgid.name}")
+        result = kv4.decrypt_stream(krgid, out, passphrase, prf_provider=prf_provider)
+        if result.meta.get("name") != name:
+            raise IdentityError(f"il file {krgid.name} contiene l'identita' '{result.meta.get('name')}', non "
+                                f"'{name}' (file rinominato o scambiato)")
+        try:
+            sk = kem.RecipientSecretKey.from_bytes(out.getvalue())
+        except kem.KemError as exc:
+            raise IdentityError(f"il file {krgid.name} non contiene una chiave segreta valida: {exc}") from exc
+    finally:
+        _zero(out)  # il testo in chiaro della chiave segreta non resta nel buffer
+    if krgpub.is_file():
+        try:
+            mismatch = sk.public_key() != read_public_file(krgpub)
+        except BaseException:
+            sk.wipe()
+            raise
+        if mismatch:
+            sk.wipe()
+            raise IdentityError(f"la chiave pubblica {krgpub.name} non corrisponde alla chiave segreta di "
+                                f"{krgid.name}")
     return sk
 
 

@@ -255,6 +255,8 @@ def _node(env: dict[str, str], *args: Path | str) -> None:
 def test_noble_cross_check(tmp_path: Path) -> None:
     """Node + @noble/post-quantum (NOBLE_DIR o web/node_modules) producono/consumano gli stessi segreti del Python."""
     env = _noble_env()
+    if env is None and os.environ.get("CI_REQUIRE_NOBLE"):
+        pytest.fail("CI_REQUIRE_NOBLE impostata ma Node o @noble/post-quantum (web/node_modules) mancano")
     if env is None:
         pytest.skip("Node o @noble/post-quantum (NOBLE_DIR) non disponibili")
     # (a) noble genera chiave + encapsulation deterministiche; il Python decapsula e ottiene lo stesso ss;
