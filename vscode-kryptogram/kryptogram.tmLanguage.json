@@ -1,0 +1,11 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "KryptoGram",
+  "scopeName": "source.kryptogram",
+  "patterns": [
+    {"match": "⟦[^⟧]+⟧", "name": "entity.name.type.kryptogram"},
+    {"match": "⟪[^⟫]+⟫", "name": "constant.numeric.kryptogram"},
+    {"match": "[∧⊢⌟⊣∨]", "name": "variable.language.kryptogram-vowel"},
+    {"match": "[⊓≈∿⌇⋉][←↓↑→⊙·:]*", "name": "keyword.operator.kryptogram-consonant"}
+  ]
+}

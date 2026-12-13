@@ -1,4 +1,4 @@
-# Estensione NXS3: secondo fattore FIDO2 (YubiKey)
+# Formato KryptoGram NXS3, estensione: secondo fattore FIDO2 (YubiKey)
 
 Stato: **normativa**, estende `docs/spec-nxs3.md`. Obiettivo: per decifrare servono la passphrase **e** una
 chiave di sicurezza FIDO2 registrata (es. YubiKey 5C NFC), con PIN e tocco fisico.

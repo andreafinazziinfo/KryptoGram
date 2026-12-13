@@ -1,4 +1,4 @@
-"""Test del prototipo di firma ibrida ML-DSA-87 + ECDSA P-384 (kryptogram_pq).
+"""Test del prototipo di firma ibrida ML-DSA-87 + ECDSA P-384 (kryptogram.pq).
 
 I test che richiedono un backend ML-DSA vengono saltati con pulizia se nessun backend e' installato.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-import kryptogram_pq as pq
+from kryptogram import pq
 
 HAVE_BACKEND = bool(pq.available_backends())
 needs_backend = pytest.mark.skipif(not HAVE_BACKEND, reason="nessun backend ML-DSA-87 (pip install 'cryptography>=47')")

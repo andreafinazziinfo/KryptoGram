@@ -22,8 +22,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from nexa_crypto_v2 import KDFParams, pack_nxs3_envelope  # noqa: E402
-from nexa_fido2 import FakePrfProvider, Fido2EncryptParams, webauthn_prf_salt  # noqa: E402
+from kryptogram.crypto import KDFParams, pack_nxs3_envelope  # noqa: E402
+from kryptogram.fido2 import FakePrfProvider, Fido2EncryptParams, webauthn_prf_salt  # noqa: E402
 
 VECTORS_PATH = Path(__file__).resolve().parent / "nxs3_vectors.json"
 FIDO2_VECTORS_PATH = Path(__file__).resolve().parent / "nxs3_fido2_vectors.json"

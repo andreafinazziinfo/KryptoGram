@@ -1,0 +1,751 @@
+#!/usr/bin/env python3
+"""KryptoGram - interfaccia a riga di comando (v1.1, formato NXS3).
+
+Comandi:
+- ``encrypt`` / ``decrypt``: cifratura a passphrase (Argon2id + XChaCha20-Poly1305), firma Ed25519 opzionale
+- ``keygen``: genera una coppia di chiavi Ed25519 (``PREFIX.sk`` / ``PREFIX.pk``, esadecimale)
+- ``fido2 enroll|list|remove``: gestione delle YubiKey (FIDO2) registrate come secondo fattore
+- ``encrypt --fido2`` / ``decrypt``: con ``--fido2`` servono passphrase **e** una YubiKey (PIN + tocco);
+  ``decrypt`` usa la chiavetta in automatico se la busta lo richiede (``pip install kryptogram[yubikey]``)
+- ``transliterate``: traslitterazione fonetica a glifi (notazione visiva/offuscamento, NON cifratura)
+- ``scan``: classifica i file (NXS3, legacy, solo-glifi, ...) senza passphrase; ``migrate``: legacy -> NXS3
+- ``passgen`` / ``dice``: passphrase a parole (lista fissa di 8192 parole, 13 bit ciascuna) da CSPRNG o dadi
+- ``calibrate``: misura Argon2id sul computer e salva un profilo con nome (``encrypt --profile NOME``)
+
+Segreti: la passphrase si legge SOLO dal terminale (getpass). Da stdin non interattivo solo con l'opzione esplicita
+``--passphrase-stdin``; mai da argv ne' da variabili d'ambiente. In modo interattivo la cifratura chiede conferma.
+Le buste legacy NXS2/NEXA1 si possono solo decifrare (o migrare con ``migrate``).
+
+Hook di test: se ``KRYPTOGRAM_TEST_FAST_KDF=1`` la cifratura usa Argon2id m=8192,t=1,p=1 (INSICURO,
+solo per la suite di test; stampa un avviso). La decifratura legge sempre i parametri dall'header.
+
+Hook di test FIDO2: se ``KRYPTOGRAM_TEST_FAKE_FIDO2=1`` al posto della YubiKey si usa un ``FakePrfProvider``
+con seed pubblico e fisso (INSICURO, solo test; stampa un avviso). ``KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT``
+(opzionale) elenca i nomi delle credenziali "possedute" dal dispositivo finto, separati da virgola
+(vuoto = nessun dispositivo collegato).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import getpass
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import glyphs as kryptogram_glyphs
+from .alphabet import glyphs_to_italian, italian_to_glyphs
+from .crypto import (
+    FLAG_FIDO2,
+    MAGIC_LEGACY,
+    MAGIC_NXS2,
+    MAGIC_NXS3,
+    AuthenticationError,
+    EnvelopeError,
+    KDFParams,
+    KDFProfile,
+    generate_ed25519_keypair,
+    pack_nxs3_envelope,
+    unpack_envelope,
+)
+from .fido2 import (
+    DEFAULT_RP_ID,
+    Credential,
+    CredentialStore,
+    FakePrfProvider,
+    Fido2EncryptParams,
+    Fido2Error,
+    PrfProvider,
+    YubikeyPrfProvider,
+    b64u_encode,
+)
+from .tools import (
+    BITS_PER_WORD,
+    DEFAULT_WORDS,
+    DICE_LIMIT,
+    DICE_PER_WORD,
+    DICE_SPACE,
+    KIND_NXS2_WEB,
+    MIGRATABLE_KINDS,
+    ScanEntry,
+    ToolError,
+    calibrate,
+    check_profile_name,
+    decode_text_or_raw,
+    dice_words,
+    entropy_bits,
+    format_scan_table,
+    generate_words,
+    glyph_view,
+    iter_files,
+    migrate_envelope,
+    migrated_name,
+    resolve_profile,
+    save_profile,
+    scan_file,
+    scan_paths,
+    words_for_bits,
+)
+
+ENV_ALPHABET_KEY = "KRYPTOGRAM_ALPHABET_KEY"
+ENV_FAST_KDF = "KRYPTOGRAM_TEST_FAST_KDF"
+ENV_FAKE_FIDO2 = "KRYPTOGRAM_TEST_FAKE_FIDO2"
+ENV_FAKE_FIDO2_PRESENT = "KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT"
+_FAKE_FIDO2_SEED = hashlib.sha256(b"KRYPTOGRAM-TEST-FAKE-FIDO2-INSECURE").digest()
+_RAW_MAGICS = (MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY)
+
+
+class CliError(Exception):
+    """Errore utente: messaggio pulito su stderr, exit code 1."""
+
+
+# --------------------------------------------------------------------------------------
+# Input / output
+# --------------------------------------------------------------------------------------
+_PASSPHRASE_ENV_NAMES = ("KRYPTOGRAM_PASSPHRASE", "NEXA_PASSPHRASE", "KRYPTOGRAM_PASS")
+
+
+def _stdin_is_tty() -> bool:
+    isatty = getattr(sys.stdin, "isatty", None)
+    return bool(isatty and isatty())
+
+
+def _read_secret_line(prompt: str, allow_stdin: bool = False) -> str:
+    """Legge un segreto: getpass dal terminale; da stdin non interattivo SOLO se ``allow_stdin`` (opzione esplicita)."""
+    if _stdin_is_tty():
+        return getpass.getpass(prompt)
+    if not allow_stdin:
+        raise CliError("stdin non interattivo: i segreti si leggono solo dal terminale; per fornirli da stdin "
+                       "usare l'opzione esplicita --passphrase-stdin (mai via argomenti o variabili d'ambiente)")
+    line = sys.stdin.readline()
+    if line == "":
+        raise CliError("fine dell'input: segreto mancante")
+    return line.rstrip("\r\n")
+
+
+def read_passphrase(args: argparse.Namespace, confirm: bool = False) -> str:
+    """Legge la passphrase (getpass; stdin solo con ``--passphrase-stdin``). ``confirm``: la chiede due volte."""
+    for var in _PASSPHRASE_ENV_NAMES:
+        if os.environ.get(var):
+            print(f"Avviso: la variabile d'ambiente {var} viene IGNORATA: la passphrase non si legge dall'ambiente.",
+                  file=sys.stderr)
+    allow = bool(getattr(args, "passphrase_stdin", False))
+    p1 = _read_secret_line("Inserisci passphrase KryptoGram: ", allow)
+    if confirm and p1 != _read_secret_line("Conferma passphrase: ", allow):
+        raise CliError("Le due passphrase inserite non coincidono")
+    if not p1:
+        raise CliError("Passphrase vuota non ammessa")
+    return p1
+
+
+def _resolve_alphabet_key(args: argparse.Namespace) -> str | None:
+    """Precedenza: --alphabet-key, --alphabet-key-file, --alphabet-key-prompt, variabile d'ambiente."""
+    if args.alphabet_key:
+        print("Avviso: --alphabet-key passata da riga di comando finisce nella history della shell e in 'ps'; "
+              "preferire --alphabet-key-file, --alphabet-key-prompt o KRYPTOGRAM_ALPHABET_KEY.", file=sys.stderr)
+        return str(args.alphabet_key)
+    if args.alphabet_key_file:
+        return _read_text_file(args.alphabet_key_file, "chiave alfabeto") or None
+    if args.alphabet_key_prompt:
+        return _read_secret_line("Chiave alfabeto: ", bool(getattr(args, "passphrase_stdin", False))) or None
+    return os.environ.get(ENV_ALPHABET_KEY) or None
+
+
+def _read_text_file(path: str, what: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise CliError(f"Impossibile leggere {what} '{path}': {exc.strerror or exc}") from exc
+
+
+def _read_hex_key(path: str, what: str) -> bytes:
+    try:
+        key = bytes.fromhex(_read_text_file(path, what))
+    except ValueError as exc:
+        raise CliError(f"{what} '{path}' non e' esadecimale valido") from exc
+    if len(key) != 32:
+        raise CliError(f"{what} '{path}' deve contenere 32 byte (64 caratteri esadecimali)")
+    return key
+
+
+def _write_private(path: Path, data: bytes, force: bool) -> None:
+    """Scrive ``data`` con permessi 0600; rifiuta di sovrascrivere senza ``force``."""
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError as exc:
+        raise CliError(f"'{path}' esiste gia': usare --force per sovrascrivere") from exc
+    except OSError as exc:
+        raise CliError(f"Impossibile scrivere '{path}': {exc.strerror or exc}") from exc
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass  # es. Windows / filesystem senza permessi POSIX
+
+
+def decode_envelope_bytes(raw: bytes) -> bytes:
+    """Accetta binario grezzo, Base64url senza padding, o con padding (anche Base64 standard)."""
+    if raw.startswith(_RAW_MAGICS):
+        return raw
+    text = b"".join(raw.split())
+    text += b"=" * (-len(text) % 4)
+    try:
+        return base64.b64decode(text, altchars=b"-_", validate=True)
+    except (binascii.Error, ValueError):
+        pass
+    try:
+        return base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise CliError("Formato busta non riconosciuto (atteso Base64url o binario NXS3/NXS2/NEXA1)") from exc
+
+
+def encode_envelope_text(envelope: bytes) -> bytes:
+    """Base64url SENZA padding (RFC 4648 par. 5)."""
+    return base64.urlsafe_b64encode(envelope).rstrip(b"=")
+
+
+# --------------------------------------------------------------------------------------
+# Comandi
+# --------------------------------------------------------------------------------------
+def _read_input(path_str: str) -> bytes:
+    path = Path(path_str)
+    if not path.is_file():
+        raise CliError(f"il file di input '{path}' non esiste")
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise CliError(f"Impossibile leggere '{path}': {exc.strerror or exc}") from exc
+
+
+def _kdf_for_encrypt() -> KDFParams | None:
+    if os.environ.get(ENV_FAST_KDF) == "1":
+        print("ATTENZIONE: KRYPTOGRAM_TEST_FAST_KDF=1, KDF ridotta INSICURA (solo test).", file=sys.stderr)
+        return KDFParams(8192, 1, 1)
+    return None
+
+
+def _kdf_selection(profile_name: str) -> tuple[KDFProfile, KDFParams | None]:
+    """Profilo KDF effettivo: hook di test, profilo predefinito (desktop/mobile) o profilo salvato da ``calibrate``."""
+    fast = _kdf_for_encrypt()
+    if fast is not None:
+        return KDFProfile.DESKTOP_VAULT, fast
+    try:
+        return resolve_profile(profile_name)
+    except ToolError as exc:
+        raise CliError(str(exc)) from exc
+
+
+def _get_provider() -> PrfProvider:
+    """Provider FIDO2: la YubiKey reale, oppure il finto provider se ``KRYPTOGRAM_TEST_FAKE_FIDO2=1``."""
+    if os.environ.get(ENV_FAKE_FIDO2) == "1":
+        print("ATTENZIONE: KRYPTOGRAM_TEST_FAKE_FIDO2=1, YubiKey SIMULATA e INSICURA (solo test).", file=sys.stderr)
+        present_env = os.environ.get(ENV_FAKE_FIDO2_PRESENT)
+        present: set[bytes] | None = None
+        if present_env is not None:
+            names = {n for n in present_env.split(",") if n}
+            present = {c.cred_id for c in CredentialStore().load() if c.name in names}
+        return FakePrfProvider(_FAKE_FIDO2_SEED, present=present)
+    return YubikeyPrfProvider()
+
+
+def _envelope_needs_fido2(envelope: bytes) -> bool:
+    return envelope.startswith(MAGIC_NXS3) and len(envelope) > 5 and bool(envelope[5] & FLAG_FIDO2)
+
+
+def _confirm_insert(cred: Credential) -> bool:
+    """Prompt sequenziale per piu' chiavette su una sola porta (solo da terminale)."""
+    if not sys.stdin.isatty():
+        return True
+    print(f"Inserisci la YubiKey '{cred.name}' e premi Invio (s = salta)", file=sys.stderr, flush=True)
+    answer = sys.stdin.readline().strip().lower()
+    return answer not in ("s", "salta")
+
+
+def _select_credentials(args: argparse.Namespace) -> tuple[list[Credential], list[Credential]]:
+    """Restituisce ``(selezionate, non_selezionate)`` dall'archivio credenziali."""
+    enrolled = CredentialStore().load()
+    if not enrolled:
+        raise CliError("nessuna YubiKey registrata: usa prima 'kryptogram fido2 enroll --name NOME'")
+    if args.fido2_name:
+        wanted = list(dict.fromkeys(args.fido2_name))
+        by_name = {c.name: c for c in enrolled}
+        missing = [n for n in wanted if n not in by_name]
+        if missing:
+            raise CliError(f"credenziali non registrate: {', '.join(missing)} (vedi 'kryptogram fido2 list')")
+        chosen = [by_name[n] for n in wanted]
+    else:
+        chosen = enrolled
+    return chosen, [c for c in enrolled if c not in chosen]
+
+
+def _fido2_encrypt_params(args: argparse.Namespace) -> tuple[Fido2EncryptParams | None, list[Credential]]:
+    """Parametri FIDO2 per la cifratura (se richiesti) e credenziali registrate non selezionate."""
+    if not (args.fido2 or args.fido2_name):
+        return None, []
+    chosen, unselected = _select_credentials(args)
+    params = Fido2EncryptParams(_get_provider(), chosen, confirm=_confirm_insert if len(chosen) > 1 else None)
+    return params, unselected
+
+
+def _add_legacy_glyphs_alias(parser: argparse.ArgumentParser) -> None:
+    """Alias nascosto e deprecato ``--nexa`` di ``--glyphs`` (compatibilita' fino alla 1.3)."""
+    parser.add_argument("--nexa", dest="legacy_glyphs_flag", action="store_true", help=argparse.SUPPRESS)
+
+
+def cmd_encrypt(args: argparse.Namespace) -> int:
+    if args.pq:
+        raise CliError("--pq non supportato in v1.1: KryptoGram non ha componenti post-quantum")
+    raw_data = _read_input(args.inp)
+    out_path = Path(args.outp)
+    if out_path.exists() and not args.force:
+        raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
+    signing_key = _read_hex_key(args.sign_key, "chiave di firma") if args.sign_key else None
+    fido2_params, unselected = _fido2_encrypt_params(args)
+    # Interattivo: la passphrase si chiede sempre due volte (un refuso renderebbe il file irrecuperabile)
+    passphrase = read_passphrase(args, confirm=args.new_passphrase or _stdin_is_tty())
+    alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
+
+    payload, orig_text = raw_data, None
+    if args.glyphs:
+        try:
+            text = raw_data.decode("utf-8")
+        except UnicodeDecodeError:
+            print("Avviso: il file e' binario, traslitterazione fonetica ignorata.", file=sys.stderr)
+        else:
+            payload = italian_to_glyphs(text, alphabet_key=alphabet_key).encode("utf-8")
+            orig_text = text if args.lossless else None
+
+    profile, kdf_params = _kdf_selection(args.profile)
+    try:
+        envelope = pack_nxs3_envelope(
+            payload, passphrase, profile=profile, kdf_params=kdf_params, min_pad=args.pad,
+            signing_key=signing_key, lossless_orig_text=orig_text, fido2=fido2_params,
+        )
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
+    n_slots = 0
+    if fido2_params is not None:
+        n_slots = len(fido2_params.credentials) - len(fido2_params.skipped)
+        for cred in [*fido2_params.skipped, *unselected]:
+            print(f"Avviso: la YubiKey '{cred.name}' NON ha ricevuto uno slot: non potra' aprire questa busta.",
+                  file=sys.stderr)
+    _write_private(out_path, envelope if args.raw_binary else encode_envelope_text(envelope), args.force)
+    extra = (", firmata" if signing_key else "") + (f", {n_slots} slot YubiKey" if fido2_params else "")
+    print(f"Busta NXS3 creata: {out_path} ({len(envelope)} byte{extra})")
+    return 0
+
+
+def cmd_decrypt(args: argparse.Namespace) -> int:
+    envelope = decode_envelope_bytes(_read_input(args.inp))
+    out_path = Path(args.outp)
+    if out_path.exists() and not args.force:
+        raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
+    expected = _read_hex_key(args.verify_key, "chiave pubblica") if args.verify_key else None
+    passphrase = read_passphrase(args)
+    alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
+
+    provider: PrfProvider | None = None
+    if _envelope_needs_fido2(envelope):
+        print("Questa busta richiede la YubiKey (PIN + tocco).", file=sys.stderr)
+        provider = _get_provider()
+    result = unpack_envelope(envelope, passphrase, expected_signer=expected,
+                             require_signature=args.require_signature, prf_provider=provider)
+    orig = result.metadata.get("orig")
+    if isinstance(orig, str):
+        final = orig.encode("utf-8")
+    elif args.glyphs:
+        try:
+            final = glyphs_to_italian(result.payload.decode("utf-8"), alphabet_key=alphabet_key).encode("utf-8")
+        except UnicodeDecodeError:
+            final = result.payload
+    else:
+        final = result.payload
+
+    _write_private(out_path, final, args.force)
+    info = f"formato {result.format}"
+    if result.signed and result.signer_pk is not None:
+        info += f", firma Ed25519 valida (firmatario {result.signer_pk.hex()})"
+    else:
+        info += ", non firmata"
+    if result.fido2_cred_id is not None:
+        info += ", YubiKey verificata"
+    print(f"File decifrato: {out_path} ({len(final)} byte, {info})")
+    return 0
+
+
+def cmd_fido2(args: argparse.Namespace) -> int:
+    store = CredentialStore()
+    if args.fido2_cmd == "list":
+        creds = store.load()
+        if not creds:
+            print("Nessuna YubiKey registrata.")
+            return 0
+        for c in creds:
+            print(f"{c.name}\t{c.rp_id}\t{c.created}\t{b64u_encode(c.cred_id)[:16]}...")
+        return 0
+    if args.fido2_cmd == "remove":
+        removed = store.remove(args.name)
+        print(f"Credenziale '{removed.name}' rimossa dall'elenco locale. La credenziale resta sulla chiavetta; "
+              "le buste create con essa continuano a richiederla.")
+        return 0
+    # enroll
+    if any(c.name == args.name for c in store.load()):
+        raise CliError(f"esiste gia' una credenziale di nome '{args.name}'")
+    provider = _get_provider()
+    print("Registrazione: collega la YubiKey; serviranno PIN e tocco.", file=sys.stderr)
+    cred = provider.enroll(args.rp_id, args.name)
+    store.add(cred)
+    print(f"YubiKey '{cred.name}' registrata (rp_id {cred.rp_id}, credenziale {b64u_encode(cred.cred_id)[:16]}...).")
+    if len(store.load()) < 2:
+        print("Registra anche una chiave di riserva con un altro nome e cifra con entrambe collegate.")
+    return 0
+
+
+def _print_scan_summary(entries: list[ScanEntry]) -> None:
+    counts: dict[str, int] = {}
+    for e in entries:
+        counts[e.risk or "n/d"] = counts.get(e.risk or "n/d", 0) + 1
+    print("Riepilogo: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+
+
+def cmd_scan(args: argparse.Namespace) -> int:
+    try:
+        entries = scan_paths(args.paths)
+    except ToolError as exc:
+        raise CliError(str(exc)) from exc
+    if args.json:
+        print(json.dumps([e.to_dict() for e in entries], ensure_ascii=False, indent=2))
+        return 0
+    if not entries:
+        print("Nessun file trovato.")
+        return 0
+    print(format_scan_table(entries))
+    _print_scan_summary(entries)
+    return 0
+
+
+def _ask_yes_no(question: str) -> bool:
+    print(question, end=" ", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower() in ("s", "si", "y", "yes")
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    out_dir = Path(args.out_dir) if args.out_dir else None
+    signing_key = _read_hex_key(args.sign_key, "chiave di firma") if args.sign_key else None
+    jobs: list[tuple[Path, Path | None]] = []
+    for raw in args.paths:
+        top = Path(raw)
+        try:
+            files = list(iter_files([top]))
+        except ToolError as exc:
+            raise CliError(str(exc)) from exc
+        jobs += [(f, top if top.is_dir() else None) for f in files]
+    candidates: list[tuple[Path, Path | None, str]] = []
+    skipped = 0
+    for path, root in jobs:
+        entry = scan_file(path)
+        if entry.kind in MIGRATABLE_KINDS:
+            candidates.append((path, root, entry.kind))
+        else:
+            skipped += 1
+            if entry.kind == KIND_NXS2_WEB:
+                print(f"SALTATO {path}: {entry.note}")
+            elif root is None:
+                print(f"SALTATO {path}: {entry.kind}, nessuna migrazione necessaria o possibile ({entry.note})")
+    migrated = failed = 0
+    if candidates:
+        fido2_params, unselected = _fido2_encrypt_params(args)
+        for cred in unselected:
+            print(f"Avviso: la YubiKey '{cred.name}' NON riceve uno slot nelle nuove buste.", file=sys.stderr)
+        profile, kdf_params = _kdf_selection(args.profile)
+        provider = fido2_params.provider if fido2_params is not None else None
+        if out_dir is not None:
+            out_dir.mkdir(parents=True, exist_ok=True)
+        cached: str | None = None
+        for index, (path, root, _kind) in enumerate(candidates):
+            target = migrated_name(path, out_dir, root)
+            if target.exists() and not args.force:
+                print(f"ERRORE  {path}: '{target}' esiste gia' (usare --force); originale intatto")
+                failed += 1
+                continue
+            try:
+                passphrase = cached if cached is not None else read_passphrase(args)
+                if args.reuse_passphrase and cached is None:
+                    cached = passphrase
+                raw = path.read_bytes()
+                envelope, container = decode_text_or_raw(raw)
+                new = migrate_envelope(envelope, passphrase, kdf_params=kdf_params, profile=profile,
+                                       min_pad=args.pad, signing_key=signing_key, fido2=fido2_params,
+                                       prf_provider=provider)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _write_private(target, new if container == "raw" else encode_envelope_text(new), args.force)
+            except AuthenticationError:
+                print(f"ERRORE  {path}: passphrase errata o file alterato; originale intatto")
+                failed += 1
+                continue
+            except (EnvelopeError, ToolError, OSError, Fido2Error, ValueError, CliError) as exc:
+                print(f"ERRORE  {path}: {exc}; originale intatto")
+                failed += 1
+                continue
+            migrated += 1
+            print(f"OK      {path} -> {target} (verificato byte per byte)")
+            if (index == 0 and len(candidates) > 1 and not args.reuse_passphrase and _stdin_is_tty()
+                    and _ask_yes_no("Riutilizzare questa passphrase per i file successivi? [s/N]")):
+                cached = passphrase
+    print(f"Migrazione: {migrated} migrati, {failed} falliti, {skipped} saltati. "
+          "Gli originali NON sono stati modificati ne' cancellati: eliminali tu dopo aver controllato.")
+    return 1 if failed else 0
+
+
+def cmd_passgen(args: argparse.Namespace) -> int:
+    n = args.words
+    if n is None:
+        n = words_for_bits(args.min_bits) if args.min_bits else DEFAULT_WORDS
+    elif n < 1:
+        raise CliError("--words deve essere almeno 1")
+    elif args.min_bits and entropy_bits(n) < args.min_bits:
+        raise CliError(f"{n} parole danno {entropy_bits(n)} bit, meno di --min-bits {args.min_bits}: "
+                       f"servono almeno {words_for_bits(args.min_bits)} parole")
+    if n > 64:
+        raise CliError("--words: massimo 64")
+    passphrase = " ".join(generate_words(n))
+    print(passphrase)
+    _print_entropy(n, "CSPRNG del sistema operativo")
+    if args.show_glyphs:
+        print(f"Glifi (solo visivo, NON fanno parte della passphrase): {glyph_view(passphrase)}", file=sys.stderr)
+    return 0
+
+
+def _print_entropy(n: int, source: str) -> None:
+    bits = entropy_bits(n)
+    print(f"Entropia: {bits} bit ({n} parole x {BITS_PER_WORD} bit, lista fissa di 8192 parole, {source}).",
+          file=sys.stderr)
+    if bits < 80:
+        print("Avviso: sotto 80 bit la passphrase e' debole contro attacchi offline; usare 7 parole o piu'.",
+              file=sys.stderr)
+
+
+def cmd_dice(args: argparse.Namespace) -> int:
+    n = args.words
+    if not 1 <= n <= 64:
+        raise CliError("--words deve essere tra 1 e 64")
+    reject_pct = 100 * (DICE_SPACE - DICE_LIMIT) / DICE_SPACE
+    print(f"Per ogni parola servono {DICE_PER_WORD} tiri di un dado a 6 facce (digita le {DICE_PER_WORD} cifre, "
+          f"poi Invio). I {DICE_PER_WORD} tiri formano un numero in base 6 (0..{DICE_SPACE - 1}); se e' >= "
+          f"{DICE_LIMIT} viene scartato e si ritira (~{reject_pct:.1f}%), per non introdurre bias.", file=sys.stderr)
+
+    def read_rolls(k: int, attempt: int) -> str:
+        suffix = " (nuovi tiri)" if attempt > 1 else ""
+        prompt = f"Parola {k}/{n}{suffix}, {DICE_PER_WORD} tiri (1-6): "
+        while True:
+            line = "".join(_read_secret_line(prompt, args.rolls_stdin).split())
+            if len(line) == DICE_PER_WORD and set(line) <= set("123456"):
+                return line
+            print(f"Servono esattamente {DICE_PER_WORD} cifre da 1 a 6; riprova.", file=sys.stderr)
+
+    def on_reject(_: str) -> None:
+        print("Valore scartato (fuori dall'intervallo equo): tira di nuovo i dadi per questa parola.", file=sys.stderr)
+
+    print(" ".join(dice_words(n, read_rolls, on_reject)))
+    _print_entropy(n, "tiri di dado fisici")
+    return 0
+
+
+def cmd_calibrate(args: argparse.Namespace) -> int:
+    try:
+        check_profile_name(args.name)
+        if args.max_mib < 8:
+            raise CliError("--max-mib: minimo 8")
+        print("Calibrazione Argon2id in corso (alcune derivazioni reali, puo' richiedere una o due minuti)...",
+              file=sys.stderr, flush=True)
+        cal = calibrate(args.target_seconds, args.max_mib * 1024)
+        path = save_profile(args.name, cal.params, target_seconds=args.target_seconds, measured_seconds=cal.seconds)
+    except ToolError as exc:
+        raise CliError(str(exc)) from exc
+    p = cal.params
+    print(f"Profilo '{args.name}': m={p.m_cost_kib // 1024} MiB ({p.m_cost_kib} KiB), t={p.t_cost}, "
+          f"p={p.parallelism}; ~{cal.seconds:.2f} s su questo computer (obiettivo {args.target_seconds} s).")
+    if cal.note:
+        print(f"Nota: {cal.note}")
+    print(f"Salvato in {path}. Uso: kryptogram encrypt --profile {args.name} ...")
+    print("Per decifrare altrove servono la stessa memoria e un tempo analogo: su telefoni scegliere un --max-mib "
+          "prudente (es. 64) o il profilo 'mobile'.")
+    return 0
+
+
+def cmd_keygen(args: argparse.Namespace) -> int:
+    pk, sk = generate_ed25519_keypair()
+    prefix = str(args.outp)
+    sk_path, pk_path = Path(prefix + ".sk"), Path(prefix + ".pk")
+    if not args.force and (sk_path.exists() or pk_path.exists()):
+        raise CliError(f"'{sk_path}' o '{pk_path}' esistono gia': usare --force per sovrascrivere")
+    _write_private(sk_path, sk.hex().encode("ascii") + b"\n", args.force)
+    _write_private(pk_path, pk.hex().encode("ascii") + b"\n", args.force)
+    print(f"Chiavi Ed25519 create: {sk_path} (SEGRETA, 0600), {pk_path}")
+    print(f"Chiave pubblica: {pk.hex()}")
+    return 0
+
+
+def cmd_transliterate(args: argparse.Namespace) -> int:
+    if not args.text:
+        raise CliError("specificare --text per la traslitterazione")
+    key = _resolve_alphabet_key(args)
+    convert = glyphs_to_italian if args.reverse else italian_to_glyphs
+    print(convert(args.text, alphabet_key=key))
+    return 0
+
+
+# --------------------------------------------------------------------------------------
+# Parser
+# --------------------------------------------------------------------------------------
+def _add_stdin_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--passphrase-stdin", action="store_true",
+                   help="Legge i segreti da stdin non interattivo (una riga ciascuno); senza questa opzione "
+                        "si leggono solo dal terminale")
+
+
+def _add_alphabet_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--alphabet-key", type=str, default=None,
+                   help="Chiave alfabeto dinamico (SCONSIGLIATA: visibile in history/ps)")
+    p.add_argument("--alphabet-key-file", default=None, help="File con la chiave alfabeto dinamico")
+    p.add_argument("--alphabet-key-prompt", action="store_true", help="Chiede la chiave alfabeto in modo interattivo")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kryptogram",
+        description="KryptoGram v1.1 - cifratura a passphrase NXS3 (Argon2id + XChaCha20-Poly1305, firme Ed25519)",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    enc = sub.add_parser("encrypt", help="Cifra un file in busta NXS3")
+    enc.add_argument("--in", dest="inp", required=True, help="File sorgente")
+    enc.add_argument("--out", dest="outp", required=True, help="File busta generato")
+    enc.add_argument("--pad", type=int, default=4096, help="Padding minimo (potenza di 2 >= 256, default 4096)")
+    enc.add_argument("--profile", default="desktop", metavar="NOME",
+                     help="Profilo KDF Argon2id: desktop (default), mobile o un profilo salvato con 'calibrate'")
+    enc.add_argument("--glyphs", action="store_true", help="Traslittera in glifi KryptoGram prima di cifrare")
+    _add_legacy_glyphs_alias(enc)
+    enc.add_argument("--lossless", action=argparse.BooleanOptionalAction, default=True,
+                     help="Con --glyphs conserva il testo originale nella busta (default; --no-lossless per "
+                          "disattivare)")
+    _add_alphabet_args(enc)
+    enc.add_argument("--sign-key", default=None, help="File con il seed Ed25519 (esadecimale) per firmare la busta")
+    enc.add_argument("--fido2", action="store_true",
+                     help="Secondo fattore YubiKey: tutte le chiavi registrate (vedi 'fido2 enroll')")
+    enc.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
+                     help="Usa solo la YubiKey registrata con questo nome (ripetibile; implica --fido2)")
+    enc.add_argument("--new-passphrase", action="store_true",
+                     help="Chiede conferma anche da stdin (da terminale la conferma e' sempre chiesta)")
+    _add_stdin_arg(enc)
+    enc.add_argument("--raw-binary", action="store_true", help="Scrive binario anziche' Base64url")
+    enc.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
+    enc.add_argument("--pq", action="store_true", help=argparse.SUPPRESS)
+
+    dec = sub.add_parser("decrypt", help="Decifra una busta NXS3 (o legacy NXS2/NEXA1)")
+    dec.add_argument("--in", dest="inp", required=True, help="File busta")
+    dec.add_argument("--out", dest="outp", required=True, help="File decifrato")
+    dec.add_argument("--glyphs", action="store_true", help="Ritraslittera da glifi KryptoGram a testo")
+    _add_legacy_glyphs_alias(dec)
+    _add_alphabet_args(dec)
+    dec.add_argument("--verify-key", default=None, help="File con la chiave pubblica Ed25519 attesa (esadecimale)")
+    dec.add_argument("--require-signature", action="store_true", help="Rifiuta buste non firmate")
+    _add_stdin_arg(dec)
+    dec.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
+
+    fd = sub.add_parser("fido2", help="Gestione YubiKey / chiavi FIDO2 (secondo fattore)")
+    fsub = fd.add_subparsers(dest="fido2_cmd", required=True)
+    fe = fsub.add_parser("enroll", help="Registra una chiave FIDO2 (PIN + tocco)")
+    fe.add_argument("--name", required=True, help="Nome della credenziale (es. principale, riserva)")
+    fe.add_argument("--rp-id", default=DEFAULT_RP_ID, help=f"RP ID (default {DEFAULT_RP_ID})")
+    fsub.add_parser("list", help="Elenca le chiavi registrate")
+    fr = fsub.add_parser("remove", help="Rimuove una chiave dall'elenco locale")
+    fr.add_argument("--name", required=True, help="Nome della credenziale")
+
+    kg = sub.add_parser("keygen", help="Genera una coppia di chiavi Ed25519 (PREFIX.sk / PREFIX.pk)")
+    kg.add_argument("--out", dest="outp", required=True, help="Prefisso dei file di chiave")
+    kg.add_argument("--force", action="store_true", help="Sovrascrive chiavi esistenti")
+
+    tr = sub.add_parser("transliterate", help="Traslittera testo <-> glifi (notazione, NON cifratura)")
+    tr.add_argument("--text", type=str, help="Testo o glifi da traslitterare")
+    tr.add_argument("--reverse", action="store_true", help="Glifi -> italiano")
+    _add_alphabet_args(tr)
+    _add_stdin_arg(tr)
+
+    sc = sub.add_parser("scan", help="Classifica i file (NXS3, legacy, solo glifi, ...) senza passphrase")
+    sc.add_argument("paths", nargs="+", metavar="PATH", help="File o cartelle (ricorsivo)")
+    sc.add_argument("--json", action="store_true", help="Output JSON")
+
+    mg = sub.add_parser("migrate", help="Migra buste legacy NXS2/NEXA1 a NXS3 (originali mai toccati)")
+    mg.add_argument("paths", nargs="+", metavar="PATH", help="File o cartelle (ricorsivo)")
+    mg.add_argument("--out-dir", default=None, help="Cartella di destinazione (default: accanto all'originale)")
+    mg.add_argument("--pad", type=int, default=4096, help="Padding minimo (potenza di 2 >= 256, default 4096)")
+    mg.add_argument("--profile", default="desktop", metavar="NOME", help="Profilo KDF (come per encrypt)")
+    mg.add_argument("--sign-key", default=None, help="File con il seed Ed25519 per firmare le nuove buste")
+    mg.add_argument("--fido2", action="store_true", help="Secondo fattore YubiKey (usato anche in verifica)")
+    mg.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
+                    help="Usa solo questa YubiKey registrata (ripetibile; implica --fido2)")
+    mg.add_argument("--reuse-passphrase", action="store_true",
+                    help="Chiede la passphrase una volta e la riusa per tutti i file")
+    mg.add_argument("--force", action="store_true", help="Sovrascrive i file .nxs3 di destinazione")
+    _add_stdin_arg(mg)
+
+    pg = sub.add_parser("passgen", help="Genera una passphrase a parole (CSPRNG, lista fissa di 8192 parole)")
+    pg.add_argument("--words", type=int, default=None, help=f"Numero di parole (default {DEFAULT_WORDS} = "
+                    f"{entropy_bits(DEFAULT_WORDS)} bit)")
+    pg.add_argument("--min-bits", type=int, default=None, help="Entropia minima: sceglie le parole necessarie")
+    pg.add_argument("--show-glyphs", action="store_true", help="Mostra anche la traslitterazione a glifi (solo visiva)")
+
+    dc = sub.add_parser("dice", help="Passphrase a parole da tiri di dado fisici (rifiuto esatto, nessun bias)")
+    dc.add_argument("--words", type=int, required=True, help="Numero di parole")
+    dc.add_argument("--rolls-stdin", action="store_true",
+                    help="Legge i tiri da stdin non interattivo (una riga per parola)")
+
+    cb = sub.add_parser("calibrate", help="Misura Argon2id e salva un profilo KDF con nome")
+    cb.add_argument("--target-seconds", type=float, default=2.0, help="Tempo-obiettivo per derivazione (default 2.0)")
+    cb.add_argument("--max-mib", type=int, default=1024,
+                    help="Memoria massima in MiB (default 1024, massimo del formato)")
+    cb.add_argument("--name", default="calibrato", help="Nome del profilo (default calibrato)")
+    kryptogram_glyphs.register_cli(sub)
+    return parser
+
+
+_COMMANDS = {
+    "encrypt": cmd_encrypt,
+    "decrypt": cmd_decrypt,
+    "keygen": cmd_keygen,
+    "fido2": cmd_fido2,
+    "transliterate": cmd_transliterate,
+    "scan": cmd_scan,
+    "migrate": cmd_migrate,
+    "passgen": cmd_passgen,
+    "dice": cmd_dice,
+    "calibrate": cmd_calibrate,
+    **kryptogram_glyphs.COMMANDS,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    args = build_parser().parse_args(argv)
+    if getattr(args, "legacy_glyphs_flag", False):
+        print("Avviso: l'opzione --nexa e' deprecata: usare --glyphs (alias rimosso nella 1.3).", file=sys.stderr)
+        args.glyphs = True
+    try:
+        return _COMMANDS[args.cmd](args)
+    except CliError as exc:
+        print(f"Errore: {exc}", file=sys.stderr)
+    except (ValueError, RuntimeError, OSError, Fido2Error) as exc:  # ToolError e' un ValueError
+        print(f"Errore: {exc}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

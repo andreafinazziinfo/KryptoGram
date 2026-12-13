@@ -25,12 +25,12 @@ if sys.platform == "win32":
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
-from cyclelab_bridge import CycleLabNexaBridge  # noqa: E402
-from nexa_crypto_v2 import (  # noqa: E402
+from kryptogram.crypto import (  # noqa: E402
     KDFProfile,
     derive_key_argon2id,
     secure_zero,
 )
+from kryptogram.cyclelab import CycleLabBridge  # noqa: E402
 
 
 def print_section(title):
@@ -56,7 +56,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
     # 1. Cifratura con CLI v2
     t0 = time.perf_counter()
     res = subprocess.run([
-        sys.executable, str(ROOT_DIR / "nexa_cli_v2.py"), "encrypt",
+        sys.executable, str(ROOT_DIR / "kg_cli.py"), "encrypt",
         "--in", str(in_file),
         "--out", str(enc_file),
         "--pad", "4096",
@@ -85,7 +85,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
     # 2. Decifratura con CLI v2
     t2 = time.perf_counter()
     res_dec = subprocess.run([
-        sys.executable, str(ROOT_DIR / "nexa_cli_v2.py"), "decrypt",
+        sys.executable, str(ROOT_DIR / "kg_cli.py"), "decrypt",
         "--in", str(enc_file),
         "--out", str(dec_file), "--passphrase-stdin",
     ], input=f"{passphrase}\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -110,7 +110,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
     corrupted_file.write_text(corrupted_b64, encoding="utf-8")
 
     res_tamper = subprocess.run([
-        sys.executable, str(ROOT_DIR / "nexa_cli_v2.py"), "decrypt",
+        sys.executable, str(ROOT_DIR / "kg_cli.py"), "decrypt",
         "--in", str(corrupted_file),
         "--out", str(tmpdir / "out_tamper.txt"), "--passphrase-stdin",
     ], input=f"{passphrase}\n", capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -122,7 +122,7 @@ def test_1_cli_and_container_roundtrip(tmpdir: Path):
 def test_2_cyclelab_enclave_integration(tmpdir: Path):
     print_section("2. CycleLab Bridge: Protezione IP Matassa & Signal Bus Firmato")
 
-    bridge = CycleLabNexaBridge()
+    bridge = CycleLabBridge()
     matassa_file = tmpdir / "matassa_core_frozen.nxs3"
     passphrase = "CycleLabQuantumAlphaSecret2026!"
 
@@ -233,7 +233,7 @@ def main():
     print("Formato NXS3 (Argon2id + XChaCha20-Poly1305)")
     print("="*70)
 
-    tmp_path = Path(tempfile.mkdtemp(prefix="nexa_live_test_"))
+    tmp_path = Path(tempfile.mkdtemp(prefix="kryptogram_live_test_"))
     try:
         t_start = time.perf_counter()
         test_1_cli_and_container_roundtrip(tmp_path)

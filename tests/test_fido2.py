@@ -19,9 +19,9 @@ from typing import Any
 
 import pytest
 
-import nexa_crypto_v2 as nc
-import nexa_fido2 as nf
-from nexa_crypto_v2 import (
+from kryptogram import crypto as nc
+from kryptogram import fido2 as nf
+from kryptogram.crypto import (
     AuthenticationError,
     EnvelopeError,
     KDFParams,
@@ -31,7 +31,7 @@ from nexa_crypto_v2 import (
     pack_nxs3_envelope,
     unpack_envelope,
 )
-from nexa_fido2 import (
+from kryptogram.fido2 import (
     Credential,
     CredentialStore,
     FakePrfProvider,
@@ -46,7 +46,7 @@ from nexa_fido2 import (
 
 ROOT = Path(__file__).resolve().parent.parent
 VECTORS_DIR = Path(__file__).resolve().parent / "vectors"
-CLI = str(ROOT / "nexa_cli_v2.py")
+CLI = str(ROOT / "kg_cli.py")
 FAST = KDFParams(8192, 1, 1)
 PW = "passphrase-fido2-test"
 SEED = bytes(range(32))
@@ -716,7 +716,7 @@ def run(
     full_env.update(env or {})
     if stdin is not None and args and args[0] in ("encrypt", "decrypt", "migrate"):
         args = (*args, "--passphrase-stdin")
-    return subprocess.run([sys.executable, CLI, *args], input=stdin, capture_output=True, text=True,
+    return subprocess.run([sys.executable, "-m", "kryptogram", *args], input=stdin, capture_output=True, text=True,
                           encoding="utf-8", env=full_env, cwd=ROOT, check=False)
 
 

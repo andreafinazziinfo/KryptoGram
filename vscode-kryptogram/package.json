@@ -1,0 +1,133 @@
+{
+  "name": "kryptogram",
+  "displayName": "KryptoGram",
+  "description": "Cifratura di selezioni di testo con la CLI KryptoGram (NXS3) e traslitterazione fonetica (offuscamento visivo, non cifratura)",
+  "version": "2.2.0",
+  "publisher": "andrea-finazzi",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Security",
+    "Other"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:kryptogram"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kryptogram",
+        "aliases": [
+          "KryptoGram",
+          "kryptogram"
+        ],
+        "extensions": [
+          ".kg",
+          ".nexa",
+          ".nxs2",
+          ".nxs3"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "kryptogram",
+        "scopeName": "source.kryptogram",
+        "path": "./kryptogram.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "kryptogram.transliterateSelection",
+        "title": "KryptoGram: Traslittera Selezione (offuscamento visivo, NON cifratura)"
+      },
+      {
+        "command": "kryptogram.encryptSelection",
+        "title": "KryptoGram: Cifra Selezione (NXS3)"
+      },
+      {
+        "command": "kryptogram.decryptSelection",
+        "title": "KryptoGram: Decifra Busta Selezionata"
+      },
+      {
+        "command": "kryptogram.openTerminal",
+        "title": "KryptoGram: Apri Web Terminal"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "kryptogram.transliterateSelection",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "editorHasSelection"
+      },
+      {
+        "command": "kryptogram.encryptSelection",
+        "key": "ctrl+alt+e",
+        "mac": "cmd+alt+e",
+        "when": "editorHasSelection"
+      }
+    ],
+    "configuration": {
+      "title": "KryptoGram",
+      "properties": {
+        "kryptogram.cliPath": {
+          "type": "string",
+          "default": "kryptogram",
+          "scope": "machine",
+          "markdownDescription": "Comando o percorso assoluto della CLI `kryptogram` (pacchetto installato con `pip install`). Non viene mai risolto nel workspace."
+        },
+        "kryptogram.pythonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Opzionale. Se impostato, la CLI viene eseguita come `<pythonPath> -m kryptogram` (utile con un venv dedicato). Ha precedenza su `kryptogram.cliPath`."
+        },
+        "kryptogram.profile": {
+          "type": "string",
+          "enum": [
+            "desktop",
+            "mobile"
+          ],
+          "default": "desktop",
+          "scope": "machine",
+          "markdownDescription": "Profilo Argon2id: `desktop` = 256 MiB, `mobile` = 64 MiB."
+        },
+        "nexaS.cliPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "deprecationMessage": "Deprecata: usa kryptogram.cliPath (le chiavi nexaS.* vengono rimosse nella 1.3).",
+          "markdownDeprecationMessage": "**Deprecata**: usa `kryptogram.cliPath` (le chiavi `nexaS.*` vengono rimosse nella 1.3)."
+        },
+        "nexaS.pythonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "deprecationMessage": "Deprecata: usa kryptogram.pythonPath (le chiavi nexaS.* vengono rimosse nella 1.3).",
+          "markdownDeprecationMessage": "**Deprecata**: usa `kryptogram.pythonPath` (le chiavi `nexaS.*` vengono rimosse nella 1.3)."
+        },
+        "nexaS.profile": {
+          "type": "string",
+          "scope": "machine",
+          "deprecationMessage": "Deprecata: usa kryptogram.profile (le chiavi nexaS.* vengono rimosse nella 1.3).",
+          "markdownDeprecationMessage": "**Deprecata**: usa `kryptogram.profile` (le chiavi `nexaS.*` vengono rimosse nella 1.3).",
+          "enum": [
+            "desktop",
+            "mobile"
+          ]
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In un workspace non attendibile la CLI e' comunque quella configurata a livello utente; le impostazioni kryptogram.cliPath e kryptogram.pythonPath non possono essere sovrascritte dal workspace."
+    }
+  }
+}

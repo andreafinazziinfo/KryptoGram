@@ -20,7 +20,7 @@ kryptogram encrypt --in nota.txt --out nota.nxs3 --new-passphrase
 
 - Inserisci due volte la passphrase quando richiesto: usa una frase lunga e casuale, è l'unica difesa contro il brute force.
 - `nota.nxs3` è Base64url senza padding: puoi incollarlo in chat o salvarlo su cloud (la busta è autenticata e cifrata).
-- Opzionale `--nexa`: traslittera in glifi prima di cifrare. È solo notazione visiva e non aggiunge sicurezza.
+- Opzionale `--glyphs` (il vecchio `--nexa` resta come alias deprecato): traslittera in glifi prima di cifrare. È solo notazione visiva e non aggiunge sicurezza.
 
 ## 3) Decifrare
 
@@ -44,19 +44,19 @@ Una firma presente ma non valida è sempre un errore; `--require-signature` rifi
 ## 5) GUI (opzionale)
 
 ```bash
-nexa-gui
+kryptogram-gui
 ```
 
 Seleziona file di input/output, inserisci la passphrase e clicca "Cifra" o "Decifra". Richiede Tkinter.
 
 ## 6) Estensione VS Code
 
-Vedi [vscode_nexa_s/README.md](../vscode_nexa_s/README.md): usa la CLI `kryptogram` installata (mai script del workspace). Il comando "Traslittera" è offuscamento visivo, non cifratura.
+Vedi [vscode-kryptogram/README.md](../vscode-kryptogram/README.md): usa la CLI `kryptogram` installata (mai script del workspace). Il comando "Traslittera" è offuscamento visivo, non cifratura.
 
 ## 7) Migrare file vecchi (NXS2 / Web Terminal 1.0)
 
 ```bash
-kryptogram decrypt --in vecchio.nexa --out vecchio.txt     # legge NXS2/NEXA1
+kryptogram decrypt --in vecchio.enc --out vecchio.txt     # legge NXS2/NEXA1
 kryptogram encrypt --in vecchio.txt --out nuovo.nxs3
 ```
 

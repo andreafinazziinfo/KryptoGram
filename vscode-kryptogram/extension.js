@@ -1,5 +1,5 @@
 /**
- * NEXA-S VS Code Extension (v2.1.0)
+ * KryptoGram VS Code Extension (v2.2.0)
  *
  * Comandi:
  * - Traslitterazione (Italiano <-> glifi): SOLO offuscamento visivo, NON cifratura.
@@ -8,7 +8,7 @@
  *
  * Sicurezza:
  * - Nessuno script viene mai eseguito dal workspace: la CLI e' quella configurata in
- *   `nexaS.cliPath` (default: comando `kryptogram` nel PATH, cioe' il pacchetto installato).
+ *   `kryptogram.cliPath` (default: comando `kryptogram` nel PATH, cioe' il pacchetto installato).
  * - Processo avviato con array di argomenti, senza shell.
  * - La passphrase viaggia solo su stdin, mai in argv o su disco.
  * - I file temporanei stanno in os.tmpdir() (mkdtemp, modo 0o600) e sono cancellati in `finally`.
@@ -20,6 +20,44 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+
+// Impostazioni: namespace `kryptogram`; le vecchie chiavi `nexaS.*` restano lette come ripiego (deprecate).
+const SETTINGS_SECTION = 'kryptogram';
+const LEGACY_SETTINGS_SECTION = 'nexaS';
+const LEGACY_NOTICE_KEY = 'kryptogram.legacySettingsNoticeShown';
+let extensionContext = null;
+let legacyNoticeShownInSession = false;
+
+function userValue(section, key) {
+  // Solo valori a livello utente/macchina: mai quelli del workspace (non attendibile).
+  const info = vscode.workspace.getConfiguration(section).inspect(key);
+  if (!info) return undefined;
+  return info.globalRemoteValue !== undefined ? info.globalRemoteValue : info.globalValue;
+}
+
+function notifyLegacySettingsOnce() {
+  if (legacyNoticeShownInSession) return;
+  legacyNoticeShownInSession = true;
+  const alreadyShown = extensionContext && extensionContext.globalState.get(LEGACY_NOTICE_KEY, false);
+  if (alreadyShown) return;
+  if (extensionContext) extensionContext.globalState.update(LEGACY_NOTICE_KEY, true);
+  vscode.window.showWarningMessage(
+    'KryptoGram: le impostazioni "nexaS.*" sono deprecate e verranno rimosse nella 1.3. ' +
+    'Rinominale in "kryptogram.cliPath", "kryptogram.pythonPath" e "kryptogram.profile".'
+  );
+}
+
+/** Legge `kryptogram.<key>`; se non impostata a livello utente, ripiega sulla vecchia `nexaS.<key>`. */
+function getSetting(key, fallback) {
+  const current = userValue(SETTINGS_SECTION, key);
+  if (current !== undefined) return current;
+  const legacy = userValue(LEGACY_SETTINGS_SECTION, key);
+  if (legacy !== undefined) {
+    notifyLegacySettingsOnce();
+    return legacy;
+  }
+  return fallback;
+}
 
 // Tavola fonetica interna per traslitterazione istantanea senza invocare processi esterni
 const VOWEL_MAP = {
@@ -112,17 +150,16 @@ function transliterateText(text) {
 }
 
 const OBFUSCATION_WARNING =
-  'Traslitterazione NEXA-S: offuscamento visivo, non cifratura. Il testo resta recuperabile da chiunque.';
+  'Traslitterazione KryptoGram: offuscamento visivo, non cifratura. Il testo resta recuperabile da chiunque.';
 const CLI_MISSING_MESSAGE =
-  'NEXA-S: CLI KryptoGram non disponibile, la cifratura NON e\' stata eseguita. ' +
-  'Installa il pacchetto (pip install kryptogram) oppure imposta "nexaS.cliPath" / "nexaS.pythonPath".';
+  'KryptoGram: CLI KryptoGram non disponibile, la cifratura NON e\' stata eseguita. ' +
+  'Installa il pacchetto (pip install kryptogram) oppure imposta "kryptogram.cliPath" / "kryptogram.pythonPath".';
 const TIMEOUT_MS = 120000;
 
 /** Costruisce comando e argomenti della CLI dalle impostazioni utente (mai dal workspace). */
 function resolveCli() {
-  const cfg = vscode.workspace.getConfiguration('nexaS');
-  const pythonPath = (cfg.get('pythonPath') || '').trim();
-  const cliPath = (cfg.get('cliPath') || 'kryptogram').trim() || 'kryptogram';
+  const pythonPath = String(getSetting('pythonPath', '') || '').trim();
+  const cliPath = String(getSetting('cliPath', 'kryptogram') || 'kryptogram').trim() || 'kryptogram';
   if (pythonPath) {
     return { command: pythonPath, prefixArgs: ['-m', 'kryptogram'] };
   }
@@ -168,7 +205,7 @@ function runCli(args, passphrase) {
 
 /** Directory temporanea privata (0o700 da mkdtemp) in os.tmpdir(), con file creati 0o600. */
 function withTempDir(fn) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexa-s-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kryptogram-'));
   const cleanup = () => {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) { /* best effort */ }
   };
@@ -201,14 +238,15 @@ function reportCliFailure(err, fallbackMessage) {
 async function transformSelection(editor, selection, makeEdit) {
   const ok = await editor.edit(builder => makeEdit(builder));
   if (!ok) {
-    vscode.window.showErrorMessage('NEXA-S: impossibile modificare il documento (selezione cambiata o documento in sola lettura).');
+    vscode.window.showErrorMessage('KryptoGram: impossibile modificare il documento (selezione cambiata o documento in sola lettura).');
   }
   return ok;
 }
 
 function activate(context) {
+  extensionContext = context;
   // Comando 1: Traslitterazione esplicita (offuscamento visivo, NON cifratura)
-  const cmdTransliterate = vscode.commands.registerCommand('nexa-s.transliterateSelection', async () => {
+  const cmdTransliterate = vscode.commands.registerCommand('kryptogram.transliterateSelection', async () => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
     const selection = editor.selection;
@@ -224,7 +262,7 @@ function activate(context) {
   });
 
   // Comando 2: Cifratura selezione con la CLI KryptoGram (NXS3)
-  const cmdEncrypt = vscode.commands.registerCommand('nexa-s.encryptSelection', async () => {
+  const cmdEncrypt = vscode.commands.registerCommand('kryptogram.encryptSelection', async () => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
     const selection = editor.selection;
@@ -235,7 +273,7 @@ function activate(context) {
     }
     const passphrase = await askPassphrase('Passphrase per cifrare la selezione (usa una passphrase lunga e casuale)');
     if (!passphrase) return;
-    const profile = vscode.workspace.getConfiguration('nexaS').get('profile') === 'mobile' ? 'mobile' : 'desktop';
+    const profile = getSetting('profile', 'desktop') === 'mobile' ? 'mobile' : 'desktop';
 
     try {
       const envelope = await withTempDir(async dir => {
@@ -249,15 +287,15 @@ function activate(context) {
         return fs.readFileSync(tempOut, 'utf-8').trim();
       });
       if (await transformSelection(editor, selection, b => b.replace(selection, envelope))) {
-        vscode.window.showInformationMessage('NEXA-S: selezione cifrata (busta NXS3, Base64url).');
+        vscode.window.showInformationMessage('KryptoGram: selezione cifrata (busta NXS3, Base64url).');
       }
     } catch (err) {
-      reportCliFailure(err, 'NEXA-S: cifratura fallita. La selezione NON e\' stata modificata.');
+      reportCliFailure(err, 'KryptoGram: cifratura fallita. La selezione NON e\' stata modificata.');
     }
   });
 
   // Comando 3: Decifratura selezione con la CLI KryptoGram (NXS3, legacy NXS2/NEXA1 in sola lettura)
-  const cmdDecrypt = vscode.commands.registerCommand('nexa-s.decryptSelection', async () => {
+  const cmdDecrypt = vscode.commands.registerCommand('kryptogram.decryptSelection', async () => {
     const editor = vscode.window.activeTextEditor;
     if (!editor) return;
     const selection = editor.selection;
@@ -281,21 +319,21 @@ function activate(context) {
         return fs.readFileSync(tempOut, 'utf-8');
       });
       if (await transformSelection(editor, selection, b => b.replace(selection, plain))) {
-        vscode.window.showInformationMessage('NEXA-S: busta decifrata e autenticata.');
+        vscode.window.showInformationMessage('KryptoGram: busta decifrata e autenticata.');
       }
     } catch (err) {
-      reportCliFailure(err, 'NEXA-S: decifratura fallita (passphrase errata, busta corrotta o manomessa). Il testo NON e\' stato modificato.');
+      reportCliFailure(err, 'KryptoGram: decifratura fallita (passphrase errata, busta corrotta o manomessa). Il testo NON e\' stato modificato.');
     }
   });
 
   // Comando 4: Web Terminal incluso nell'estensione (mai quello del workspace)
-  const cmdOpenTerminal = vscode.commands.registerCommand('nexa-s.openTerminal', () => {
+  const cmdOpenTerminal = vscode.commands.registerCommand('kryptogram.openTerminal', () => {
     const indexPath = path.join(context.extensionPath, 'web', 'index.html');
     if (fs.existsSync(indexPath)) {
       vscode.env.openExternal(vscode.Uri.file(indexPath));
     } else {
       vscode.window.showErrorMessage(
-        'NEXA-S: Web Terminal non incluso in questa installazione. Aprilo manualmente dal repository KryptoGram (index.html).'
+        'KryptoGram: Web Terminal non incluso in questa installazione. Aprilo manualmente dal repository KryptoGram (index.html).'
       );
     }
   });

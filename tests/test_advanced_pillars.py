@@ -1,4 +1,4 @@
-"""Unit test suite per i 6 Pilastri di Sicurezza Avanzata (cyclelab_bridge.py).
+"""Unit test suite per i 6 Pilastri di Sicurezza Avanzata (kryptogram/cyclelab.py).
 
 Verifica formale conforme al Framework Operativo (1_DESIGN - 9 Pilastri):
 1. Proof-of-Work Challenge (Anti-DoS / CPU Exhaustion)
@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 
-from cyclelab_bridge import (
+from kryptogram.crypto import KDFParams, generate_ed25519_keypair
+from kryptogram.cyclelab import (
     AuditTrailChain,
     CanaryTripwireManager,
     DuressVaultManager,
@@ -22,7 +23,6 @@ from cyclelab_bridge import (
     VaultMode,
     WebSecurityHeaders,
 )
-from nexa_crypto_v2 import KDFParams, generate_ed25519_keypair
 
 FAST = KDFParams(8192, 1, 1)
 
@@ -135,7 +135,7 @@ def test_duress_vault_rejects_identical_passphrases() -> None:
 
 def test_duress_unlock_attempts_both_decryptions(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tempo simile: ogni unlock esegue due KDF, sia per la passphrase reale che per quella errata."""
-    import cyclelab_bridge
+    from kryptogram import cyclelab as cyclelab_bridge
 
     vault = DuressVaultManager({"a": 1}, {"a": 2}, "real-passphrase-1", "duress-passphrase-2", kdf_params=FAST)
     calls: list[int] = []
@@ -154,21 +154,21 @@ def test_duress_unlock_attempts_both_decryptions(monkeypatch: pytest.MonkeyPatch
 
 
 def test_matassa_signed_package_requires_matching_identity() -> None:
-    from cyclelab_bridge import CycleLabNexaBridge
+    from kryptogram.cyclelab import CycleLabBridge
 
-    signer = CycleLabNexaBridge("pw-matassa", kdf_params=FAST)
+    signer = CycleLabBridge("pw-matassa", kdf_params=FAST)
     signer.generate_trading_identity()
     package = signer.export_matassa_package({"k": 1}, target_padding=1024)
 
     assert signer.load_matassa_package_to_ram(package) == {"k": 1}
-    stranger = CycleLabNexaBridge("pw-matassa", kdf_params=FAST)
+    stranger = CycleLabBridge("pw-matassa", kdf_params=FAST)
     stranger.generate_trading_identity()
     with pytest.raises(ValueError):
         stranger.load_matassa_package_to_ram(package)
     # checksum BLAKE2b-256 del JSON decifrato
     import json as _json
 
-    from nexa_crypto_v2 import hash_blake2b
+    from kryptogram.crypto import hash_blake2b
 
     checksum = hash_blake2b(_json.dumps({"k": 1}, separators=(",", ":")).encode()).hex()
     assert signer.load_matassa_package_to_ram(package, expected_checksum=checksum) == {"k": 1}

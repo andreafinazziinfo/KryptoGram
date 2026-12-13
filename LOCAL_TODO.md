@@ -3,22 +3,22 @@
 Queste verifiche non si possono eseguire nel cloud (servono VS Code, Obsidian, browser reali, Windows/macOS, GitHub).
 Spunta ogni voce solo dopo aver ottenuto il risultato atteso.
 
-## 1. Estensione VS Code (`vscode_nexa_s`)
+## 1. Estensione VS Code (`vscode-kryptogram`)
 
 Prerequisito: `pip install .` dalla radice del repo, poi `kryptogram --help` funziona.
 
-- [ ] **Installazione da cartella**: copia `vscode_nexa_s` in `~/.vscode/extensions/nexa-s` (Windows: `%USERPROFILE%\.vscode\extensions\nexa-s`), riavvia VS Code. Atteso: i comandi "NEXA-S: ..." compaiono nella Command Palette; le impostazioni `nexaS.cliPath`, `nexaS.pythonPath`, `nexaS.profile` sono visibili in Settings.
+- [ ] **Installazione da cartella**: copia `vscode-kryptogram` in `~/.vscode/extensions/kryptogram` (Windows: `%USERPROFILE%\.vscode\extensions\kryptogram`), riavvia VS Code. Atteso: i comandi "KryptoGram: ..." compaiono nella Command Palette; le impostazioni `kryptogram.cliPath`, `kryptogram.pythonPath`, `kryptogram.profile` sono visibili in Settings.
 - [ ] **Cifra/decifra selezione**: apri un file di testo, seleziona una frase, `Ctrl+Alt+E`, inserisci passphrase. Atteso: la selezione diventa una stringa Base64url (inizia con il prefisso NXS3 in base64); poi selezionala, esegui "Decifra Busta Selezionata" con la stessa passphrase: torna il testo originale. Con passphrase errata: errore, testo invariato.
-- [ ] **File temporanei spariti**: durante e dopo l'operazione controlla `ls /tmp/nexa-s-*` (Windows: `dir %TEMP%\nexa-s-*`). Atteso: nessuna cartella residua dopo l'operazione, anche dopo un errore (prova con passphrase errata). Nessun file `.nexa_tmp_*` nel workspace.
-- [ ] **Workspace non attendibile**: apri una cartella nuova in modalità Restricted, contenente un file `nexa_cli_v2.py` che scrive `PWNED.txt`. Esegui "Cifra Selezione". Atteso: lo script NON viene eseguito (nessun `PWNED.txt`); viene usata solo la CLI installata. Verifica anche che un `.vscode/settings.json` del workspace con `nexaS.cliPath` non venga rispettato (scope `machine`).
-- [ ] **CLI assente**: imposta `nexaS.cliPath` su un percorso inesistente. Atteso: errore "CLI KryptoGram non disponibile", selezione NON modificata.
+- [ ] **File temporanei spariti**: durante e dopo l'operazione controlla `ls /tmp/kryptogram-*` (Windows: `dir %TEMP%\kryptogram-*`). Atteso: nessuna cartella residua dopo l'operazione, anche dopo un errore (prova con passphrase errata). Nessun file `.kryptogram_tmp_*` nel workspace.
+- [ ] **Workspace non attendibile**: apri una cartella nuova in modalità Restricted, contenente un file `kryptogram/cli.py` che scrive `PWNED.txt`. Esegui "Cifra Selezione". Atteso: lo script NON viene eseguito (nessun `PWNED.txt`); viene usata solo la CLI installata. Verifica anche che un `.vscode/settings.json` del workspace con `kryptogram.cliPath` non venga rispettato (scope `machine`).
+- [ ] **CLI assente**: imposta `kryptogram.cliPath` su un percorso inesistente. Atteso: errore "CLI KryptoGram non disponibile", selezione NON modificata.
 - [ ] **Traslittera**: comando esplicito. Atteso: testo trasformato + avviso "offuscamento visivo, non cifratura".
 
-## 2. Plugin Obsidian (`obsidian_nexa_s`)
+## 2. Plugin Obsidian (`obsidian-kryptogram`)
 
-- [ ] Copia `obsidian_nexa_s` in `<vault>/.obsidian/plugins/nexa-s-vault/`, abilita il plugin in Impostazioni > Plugin della community. Atteso: caricamento senza errori nella console (`Ctrl+Shift+I`).
-- [ ] Nota con blocco ```` ```nexa ```` : viene mostrato con badge "offuscamento visivo, non cifratura".
-- [ ] Nota con blocco ```` ```nexa-encrypted ```` contenente una busta prodotta da `kryptogram encrypt`: viene mostrata la busta, il testo di aiuto e il pulsante "Copia busta" copia negli appunti. Atteso: nessuna dicitura "sbloccato"/"decifrato"; il plugin non decifra.
+- [ ] Copia `obsidian-kryptogram` in `<vault>/.obsidian/plugins/kryptogram/`, abilita il plugin in Impostazioni > Plugin della community. Atteso: caricamento senza errori nella console (`Ctrl+Shift+I`).
+- [ ] Nota con blocco ```` ```kryptogram ```` (e, per compatibilità, ```` ```nexa ````): viene mostrato con badge "offuscamento visivo, non cifratura".
+- [ ] Nota con blocco ```` ```kryptogram-encrypted ```` contenente una busta prodotta da `kryptogram encrypt`: viene mostrata la busta, il testo di aiuto e il pulsante "Copia busta" copia negli appunti. Atteso: nessuna dicitura "sbloccato"/"decifrato"; il plugin non decifra.
 - [ ] Prova anche su Obsidian mobile (`isDesktopOnly: false`): il clipboard API deve funzionare o mostrare l'avviso.
 
 ## 3. Web Terminal (browser e mobile)
@@ -36,9 +36,9 @@ Prerequisito: checkout di questo branch (contiene `web/` con le librerie già ve
 - [ ] **Firma nel browser**: genera una chiave, cifra firmando, incolla la chiave pubblica come firmatario atteso e decifra. Atteso: badge verde con fingerprint; con una chiave diversa, errore. Senza firmatario atteso: badge ambra "firmatario NON verificato".
 - [ ] **Blocco UI**: Argon2id gira sul thread principale; con profilo `desktop` la pagina si blocca qualche secondo. Valutare se spostarlo in un Web Worker.
 
-## 4. GUI Tkinter (`gui_nexa.py`)
+## 4. GUI Tkinter (`kryptogram/gui.py`)
 
-- [ ] **Windows** e **macOS**: `nexa-gui` (o `python gui_nexa.py`). Cifra e decifra un file. Atteso: finestra apre, nessuna passphrase visibile nei log/argv (`ps`/Task Manager), errore mostrato in caso di passphrase errata.
+- [ ] **Windows** e **macOS**: `kryptogram-gui` (o `python -m kryptogram.gui`). Cifra e decifra un file. Atteso: finestra apre, nessuna passphrase visibile nei log/argv (`ps`/Task Manager), errore mostrato in caso di passphrase errata.
 - [ ] Su Linux senza Tk (`ModuleNotFoundError: tkinter`): messaggio chiaro, non un traceback incomprensibile.
 
 ## 5. MemoryLock (mlock / VirtualLock)
@@ -54,7 +54,7 @@ Prerequisito: checkout di questo branch (contiene `web/` con le librerie già ve
 ## 7. Migrazione dati e segreti
 
 - [ ] **Ri-cifrare i vecchi file** NXS2 e quelli creati dal vecchio Web Terminal:
-  `kryptogram decrypt --in vecchio.nexa --out tmp.txt` poi `kryptogram encrypt --in tmp.txt --out nuovo.nxs3`; verifica con una decifratura; elimina in modo sicuro `tmp.txt` e i vecchi file (`shred -u` su Linux; su SSD/cloud la cancellazione sicura non è garantita). Le buste del vecchio Web Terminal (AES-GCM/PBKDF2) non sono leggibili dalla CLI: decifrale con la vecchia versione web prima di rimuoverla.
+  `kryptogram decrypt --in vecchio.enc --out tmp.txt` poi `kryptogram encrypt --in tmp.txt --out nuovo.nxs3`; verifica con una decifratura; elimina in modo sicuro `tmp.txt` e i vecchi file (`shred -u` su Linux; su SSD/cloud la cancellazione sicura non è garantita). Le buste del vecchio Web Terminal (AES-GCM/PBKDF2) non sono leggibili dalla CLI: decifrale con la vecchia versione web prima di rimuoverla.
 - [ ] **Ruota i segreti**: se nel `.env` reale o nello storico git sono mai comparsi valori veri (passphrase CycleLab, chiavi OmniRoute/API, pepper), considerali compromessi e sostituiscili. Controlla anche `git log -p -- .env*`.
 - [ ] Ricifra con passphrase nuove i dati protetti con quelle passphrase.
 

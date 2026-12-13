@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """KryptoGram - cifratura a passphrase NXS3 e conlang fonetico a glifi.
 (dal greco: Kryptos = Nascosto, Gramma = Scrittura)
 
@@ -11,8 +10,15 @@ Entrypoint del pacchetto:
 
 from __future__ import annotations
 
-from nexa_cli_v2 import main
-from nexa_crypto_v2 import (
+from .alphabet import (
+    DYNAMIC_GLYPH_POOL,
+    derive_dynamic_alphabet,
+    glyphs_to_italian,
+    italian_to_glyphs,
+    validate_glyphs,
+)
+from .cli import main
+from .crypto import (
     ARGON2_AVAILABLE,
     BLAKE3_AVAILABLE,
     MAGIC_NXS2,
@@ -41,7 +47,7 @@ from nexa_crypto_v2 import (
     unpack_nxs2_envelope,
     verify_signature,
 )
-from nexa_fido2 import (
+from .fido2 import (
     DEFAULT_RP_ID,
     Credential,
     CredentialStore,
@@ -54,18 +60,11 @@ from nexa_fido2 import (
     PrfProvider,
     YubikeyPrfProvider,
 )
-from nexa_lib import (
-    DYNAMIC_GLYPH_POOL,
-    derive_dynamic_alphabet,
-    italian_to_nexa,
-    nexa_to_italian,
-    validate_nexa,
-)
 
 __all__ = [
-    "italian_to_nexa",
-    "nexa_to_italian",
-    "validate_nexa",
+    "italian_to_glyphs",
+    "glyphs_to_italian",
+    "validate_glyphs",
     "derive_dynamic_alphabet",
     "DYNAMIC_GLYPH_POOL",
     "KDFProfile",
@@ -109,5 +108,9 @@ __all__ = [
     "main",
 ]
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+
+def __getattr__(name: str) -> object:
+    """Nomi pubblici rinominati (vecchi alias deprecati, rimossi nella 1.3)."""
+    from ._deprecated import resolve_deprecated
+
+    return resolve_deprecated(name)

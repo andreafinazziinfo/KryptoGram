@@ -1,0 +1,9 @@
+{
+  "id": "kryptogram",
+  "name": "KryptoGram",
+  "version": "2.2.0",
+  "minAppVersion": "0.15.0",
+  "description": "Visualizza blocchi di glifi fonetici KryptoGram (offuscamento visivo) e buste NXS3 in nota. Non esegue crittografia: cifra/decifra con la CLI kryptogram.",
+  "author": "Andrea Finazzi",
+  "isDesktopOnly": false
+}

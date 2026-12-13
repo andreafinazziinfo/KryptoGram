@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from nexa_crypto_v2 import (
+from kryptogram.crypto import (
     AuthenticationError,
     KDFProfile,
     decrypt_xchacha20,
@@ -90,7 +90,7 @@ def test_hash_blake2b_is_deterministic_256bit() -> None:
 
 
 def test_ed25519_from_seed_is_deterministic() -> None:
-    from nexa_crypto_v2 import ed25519_keypair_from_seed, sign_detached, verify_detached
+    from kryptogram.crypto import ed25519_keypair_from_seed, sign_detached, verify_detached
 
     seed = bytes(range(32))
     pk, sk = ed25519_keypair_from_seed(seed)
@@ -102,7 +102,7 @@ def test_ed25519_from_seed_is_deterministic() -> None:
 
 
 def test_no_argon2_means_error_not_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    import nexa_crypto_v2 as nc
+    from kryptogram import crypto as nc
 
     monkeypatch.setattr(nc, "ARGON2_AVAILABLE", False)
     with pytest.raises(RuntimeError, match="argon2"):
@@ -112,7 +112,7 @@ def test_no_argon2_means_error_not_fallback(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_no_nacl_means_error_not_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    import nexa_crypto_v2 as nc
+    from kryptogram import crypto as nc
 
     monkeypatch.setattr(nc, "NACL_AVAILABLE", False)
     with pytest.raises(RuntimeError, match="PyNaCl"):

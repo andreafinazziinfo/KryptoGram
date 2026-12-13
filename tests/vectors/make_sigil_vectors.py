@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Genera (o verifica con --check) tests/vectors/sigil_vectors.json.
 
-Corpus di conformita' CONGELATO per kryptogram_glyphs: Sigillo KryptoGram (randomart, nome, impronta)
+Corpus di conformita' CONGELATO per kryptogram.glyphs: Sigillo KryptoGram (randomart, nome, impronta)
 e armatura kg32 (righe ASCII e a glifi). Una seconda implementazione (es. Web) deve riprodurlo bit a bit.
 Formato e algoritmi: docs/spec-kg32.md. Cambiare l'output significa cambiare il formato: serve una nuova versione.
 """
@@ -18,7 +18,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-import kryptogram_glyphs as kg  # noqa: E402
+from kryptogram import glyphs as kg  # noqa: E402
 
 VECTORS_PATH = Path(__file__).resolve().parent / "sigil_vectors.json"
 
@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"MANCA {VECTORS_PATH}", file=sys.stderr)
             return 1
         if VECTORS_PATH.read_text(encoding="utf-8") != text:
-            print(f"DIVERSO: {VECTORS_PATH} non coincide con l'output attuale di kryptogram_glyphs", file=sys.stderr)
+            print(f"DIVERSO: {VECTORS_PATH} non coincide con l'output attuale di kryptogram.glyphs", file=sys.stderr)
             return 1
         print(f"OK: {VECTORS_PATH.name} coincide")
         return 0

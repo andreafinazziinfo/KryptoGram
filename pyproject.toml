@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kryptogram"
-version = "1.1.0"
+version = "1.2.0.dev0"
 description = "KryptoGram: cifratura simmetrica a passphrase (NXS3: XChaCha20-Poly1305 + Argon2id, firme Ed25519 opzionali) e conlang fonetico a glifi come notazione visiva"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -42,12 +42,13 @@ dev = [
 ]
 
 [project.scripts]
-kryptogram = "kryptogram:main"
-nexa-gui = "gui_nexa:main"
+kryptogram = "kryptogram.cli:main"
+kryptogram-gui = "kryptogram.gui:main"
 
 [tool.setuptools]
+packages = ["kryptogram"]
+# Shim di compatibilita' (vecchi nomi dei moduli), rimossi nella 1.3.
 py-modules = [
-    "kryptogram",
     "nexa_lib",
     "nexa_crypto_v2",
     "nexa_cli_v2",
@@ -60,8 +61,8 @@ py-modules = [
     "kryptogram_pq",
 ]
 
-[tool.setuptools.data-files]
-"share/kryptogram" = ["kryptogram_wordlist.txt"]
+[tool.setuptools.package-data]
+kryptogram = ["data/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
