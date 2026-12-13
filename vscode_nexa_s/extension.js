@@ -130,7 +130,8 @@ function resolveCli() {
 }
 
 /**
- * Esegue la CLI senza shell. La passphrase e' scritta su stdin.
+ * Esegue la CLI senza shell. La passphrase e' scritta su stdin con l'opzione esplicita --passphrase-stdin
+ * (mai in argv ne' in variabili d'ambiente).
  * Risolve con {code, stdout, stderr}; rifiuta con {missing:true} se il binario non esiste.
  */
 function runCli(args, passphrase) {
@@ -138,7 +139,7 @@ function runCli(args, passphrase) {
   return new Promise((resolve, reject) => {
     let proc;
     try {
-      proc = spawn(command, [...prefixArgs, ...args], {
+      proc = spawn(command, [...prefixArgs, ...args, '--passphrase-stdin'], {
         shell: false,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],

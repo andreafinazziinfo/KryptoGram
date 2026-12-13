@@ -2,7 +2,7 @@
 """KryptoGram v1.1 - runner CI locale.
 
 Stage: (1) pytest, (2) self-test crittografico, (3) self-test fonetico, (4) roundtrip CLI NXS3,
-(5) firma Ed25519 (verifica corretta, chiave errata, busta alterata).
+(5) firma Ed25519 (verifica corretta, chiave errata, busta alterata), (6) scan/passgen e rifiuto di stdin senza flag.
 Non sostituisce la CI su GitHub: e' una comodita' per eseguire i controlli in locale.
 """
 
@@ -31,7 +31,9 @@ def run(cmd: list[str], stdin: str | None = None) -> subprocess.CompletedProcess
 
 
 def cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return run([sys.executable, str(ROOT / "nexa_cli_v2.py"), *args], stdin=stdin)
+    """Esegue la CLI; se si passa stdin il segreto va dichiarato con l'opzione esplicita --passphrase-stdin."""
+    extra = ["--passphrase-stdin"] if stdin is not None else []
+    return run([sys.executable, str(ROOT / "nexa_cli_v2.py"), *args, *extra], stdin=stdin)
 
 
 def stage_cli_roundtrip() -> str | None:
@@ -87,6 +89,27 @@ def stage_signature() -> str | None:
     return None
 
 
+def stage_tools() -> str | None:
+    """scan classifica una busta NXS3 e passgen produce 7 parole dalla lista fissa; senza flag stdin e' rifiutato."""
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        (t / "m.txt").write_text("scan", encoding="utf-8")
+        if cli("encrypt", "--in", str(t / "m.txt"), "--out", str(t / "m.nxs3"), "--profile", "mobile",
+               stdin=f"{PASSPHRASE}\n").returncode != 0:
+            return "encrypt fallito"
+        p = cli("scan", str(t), "--json")
+        if p.returncode != 0 or '"kind": "NXS3"' not in p.stdout or '"risk": "ok"' not in p.stdout:
+            return f"scan inatteso: {p.stdout} {p.stderr}"
+        bare = run([sys.executable, str(ROOT / "nexa_cli_v2.py"), "decrypt", "--in", str(t / "m.nxs3"),
+                    "--out", str(t / "o.txt")], stdin=f"{PASSPHRASE}\n")
+        if bare.returncode == 0 or "--passphrase-stdin" not in bare.stderr:
+            return "stdin non interattivo senza --passphrase-stdin non rifiutato"
+    p = cli("passgen")
+    if p.returncode != 0 or len(p.stdout.split()) != 7 or "91 bit" not in p.stderr:
+        return f"passgen inatteso: {p.stdout} {p.stderr}"
+    return None
+
+
 def run_stage(name: str, action: Callable[[], str | None]) -> bool:
     print(f"\n[CI STAGE] {name} ...")
     start = time.perf_counter()
@@ -123,6 +146,7 @@ def main() -> None:
         ("3. Self-test motore fonetico", command_stage([sys.executable, "nexa_lib.py"])),
         ("4. Roundtrip CLI NXS3 + passphrase errata", stage_cli_roundtrip),
         ("5. Firma Ed25519 (keygen/sign/verify)", stage_signature),
+        ("6. scan / passgen / segreti solo con --passphrase-stdin", stage_tools),
     ]
     results = [run_stage(name, action) for name, action in stages]
 

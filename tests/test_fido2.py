@@ -714,6 +714,8 @@ def run(
     }
     full_env.pop("KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT", None)
     full_env.update(env or {})
+    if stdin is not None and args and args[0] in ("encrypt", "decrypt", "migrate"):
+        args = (*args, "--passphrase-stdin")
     return subprocess.run([sys.executable, CLI, *args], input=stdin, capture_output=True, text=True,
                           encoding="utf-8", env=full_env, cwd=ROOT, check=False)
 

@@ -1,0 +1,671 @@
+{
+  "format": "kryptogram-sigil-vectors",
+  "version": 1,
+  "sigil_context_hex": "4b525950544f4752414d2d534947494c2d763100",
+  "glyph_table": "⊕∿⊙∪⌁∆ƒ⅁⊥⌯⋔⋒⌐⌿≈↑⊞◊⋐≥⇒∴∞⋈∮⌂⌘∂∑∃∝∅",
+  "charset": "qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+  "glyph_ramp": " ·∙◦•○◌◎◉●░▒▓█▦",
+  "ascii_ramp": " .o+=*BOX@%&#/^",
+  "syllables": [
+    "ba",
+    "be",
+    "bi",
+    "bo",
+    "cha",
+    "che",
+    "chi",
+    "cho",
+    "da",
+    "de",
+    "di",
+    "do",
+    "fa",
+    "fe",
+    "fi",
+    "fo",
+    "ga",
+    "ge",
+    "gi",
+    "go",
+    "ka",
+    "ke",
+    "ki",
+    "ko",
+    "la",
+    "le",
+    "li",
+    "lo",
+    "ma",
+    "me",
+    "mi",
+    "mo",
+    "na",
+    "ne",
+    "ni",
+    "no",
+    "pa",
+    "pe",
+    "pi",
+    "po",
+    "ra",
+    "re",
+    "ri",
+    "ro",
+    "sa",
+    "se",
+    "si",
+    "so",
+    "sha",
+    "she",
+    "shi",
+    "sho",
+    "ta",
+    "te",
+    "ti",
+    "to",
+    "va",
+    "ve",
+    "vi",
+    "vo",
+    "za",
+    "ze",
+    "zi",
+    "zo"
+  ],
+  "sigil": [
+    {
+      "name": "zeros",
+      "key_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "digest_hex": "c017518565ca36c3742bb9712eb9f00a1a341fa8b89796ad9de5b299fb7f728e",
+      "pronounceable": "sha-be-me-ge",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|        ooo+=    |",
+        "|     .   =.= .   |",
+        "|      o . @ o    |",
+        "|     . o . X     |",
+        "|    + . S + .    |",
+        "| . o o . o o     |",
+        "|. .+. +   o      |",
+        "| .=.oO ..oo      |",
+        "|.o..O=o.E=.      |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|        ∙∙∙◦•    |",
+        "|     ·   •·• ·   |",
+        "|      ∙ · ● ∙    |",
+        "|     · ∙ · ◉     |",
+        "|    ◦ · ⌖ ◦ ·    |",
+        "| · ∙ ∙ · ∙ ∙     |",
+        "|· ·◦· ◦   ∙      |",
+        "| ·•·∙◎ ··∙∙      |",
+        "|·∙··◎•∙·✶•·      |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "cqt4 rpt9 egmv xapt h9cj aw0s pgdr g8ag hzte dtva ukef n7ml w28q",
+      "fingerprint_string": "kgfp1cqt4rpt9egmvxapth9cjaw0spgdrg8aghztedtvaukefn7mlw28q7s27ac"
+    },
+    {
+      "name": "ones",
+      "key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "digest_hex": "ce62e6a42ac0938b481f86051701ce2104a3fcfb4dc33e65bf1058c9db0bdec8",
+      "pronounceable": "sho-pi-do-pi",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|*+.oo            |",
+        "|*o..    . .      |",
+        "|.+o      +       |",
+        "|  ..    o o      |",
+        "|. +.   .S+ .     |",
+        "|.* o. .ooo= .    |",
+        "|= =.. =+=E.o     |",
+        "|+. ..*+o. ..     |",
+        "| ......o.  ..    |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|○◦·∙∙            |",
+        "|○∙··    · ·      |",
+        "|·◦∙      ◦       |",
+        "|  ··    ∙ ∙      |",
+        "|· ◦·   ·⌖◦ ·     |",
+        "|·○ ∙· ·∙∙∙• ·    |",
+        "|• •·· •◦•✶·∙     |",
+        "|◦· ··○◦∙· ··     |",
+        "| ······∙·  ··    |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "ee3w dfp2 czfc kjql scz3 wqww yyz2 8l8m fhpn uedl zpvv nkct mmyq",
+      "fingerprint_string": "kgfp1ee3wdfp2czfckjqlscz3wqwwyyz28l8mfhpnuedlzpvvnkctmmyqedulcl"
+    },
+    {
+      "name": "counting",
+      "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "digest_hex": "98b5337048521c3cea819561d1ff65ff2257f53c9883b9f089399f6504aebdaa",
+      "pronounceable": "pi-do-ka-sho",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|    =O+.         |",
+        "|   .oo=.         |",
+        "|   o .ooo  .     |",
+        "|  . o  *... +   .|",
+        "|   . .o S. +ooo.o|",
+        "|    .    ++o.+..+|",
+        "|         .=.oo.o.|",
+        "|         + +* o .|",
+        "|       E..++ o . |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|    •◎◦·         |",
+        "|   ·∙∙•·         |",
+        "|   ∙ ·∙∙∙  ·     |",
+        "|  · ∙  ○··· ◦   ·|",
+        "|   · ·∙ ⌖· ◦∙∙∙·∙|",
+        "|    ·    ◦◦∙·◦··◦|",
+        "|         ·•·∙∙·∙·|",
+        "|         ◦ ◦○ ∙ ·|",
+        "|       ✶··◦◦ ∙ · |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "nz6n xuzg 2gwr e65p j4sa rlm9 lu39 0afu nzpm nuyf 8x0k 2p9w hk4q",
+      "fingerprint_string": "kgfp1nz6nxuzg2gwre65pj4sarlm9lu390afunzpmnuyf8x0k2p9whk4q2yyx7l"
+    },
+    {
+      "name": "short-key",
+      "key_hex": "616263",
+      "digest_hex": "ac8cadd30dbb7e295385928ce5c5371c1c3bcde3bcc712652fc3005abdcf1bf3",
+      "pronounceable": "ro-da-shi-se",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|       . o=+     |",
+        "|      . oo==.    |",
+        "|     = o.oo.=.o  |",
+        "|    . =.. .+.* . |",
+        "|       .S.  +o+ .|",
+        "|     +...    +=o |",
+        "|    ..+= .  o o= |",
+        "|    ..= +    o. E|",
+        "|    .oo=         |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|       · ∙•◦     |",
+        "|      · ∙∙••·    |",
+        "|     • ∙·∙∙·•·∙  |",
+        "|    · •·· ·◦·○ · |",
+        "|       ·⌖·  ◦∙◦ ·|",
+        "|     ◦···    ◦•∙ |",
+        "|    ··◦• ·  ∙ ∙• |",
+        "|    ··• ◦    ∙· ✶|",
+        "|    ·∙∙•         |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "4jx2 m5cd hdlz j5u9 j2xw t3fh rswr hn0r hnr3 yef0 cvq9 40w0 r0es",
+      "fingerprint_string": "kgfp14jx2m5cdhdlzj5u9j2xwt3fhrswrhn0rhnr3yef0cvq940w0r0es4xx28y"
+    },
+    {
+      "name": "sha256-0",
+      "key_hex": "d700e52efab9a7bf2c1181ea9a0f378c08f5120188487c81657e0fc9f26e2faf",
+      "digest_hex": "e6ee6810da0dc88aa81cd53584458e81ca678571fc373dc61fbc177e3eda84e0",
+      "pronounceable": "ve-si-ve-ra",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|   .=o=+         |",
+        "|   o.++o         |",
+        "|....o.o.. o .    |",
+        "| oo+o. . o = o . |",
+        "|o.+o +  S o.o + .|",
+        "|+.. o .o  . .o.o.|",
+        "|o .  .  .  E ..o.|",
+        "|..    .o      o..|",
+        "|     ...o    ....|",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|   ·•∙•◦         |",
+        "|   ∙·◦◦∙         |",
+        "|····∙·∙·· ∙ ·    |",
+        "| ∙∙◦∙· · ∙ • ∙ · |",
+        "|∙·◦∙ ◦  ⌖ ∙·∙ ◦ ·|",
+        "|◦·· ∙ ·∙  · ·∙·∙·|",
+        "|∙ ·  ·  ·  ✶ ··∙·|",
+        "|··    ·∙      ∙··|",
+        "|     ···∙    ····|",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "umhx syx6 phyg 42qu 656c g3vw s89x 0pt3 lsmn m3sl hsth u0k6 snsq",
+      "fingerprint_string": "kgfp1umhxsyx6phyg42qu656cg3vws89x0pt3lsmnm3slhsthu0k6snsq6tsa2y"
+    },
+    {
+      "name": "sha256-1",
+      "key_hex": "1274583fc9041a0d7418486eb4bbb20f9b12d1f4e90d7285b7ee618a52372ffa",
+      "digest_hex": "38d1c0181b8df64fdf6523c461bdc221053cda2a4953dc3d0c496ef14eb18321",
+      "pronounceable": "fi-fe-cho-ba",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|    o*..E+*O=o   |",
+        "|    +ooooo**Bo.  |",
+        "|   ......o+==o . |",
+        "|      +oo..o+.=  |",
+        "|     .o=So ..= . |",
+        "|      o.o . .    |",
+        "|       .         |",
+        "|                 |",
+        "|                 |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|    ∙○··✶◦○◎•∙   |",
+        "|    ◦∙∙∙∙∙○○◌∙·  |",
+        "|   ······∙◦••∙ · |",
+        "|      ◦∙∙··∙◦·•  |",
+        "|     ·∙•⌖∙ ··• · |",
+        "|      ∙·∙ · ·    |",
+        "|       ·         |",
+        "|                 |",
+        "|                 |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "8rgu qxqm 3hmy lhm9 y0zx r0wz yyzn ek32 f9fa c0gv f9h0 zn43 svss",
+      "fingerprint_string": "kgfp18rguqxqm3hmylhm9y0zxr0wzyyznek32f9fac0gvf9h0zn43svssppl85p"
+    },
+    {
+      "name": "sha256-2",
+      "key_hex": "3b31b909413d53bb0c0ad4555f808b17c85bc1902dd1f45d66ac08118a3fe44c",
+      "digest_hex": "8e19cd6d4c5444a52bda18c0cf4dccea122ff7c24ea8195889fae57bd5184ea2",
+      "pronounceable": "no-ne-po-fe",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|          .++..  |",
+        "|     .   +   .   |",
+        "|      o   = .    |",
+        "|   . ..*oB   .   |",
+        "|  . o.o+S+* .    |",
+        "| . oE  X+*..     |",
+        "|. . o *oO .      |",
+        "| . o +.=o.       |",
+        "|  . =o ....      |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|          ·◦◦··  |",
+        "|     ·   ◦   ·   |",
+        "|      ∙   • ·    |",
+        "|   · ··○∙◌   ·   |",
+        "|  · ∙·∙◦⌖◦○ ·    |",
+        "| · ∙✶  ◉◦○··     |",
+        "|· · ∙ ○∙◎ ·      |",
+        "| · ∙ ◦·•∙·       |",
+        "|  · •∙ ····      |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "3cvu 6m2v 23z2 2276 rrqv 7nwv agfz la7z f65p jkyf ltjh h4gc f63q",
+      "fingerprint_string": "kgfp13cvu6m2v23z22276rrqv7nwvagfzla7zf65pjkyfltjhh4gcf63q3myy8c"
+    },
+    {
+      "name": "sha256-3",
+      "key_hex": "ea84e169b59e7a18f41ba73b51e39a98ab6d85d533ec6b1b143f9ad06b7b7be5",
+      "digest_hex": "4f902cab9fecf04b2e8595055b672c78772b252767123e257441fae339b16c07",
+      "pronounceable": "go-ve-ba-sa",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|      .o.o*o=.   |",
+        "|      .++=*=*    |",
+        "|      o++o+X .   |",
+        "|      oo ..o.    |",
+        "|     o. S ..E    |",
+        "|    ...  o o *   |",
+        "|    o..   . B .  |",
+        "|    .B .   . o   |",
+        "|     oO.         |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|      ·∙·∙○∙•·   |",
+        "|      ·◦◦•○•○    |",
+        "|      ∙◦◦∙◦◉ ·   |",
+        "|      ∙∙ ··∙·    |",
+        "|     ∙· ⌖ ··✶    |",
+        "|    ···  ∙ ∙ ○   |",
+        "|    ∙··   · ◌ ·  |",
+        "|    ·◌ ·   · ∙   |",
+        "|     ∙◎·         |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "f7gz e2ul ancy kt59 j5z4 keev 0pmj kff8 vufr uft5 g8aw xwd3 dsrs",
+      "fingerprint_string": "kgfp1f7gze2ulancykt59j5z4keev0pmjkff8vufruft5g8awxwd3dsrs4rhz7d"
+    },
+    {
+      "name": "sha256-4",
+      "key_hex": "e608cd2df3bc981266a62ccdc38495649bfe581e9d3a6f4cb19b02313d0635aa",
+      "digest_hex": "e8c471d5eecbd243168878af293aa1406b7c3ee98aedddaae18d82fc53685fa5",
+      "pronounceable": "vi-fa-ge-she",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|          ..     |",
+        "|         .  .    |",
+        "|      .... o     |",
+        "| .   ..+o.. o    |",
+        "|o . . +.S. . .   |",
+        "|.+ +.+ E  . +    |",
+        "|+.=.+.o  o = .   |",
+        "|++.X.o. o . =    |",
+        "|.+X+B+..   . .   |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|          ··     |",
+        "|         ·  ·    |",
+        "|      ···· ∙     |",
+        "| ·   ··◦∙·· ∙    |",
+        "|∙ · · ◦·⌖· · ·   |",
+        "|·◦ ◦·◦ ✶  · ◦    |",
+        "|◦·•·◦·∙  ∙ • ·   |",
+        "|◦◦·◉·∙· ∙ · •    |",
+        "|·◦◉◦◌◦··   · ·   |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "arz8 r40w e0fy x95g 0zhj jw4p gp4h c0hf 3tka m2hp 3kp0 c5mg t7js",
+      "fingerprint_string": "kgfp1arz8r40we0fyx95g0zhjjw4pgp4hc0hf3tkam2hp3kp0c5mgt7jsl63pmg"
+    },
+    {
+      "name": "sha256-5",
+      "key_hex": "7e96a7b71ed3e69da04319f984742e8542ef12d30bb03b3cf25b5710f5b9dcd5",
+      "digest_hex": "525f6b889e9afd2c623548bffc298892a3cc32e57ecacd68b909a9cf81258f91",
+      "pronounceable": "ka-pe-ze-ro",
+      "randomart_ascii": [
+        "+--[KRYPTOGRAM]---+",
+        "|                 |",
+        "|                 |",
+        "|        .   .    |",
+        "| .    .. o o .   |",
+        "|E .  ..oS o o    |",
+        "| O.   .o+. .     |",
+        "|=ooo . +oo       |",
+        "|*+B*o ++=. .     |",
+        "|+OX*o.o..==      |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "randomart_glyph": [
+        "+--[KRYPTOGRAM]---+",
+        "|                 |",
+        "|                 |",
+        "|        ·   ·    |",
+        "| ·    ·· ∙ ∙ ·   |",
+        "|✶ ·  ··∙⌖ ∙ ∙    |",
+        "| ◎·   ·∙◦· ·     |",
+        "|•∙∙∙ · ◦∙∙       |",
+        "|○◦◌○∙ ◦◦•· ·     |",
+        "|◦◎◉○∙·∙··••      |",
+        "+--[BLAKE2b-256]--+"
+      ],
+      "fingerprint_groups": "2f0k hzy7 nt7j cc34 fzll c2vg j23u cvh9 0m9v 669e px5u lqf9 37gs",
+      "fingerprint_string": "kgfp12f0khzy7nt7jcc34fzllc2vgj23ucvh90m9v669epx5ulqf937gsm4x4ms"
+    }
+  ],
+  "armor": [
+    {
+      "name": "empty-env",
+      "kind": "env",
+      "payload_hex": "",
+      "ascii": [
+        "kgenv1of115nxxq8",
+        "kgenvsum1pet4rspxu4pm969t96cxpxw65yxcltaq"
+      ],
+      "glyph": [
+        "kgenv1of11⇒≥ƒƒ⊕⅁",
+        "kgenvsum1∿⌂⋒∴∪⊞∿ƒ∑∴∿∂∆⌘∆⋒∆⌘∮ƒ∿ƒ≈⌘⇒⌁ƒ∮∅⋒∃⊕"
+      ]
+    },
+    {
+      "name": "empty-pk",
+      "kind": "pk",
+      "payload_hex": "",
+      "ascii": [
+        "kgpk1of116phkgz",
+        "kgpksum1pet4rspxu4pm969t96cxpxw65ywe0zrz"
+      ],
+      "glyph": [
+        "kgpk1of11⌘∿⋈∞⊥⊙",
+        "kgpksum1∿⌂⋒∴∪⊞∿ƒ∑∴∿∂∆⌘∆⋒∆⌘∮ƒ∿ƒ≈⌘⇒⌁≈⌂↑⊙∪⊙"
+      ]
+    },
+    {
+      "name": "empty-share",
+      "kind": "share",
+      "payload_hex": "",
+      "ascii": [
+        "kgsh1of11yk3e4x",
+        "kgshsum1pet4rspxu4pm969t96cxpxw65y94eycf"
+      ],
+      "glyph": [
+        "kgsh1of11⌁∞◊⌂∴ƒ",
+        "kgshsum1∿⌂⋒∴∪⊞∿ƒ∑∴∿∂∆⌘∆⋒∆⌘∮ƒ∿ƒ≈⌘⇒⌁∆∴⌂⌁∮⌯"
+      ]
+    },
+    {
+      "name": "one-byte-env",
+      "kind": "env",
+      "payload_hex": "00",
+      "ascii": [
+        "kgenv1of11qqnxfw3a",
+        "kgenvsum1qvts5tn4j7mm0c7cfsznj8gnngnndt8h"
+      ],
+      "glyph": [
+        "kgenv1of11⊕⊕≥ƒ⌯≈◊∃",
+        "kgenvsum1⊕⌐⋒⊞⇒⋒≥∴⋐∝∂∂↑∮∝∮⌯⊞⊙≥⋐⅁⊥≥≥⊥≥≥⌿⋒⅁⋈"
+      ]
+    },
+    {
+      "name": "one-byte-pk",
+      "kind": "pk",
+      "payload_hex": "00",
+      "ascii": [
+        "kgpk1of11qqvsq3ww",
+        "kgpksum1qvts5tn4j7mm0c7cfsznj8gnngmjaze4"
+      ],
+      "glyph": [
+        "kgpk1of11⊕⊕⌐⊞⊕◊≈≈",
+        "kgpksum1⊕⌐⋒⊞⇒⋒≥∴⋐∝∂∂↑∮∝∮⌯⊞⊙≥⋐⅁⊥≥≥⊥∂⋐∃⊙⌂∴"
+      ]
+    },
+    {
+      "name": "one-byte-share",
+      "kind": "share",
+      "payload_hex": "00",
+      "ascii": [
+        "kgsh1of11qqssvzhw",
+        "kgshsum1qvts5tn4j7mm0c7cfsznj8gnngs7tyz7"
+      ],
+      "glyph": [
+        "kgsh1of11⊕⊕⊞⊞⌐⊙⋈≈",
+        "kgshsum1⊕⌐⋒⊞⇒⋒≥∴⋐∝∂∂↑∮∝∮⌯⊞⊙≥⋐⅁⊥≥≥⊥⊞∝⋒⌁⊙∝"
+      ]
+    },
+    {
+      "name": "hello-env",
+      "kind": "env",
+      "payload_hex": "68656c6c6f20776f726c64",
+      "ascii": [
+        "kgenv1of11dpjkcmr0ypmk7unvvskyl0jv",
+        "kgenvsum1y4kg8v5hz9xjqxesz70n7rhsegleltz6"
+      ],
+      "glyph": [
+        "kgenv1of11⌿∿⋐∞∮∂∪↑⌁∿∂∞∝∑≥⌐⌐⊞∞⌁∅↑⋐⌐",
+        "kgenvsum1⌁∴∞⊥⅁⌐⇒⋈⊙∆ƒ⋐⊕ƒ⌂⊞⊙∝↑≥∝∪⋈⊞⌂⊥∅⌂∅⋒⊙⌘"
+      ]
+    },
+    {
+      "name": "hello-pk",
+      "kind": "pk",
+      "payload_hex": "68656c6c6f20776f726c64",
+      "ascii": [
+        "kgpk1of11dpjkcmr0ypmk7unvvs93ux2g",
+        "kgpksum1y4kg8v5hz9xjqxesz70n7rhseghc0zuc"
+      ],
+      "glyph": [
+        "kgpk1of11⌿∿⋐∞∮∂∪↑⌁∿∂∞∝∑≥⌐⌐⊞∆◊∑ƒ⋔⊥",
+        "kgpksum1⌁∴∞⊥⅁⌐⇒⋈⊙∆ƒ⋐⊕ƒ⌂⊞⊙∝↑≥∝∪⋈⊞⌂⊥⋈∮↑⊙∑∮"
+      ]
+    },
+    {
+      "name": "hello-share",
+      "kind": "share",
+      "payload_hex": "68656c6c6f20776f726c64",
+      "ascii": [
+        "kgsh1of11dpjkcmr0ypmk7unvvsclv6s9",
+        "kgshsum1y4kg8v5hz9xjqxesz70n7rhsegu5ey8n"
+      ],
+      "glyph": [
+        "kgsh1of11⌿∿⋐∞∮∂∪↑⌁∿∂∞∝∑≥⌐⌐⊞∮∅⌐⌘⊞∆",
+        "kgshsum1⌁∴∞⊥⅁⌐⇒⋈⊙∆ƒ⋐⊕ƒ⌂⊞⊙∝↑≥∝∪⋈⊞⌂⊥∑⇒⌂⌁⅁≥"
+      ]
+    },
+    {
+      "name": "exact-line-env",
+      "kind": "env",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+      "ascii": [
+        "kgenv1of11qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f38yew6l2",
+        "kgenvsum1wz3sst0uwkptn5jjjwdywsecmvt5hxm7"
+      ],
+      "glyph": [
+        "kgenv1of11⊕⊕⊕⊞⌁⊕∮⌁⊕⇒∪⊕≈⊙⊕⌯∿⊥∆⊞∮∪⊥≈∿∑⊥∿⊙⌁⊞≥⊙⊞⋔◊⌐∆∮∮∪⌁⌿∿∞⅁⊕∃∪∮↑⋐⊕⊥⌯⊙⌁⌐⋐⊙⋔⌯◊⅁⌁⌂≈⌘∅⋔",
+        "kgenvsum1≈⊙◊⊞⊞⋒↑∑≈∞∿⋒≥⇒⋐⋐⋐≈⌿⌁≈⊞⌂∮∂⌐⋒⇒⋈ƒ∂∝"
+      ]
+    },
+    {
+      "name": "exact-line-pk",
+      "kind": "pk",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+      "ascii": [
+        "kgpk1of11qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f38c2vrae",
+        "kgpksum1wz3sst0uwkptn5jjjwdywsecmvr4809u"
+      ],
+      "glyph": [
+        "kgpk1of11⊕⊕⊕⊞⌁⊕∮⌁⊕⇒∪⊕≈⊙⊕⌯∿⊥∆⊞∮∪⊥≈∿∑⊥∿⊙⌁⊞≥⊙⊞⋔◊⌐∆∮∮∪⌁⌿∿∞⅁⊕∃∪∮↑⋐⊕⊥⌯⊙⌁⌐⋐⊙⋔⌯◊⅁∮⋔⌐∪∃⌂",
+        "kgpksum1≈⊙◊⊞⊞⋒↑∑≈∞∿⋒≥⇒⋐⋐⋐≈⌿⌁≈⊞⌂∮∂⌐∪∴⅁↑∆∑"
+      ]
+    },
+    {
+      "name": "exact-line-share",
+      "kind": "share",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+      "ascii": [
+        "kgsh1of11qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f38hajs28",
+        "kgshsum1wz3sst0uwkptn5jjjwdywsecmvge3f7h"
+      ],
+      "glyph": [
+        "kgsh1of11⊕⊕⊕⊞⌁⊕∮⌁⊕⇒∪⊕≈⊙⊕⌯∿⊥∆⊞∮∪⊥≈∿∑⊥∿⊙⌁⊞≥⊙⊞⋔◊⌐∆∮∮∪⌁⌿∿∞⅁⊕∃∪∮↑⋐⊕⊥⌯⊙⌁⌐⋐⊙⋔⌯◊⅁⋈∃⋐⊞⋔⅁",
+        "kgshsum1≈⊙◊⊞⊞⋒↑∑≈∞∿⋒≥⇒⋐⋐⋐≈⌿⌁≈⊞⌂∮∂⌐⊥⌂◊⌯∝⋈"
+      ]
+    },
+    {
+      "name": "line-plus-one-env",
+      "kind": "env",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728",
+      "ascii": [
+        "kgenv1of21qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f384ax00m",
+        "kgenv2of219qaxyj09",
+        "kgenvsum1zzgrd5w7eejh43j8ralha5ecgcgj3stz"
+      ],
+      "glyph": [
+        "kgenv1of21⊕⊕⊕⊞⌁⊕∮⌁⊕⇒∪⊕≈⊙⊕⌯∿⊥∆⊞∮∪⊥≈∿∑⊥∿⊙⌁⊞≥⊙⊞⋔◊⌐∆∮∮∪⌁⌿∿∞⅁⊕∃∪∮↑⋐⊕⊥⌯⊙⌁⌐⋐⊙⋔⌯◊⅁∴∃ƒ↑↑∂",
+        "kgenv2of21∆⊕∃ƒ⌁⋐↑∆",
+        "kgenvsum1⊙⊙⊥∪⌿⇒≈∝⌂⌂⋐⋈∴◊⋐⅁∪∃∅⋈∃⇒⌂∮⊥∮⊥⋐◊⊞⋒⊙"
+      ]
+    },
+    {
+      "name": "line-plus-one-pk",
+      "kind": "pk",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728",
+      "ascii": [
+        "kgpk1of21qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f38fwykdg",
+        "kgpk2of219qzsddsk",
+        "kgpksum1zzgrd5w7eejh43j8ralha5ecgcqnpe4q"
+      ],
+      "glyph": [
+        "kgpk1of21⊕⊕⊕⊞⌁⊕∮⌁⊕⇒∪⊕≈⊙⊕⌯∿⊥∆⊞∮∪⊥≈∿∑⊥∿⊙⌁⊞≥⊙⊞⋔◊⌐∆∮∮∪⌁⌿∿∞⅁⊕∃∪∮↑⋐⊕⊥⌯⊙⌁⌐⋐⊙⋔⌯◊⅁⌯≈⌁∞⌿⊥",
+        "kgpk2of21∆⊕⊙⊞⌿⌿⊞∞",
+        "kgpksum1⊙⊙⊥∪⌿⇒≈∝⌂⌂⋐⋈∴◊⋐⅁∪∃∅⋈∃⇒⌂∮⊥∮⊕≥∿⌂∴⊕"
+      ]
+    },
+    {
+      "name": "line-plus-one-share",
+      "kind": "share",
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728",
+      "ascii": [
+        "kgsh1of21qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0jqgfzyvjz2f38xe696k",
+        "kgsh2of219q7sp7fk",
+        "kgshsum1zzgrd5w7eejh43j8ralha5ecgctlhlwt"
+      ],
+      "glyph": [
+        "kgsh1of21⊕⊕⊕⊞⌁⊕∮⌁⊕⇒∪⊕≈⊙⊕⌯∿⊥∆⊞∮∪⊥≈∿∑⊥∿⊙⌁⊞≥⊙⊞⋔◊⌐∆∮∮∪⌁⌿∿∞⅁⊕∃∪∮↑⋐⊕⊥⌯⊙⌁⌐⋐⊙⋔⌯◊⅁ƒ⌂⌘∆⌘∞",
+        "kgsh2of21∆⊕∝⊞∿∝⌯∞",
+        "kgshsum1⊙⊙⊥∪⌿⇒≈∝⌂⌂⋐⋈∴◊⋐⅁∪∃∅⋈∃⇒⌂∮⊥∮⋒∅⋈∅≈⋒"
+      ]
+    },
+    {
+      "name": "three-lines-env",
+      "kind": "env",
+      "payload_hex": "03c0a2bbc7acebd408740d4594a16f622d189bdbbd9d51ae6fadb60568807cb9e264393fd40dc2930e647cc5498c656e9c0a6bec562e40e6a3873f16c10bc8df000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031",
+      "ascii": [
+        "kgenv1of31q0q29w784n4agzr5p4zefgt0vgk33x7mhkw4rtn04kmq26yq0ju7yepe8l2qms5nwzkwqg",
+        "kgenv2of31pej8e32f33jka8q2d0k9vtjqu63cw0ckcy9u3hcqqypqxpq9qcrsszg2pvxq6rs0d0uerl",
+        "kgenv3of31zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvgksuyad",
+        "kgenvsum1skrss77hfrr88p3suf7kye8wnuxdzp2u"
+      ],
+      "glyph": [
+        "kgenv1of31⊕↑⊕⋔∆≈∝⅁∴≥∴∃⊥⊙∪⇒∿∴⊙⌂⌯⊥⋒↑⌐⊥∞◊◊ƒ∝∂⋈∞≈∴∪⋒≥↑∴∞∂⊕⋔⌘⌁⊕↑⋐∑∝⌁⌂∿⌂⅁∅⋔⊕∂⊞⇒≥≈⊙∞≈⊕⊥",
+        "kgenv2of31∿⌂⋐⅁⌂◊⋔⌯◊◊⋐∞∃⅁⊕⋔⌿↑∞∆⌐⋒⋐⊕∑⌘◊∮≈↑∮∞∮⌁∆∑◊⋈∮⊕⊕⌁∿⊕ƒ∿⊕∆⊕∮∪⊞⊞⊙⊥⋔∿⌐ƒ⊕⌘∪⊞↑⌿↑∑⌂∪∅",
+        "kgenv3of31⊙⊕⊥◊⌁⌁∮⇒⊙⇒⋒∿≈ƒ⊕⌂∪⊥⌿◊∮⅁⊥∝∪∑⊞⊙⊙⊥◊∪⌁⊞⋐⋐⌐⌯⌂⊥∆⌁∴⊙∞⋒∿⌿∆∮⋈≥⊕⌐⊥∞⊞∑⌁∃⌿",
+        "kgenvsum1⊞∞∪⊞⊞∝∝⋈⌯∪∪⅁⅁∿◊⊞∑⌯∝∞⌁⌂⅁≈≥∑ƒ⌿⊙∿⋔∑"
+      ]
+    },
+    {
+      "name": "three-lines-pk",
+      "kind": "pk",
+      "payload_hex": "03c0a2bbc7acebd408740d4594a16f622d189bdbbd9d51ae6fadb60568807cb9e264393fd40dc2930e647cc5498c656e9c0a6bec562e40e6a3873f16c10bc8df000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031",
+      "ascii": [
+        "kgpk1of31q0q29w784n4agzr5p4zefgt0vgk33x7mhkw4rtn04kmq26yq0ju7yepe8l2qms5nj35hzm",
+        "kgpk2of31pej8e32f33jka8q2d0k9vtjqu63cw0ckcy9u3hcqqypqxpq9qcrsszg2pvxq6rs03u7qpv",
+        "kgpk3of31zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvgt3wakl",
+        "kgpksum1skrss77hfrr88p3suf7kye8wnuwvjg57"
+      ],
+      "glyph": [
+        "kgpk1of31⊕↑⊕⋔∆≈∝⅁∴≥∴∃⊥⊙∪⇒∿∴⊙⌂⌯⊥⋒↑⌐⊥∞◊◊ƒ∝∂⋈∞≈∴∪⋒≥↑∴∞∂⊕⋔⌘⌁⊕↑⋐∑∝⌁⌂∿⌂⅁∅⋔⊕∂⊞⇒≥⋐◊⇒⋈⊙∂",
+        "kgpk2of31∿⌂⋐⅁⌂◊⋔⌯◊◊⋐∞∃⅁⊕⋔⌿↑∞∆⌐⋒⋐⊕∑⌘◊∮≈↑∮∞∮⌁∆∑◊⋈∮⊕⊕⌁∿⊕ƒ∿⊕∆⊕∮∪⊞⊞⊙⊥⋔∿⌐ƒ⊕⌘∪⊞↑◊∑∝⊕∿⌐",
+        "kgpk3of31⊙⊕⊥◊⌁⌁∮⇒⊙⇒⋒∿≈ƒ⊕⌂∪⊥⌿◊∮⅁⊥∝∪∑⊞⊙⊙⊥◊∪⌁⊞⋐⋐⌐⌯⌂⊥∆⌁∴⊙∞⋒∿⌿∆∮⋈≥⊕⌐⊥⋒◊≈∃∞∅",
+        "kgpksum1⊞∞∪⊞⊞∝∝⋈⌯∪∪⅁⅁∿◊⊞∑⌯∝∞⌁⌂⅁≈≥∑≈⌐⋐⊥⇒∝"
+      ]
+    },
+    {
+      "name": "three-lines-share",
+      "kind": "share",
+      "payload_hex": "03c0a2bbc7acebd408740d4594a16f622d189bdbbd9d51ae6fadb60568807cb9e264393fd40dc2930e647cc5498c656e9c0a6bec562e40e6a3873f16c10bc8df000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f3031",
+      "ascii": [
+        "kgsh1of31q0q29w784n4agzr5p4zefgt0vgk33x7mhkw4rtn04kmq26yq0ju7yepe8l2qms5nax2y49",
+        "kgsh2of31pej8e32f33jka8q2d0k9vtjqu63cw0ckcy9u3hcqqypqxpq9qcrsszg2pvxq6rs07tqnkj",
+        "kgsh3of31zqg3yyc5z5tpwxqergd3c8g7ruszzg3rysjjvfeg9y4zktpd9chnqvgwzhq82",
+        "kgshsum1skrss77hfrr88p3suf7kye8wnu9qyw04"
+      ],
+      "glyph": [
+        "kgsh1of31⊕↑⊕⋔∆≈∝⅁∴≥∴∃⊥⊙∪⇒∿∴⊙⌂⌯⊥⋒↑⌐⊥∞◊◊ƒ∝∂⋈∞≈∴∪⋒≥↑∴∞∂⊕⋔⌘⌁⊕↑⋐∑∝⌁⌂∿⌂⅁∅⋔⊕∂⊞⇒≥∃ƒ⋔⌁∴∆",
+        "kgsh2of31∿⌂⋐⅁⌂◊⋔⌯◊◊⋐∞∃⅁⊕⋔⌿↑∞∆⌐⋒⋐⊕∑⌘◊∮≈↑∮∞∮⌁∆∑◊⋈∮⊕⊕⌁∿⊕ƒ∿⊕∆⊕∮∪⊞⊞⊙⊥⋔∿⌐ƒ⊕⌘∪⊞↑∝⋒⊕≥∞⋐",
+        "kgsh3of31⊙⊕⊥◊⌁⌁∮⇒⊙⇒⋒∿≈ƒ⊕⌂∪⊥⌿◊∮⅁⊥∝∪∑⊞⊙⊙⊥◊∪⌁⊞⋐⋐⌐⌯⌂⊥∆⌁∴⊙∞⋒∿⌿∆∮⋈≥⊕⌐⊥≈⊙⋈⊕⅁⋔",
+        "kgshsum1⊞∞∪⊞⊞∝∝⋈⌯∪∪⅁⅁∿◊⊞∑⌯∝∞⌁⌂⅁≈≥∑∆⊕⌁≈↑∴"
+      ]
+    }
+  ]
+}

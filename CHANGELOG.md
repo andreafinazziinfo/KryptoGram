@@ -17,6 +17,25 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   chiavette su una sola porta, avviso sulle chiavi escluse), `decrypt` usa la YubiKey in automatico.
 - Extra opzionale `pip install kryptogram[yubikey]`; nuovi vettori `tests/vectors/nxs3_fido2_vectors.json`.
 
+- `kryptogram scan` (classificazione senza passphrase: NXS3, NXS2, NXS2 della vecchia Web Terminal, NEXA1,
+  involucri base64, testo solo in glifi; rischio ok/migrare/esposto; legge al massimo 64 KiB per file) e
+  `kryptogram migrate` (NXS2/NEXA1 -> NXS3 con verifica byte per byte, originali mai eliminati).
+- `kryptogram passgen` e `kryptogram dice`: passphrase a parole da una lista fissa di 8192 parole pronunciabili
+  (13 bit per parola, 7 parole = 91 bit) dal generatore crittografico o da dadi fisici (rejection sampling esatto);
+  lista riproducibile con `scripts/make_wordlist.py`.
+- `kryptogram calibrate` e profili KDF con nome (`profiles.json`, `encrypt --profile NOME`).
+- Armatura kg32 (`armor` / `dearmor`, bech32m BIP-350 con 32 glifi o ASCII, checksum per riga, correzione suggerita)
+  e Sigillo KryptoGram (`sigil`: randomart stile OpenSSH, nome pronunciabile, impronta); `docs/spec-kg32.md`.
+- Prototipo `kryptogram_pq.py` di firma ibrida ML-DSA-87 + ECDSA P-384 (`cryptography >= 47`, extra `pq`) e
+  `docs/pq-design.md`; non ancora usato nel formato delle buste.
+
+### Sicurezza
+- Le passphrase si leggono solo dal terminale; lo stdin non interattivo richiede `--passphrase-stdin`; argomenti e
+  variabili d'ambiente non sono mai accettati. Estensione VS Code, GUI e `run_ci.py` passano il flag.
+
+### Incompatibilita'
+- Gli script che passano la passphrase via pipe a `encrypt`/`decrypt` devono aggiungere `--passphrase-stdin`.
+
 ## [1.1.0] - Security hardening
 
 Release di correzione a seguito di un audit di sicurezza verificato con PoC. Introduce il formato **NXS3**
