@@ -120,6 +120,26 @@ Specifica: `docs/spec-krg4-recipients.md`. Codice nella PR della Fase C (bozza f
 - [ ] `kryptogram scan` sulla cartella: le buste mostrano «destinatari: 2; passphrase: no».
 - [ ] Prova che una busta alterata di un byte venga rifiutata senza lasciare file in uscita.
 
+### Server MCP «AI cieca» su Proxmox
+
+Guida completa: [docs/mcp.md](./docs/mcp.md).
+
+- [ ] Crea l'utente `krgmcp` senza shell, il venv in `/opt/krg-mcp` e `pip install 'kryptogram[mcp]'`.
+- [ ] Copia sul server **solo** i `.krgpub` (principale ed eventuale recupero), mai i `.krgid`; scrivi
+  `/etc/krg-mcp/mcp.toml`.
+- [ ] `python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check` stampa le impronte: confrontale con
+  `kryptogram identity list` sul PC.
+- [ ] Config volutamente sbagliata (chiave inesistente, un `.krgid`, cartella mancante): il server rifiuta di avviarsi.
+- [ ] Collega il client MCP: l'AI deve vedere solo `encrypt_file`, `list_files`, `scan`, `verify_file`,
+  `public_identity`.
+- [ ] Fai cifrare un file di prova nella cartella autorizzata; copia il `.krg` sul PC e aprilo con
+  `kryptogram decrypt --identity` (e con `--recovery --shares-file` se hai configurato il recupero).
+- [ ] Percorsi vietati (`/etc/passwd`, `../`, un symlink verso fuori, un `.krgid`, una destinazione non `.krg`): tutti
+  rifiutati con messaggio in italiano, senza percorsi esterni nel testo.
+- [ ] Riprova a cifrare lo stesso file: rifiuta senza `overwrite`; l'originale resta.
+- [ ] Permessi: `krgmcp` legge solo la cartella autorizzata e i `.krgpub`; nessuna porta in ascolto; nei log
+  (`journalctl`/stderr) nessun contenuto né percorso.
+
 ## 7. Editor
 
 - [ ] **VS Code**: copia `vscode-kryptogram` in `%USERPROFILE%\.vscode\extensions\kryptogram`, riavvia. Cifra e

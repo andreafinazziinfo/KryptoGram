@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""KryptoGram - server MCP «AI cieca» (trasporto stdio).
+
+Un'AI collegata a questo server puo' **cifrare** file verso la chiave pubblica dell'utente, elencarli e verificarne la
+struttura/firma, ma non puo' decifrare nulla: il server non possiede e non legge mai chiavi segrete, ``.krgid``,
+quote di recupero o passphrase, e non espone alcuno strumento che restituisca contenuti (in chiaro o cifrati).
+
+Strumenti (solo questi): ``encrypt_file``, ``list_files``, ``scan``, ``verify_file``, ``public_identity``.
+
+Il file ha due strati:
+
+* :class:`BlindPolicy` e :func:`load_config`: logica pura, senza dipendenze da ``mcp`` (testabile ovunque);
+* :func:`build_server` e :func:`main`: wrapper MCP, che importa il pacchetto opzionale ``mcp`` solo quando serve.
+
+Avvio: ``python -m kryptogram.mcp_server --config FILE`` (o variabile ``KRYPTOGRAM_MCP_CONFIG``).
+I log vanno solo su stderr (stdout e' il canale del protocollo) e non contengono mai percorsi o contenuti.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib
+import json
+import logging
+import os
+import secrets
+import stat
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+from . import identity, kem, pq, tools
+from . import v4 as kv4
+
+tomllib: Any
+try:  # Python >= 3.11
+    tomllib = importlib.import_module("tomllib")
+except ImportError:  # pragma: no cover - Python 3.10: solo JSON
+    tomllib = None
+
+log = logging.getLogger("kryptogram.mcp")
+
+ENV_CONFIG = "KRYPTOGRAM_MCP_CONFIG"
+DEFAULT_MAX_MIB = 512
+MAX_LIST_ENTRIES = 1000
+TOOL_NAMES = ("encrypt_file", "list_files", "scan", "verify_file", "public_identity")
+_CONFIG_KEYS = {"recipient", "recovery", "allowed_roots", "max_file_size_mib", "signer_public_key"}
+_FORBIDDEN_SUFFIXES = (".krgid",)
+_FORBIDDEN_NAME_WORDS = ("quote", "quota", "shares")
+_PATH_LIMIT = 4096
+_SECRET_PREFIXES = (b"ms1", b"MS1")  # codex32: quote/segreto di recupero
+
+
+class McpError(Exception):
+    """Errore d'uso: il messaggio (in italiano) e' sicuro da mostrare all'AI, senza percorsi fuori allowlist."""
+
+
+class ConfigError(McpError):
+    """Configurazione mancante o non valida: il server rifiuta di avviarsi."""
+
+
+# --------------------------------------------------------------------------------------
+# Configurazione
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class McpConfig:
+    recipient: kem.RecipientPublicKey
+    recovery: kem.RecipientPublicKey | None
+    roots: tuple[Path, ...]  # gia' risolte con realpath
+    max_bytes: int
+    signer_pk: pq.CompositePublicKey | None = None
+
+
+def _is_forbidden_name(name: str) -> bool:
+    low = name.lower()
+    return low.endswith(_FORBIDDEN_SUFFIXES) or any(w in low for w in _FORBIDDEN_NAME_WORDS)
+
+
+def _read_config_file(path: Path) -> dict[str, Any]:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ConfigError(f"configurazione non leggibile: {exc.strerror or exc}") from exc
+    try:
+        if path.suffix.lower() == ".json":
+            data = json.loads(raw.decode("utf-8"))
+        elif tomllib is not None:
+            data = tomllib.loads(raw.decode("utf-8"))
+        else:  # pragma: no cover
+            raise ConfigError("su Python 3.10 la configurazione deve essere un file .json")
+    except ConfigError:
+        raise
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"configurazione non valida (sintassi): {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError("configurazione non valida: serve un oggetto/tabella al livello principale")
+    return data
+
+
+def _config_path(value: Any, what: str, base: Path) -> Path:
+    if not isinstance(value, str) or not value or "\0" in value:
+        raise ConfigError(f"configurazione: '{what}' deve essere un percorso (testo non vuoto)")
+    p = Path(value).expanduser()
+    return p if p.is_absolute() else base / p
+
+
+def _load_public(path: Path, what: str) -> kem.RecipientPublicKey:
+    if _is_forbidden_name(path.name):
+        raise ConfigError(f"configurazione: '{what}' punta a un file non ammesso (.krgid/quote): servono solo "
+                          "chiavi PUBBLICHE (.krgpub)")
+    try:
+        return identity.read_public_file(path)
+    except identity.IdentityError as exc:
+        raise ConfigError(f"configurazione: chiave pubblica '{what}' non valida: {exc}") from exc
+
+
+def load_config(path: str | os.PathLike[str]) -> McpConfig:
+    """Legge e valida la configurazione (TOML o JSON). Solleva :class:`ConfigError` a ogni anomalia."""
+    cfg_path = Path(path)
+    data = _read_config_file(cfg_path)
+    base = cfg_path.resolve().parent
+    unknown = sorted(set(data) - _CONFIG_KEYS)
+    if unknown:
+        raise ConfigError(f"configurazione: chiavi sconosciute: {', '.join(unknown)}")
+    if "recipient" not in data:
+        raise ConfigError("configurazione: manca 'recipient' (percorso del .krgpub del destinatario principale)")
+    recipient = _load_public(_config_path(data["recipient"], "recipient", base), "recipient")
+    recovery: kem.RecipientPublicKey | None = None
+    if data.get("recovery") is not None:
+        recovery = _load_public(_config_path(data["recovery"], "recovery", base), "recovery")
+        if recovery.rid == recipient.rid:
+            raise ConfigError("configurazione: 'recovery' coincide con 'recipient'")
+    roots_raw = data.get("allowed_roots")
+    if not isinstance(roots_raw, list) or not roots_raw:
+        raise ConfigError("configurazione: 'allowed_roots' deve essere una lista non vuota di cartelle")
+    roots: list[Path] = []
+    for item in roots_raw:
+        real = Path(os.path.realpath(_config_path(item, "allowed_roots", base)))
+        if not real.is_dir():
+            raise ConfigError("configurazione: una cartella di 'allowed_roots' non esiste o non e' una cartella")
+        if real == Path(real.anchor):
+            raise ConfigError("configurazione: la radice del filesystem non e' ammessa in 'allowed_roots'")
+        if real not in roots:
+            roots.append(real)
+    max_mib = data.get("max_file_size_mib", DEFAULT_MAX_MIB)
+    if isinstance(max_mib, bool) or not isinstance(max_mib, int) or not 1 <= max_mib <= 1_048_576:
+        raise ConfigError("configurazione: 'max_file_size_mib' deve essere un intero tra 1 e 1048576")
+    signer: pq.CompositePublicKey | None = None
+    if data.get("signer_public_key") is not None:
+        signer = _load_signer(_config_path(data["signer_public_key"], "signer_public_key", base))
+    return McpConfig(recipient, recovery, tuple(roots), max_mib * 1024 * 1024, signer)
+
+
+def _load_signer(path: Path) -> pq.CompositePublicKey:
+    if _is_forbidden_name(path.name):
+        raise ConfigError("configurazione: 'signer_public_key' punta a un file non ammesso")
+    try:
+        raw = path.read_bytes()
+        if len(raw) > 16 * 1024:
+            raise ConfigError("configurazione: 'signer_public_key' non sembra una chiave pubblica")
+        key = bytes.fromhex("".join(raw.decode("ascii").split()))
+        return pq.CompositePublicKey.from_bytes(key)
+    except ConfigError:
+        raise
+    except (OSError, ValueError, UnicodeDecodeError, pq.PQFormatError) as exc:
+        raise ConfigError(f"configurazione: chiave pubblica di firma non valida ({type(exc).__name__})") from exc
+
+
+# --------------------------------------------------------------------------------------
+# Logica degli strumenti
+# --------------------------------------------------------------------------------------
+_DENIED = "percorso non consentito: deve stare dentro le cartelle autorizzate ed essere un file normale"
+
+
+class BlindPolicy:
+    """Strumenti «AI cieca»: cifrano verso le chiavi pubbliche configurate, non decifrano mai."""
+
+    def __init__(self, config: McpConfig) -> None:
+        self.config = config
+        self.recipients: list[kem.RecipientPublicKey] = [config.recipient]
+        if config.recovery is not None:
+            self.recipients.append(config.recovery)
+
+    # -- percorsi ---------------------------------------------------------------------
+    def _inside(self, real: Path) -> bool:
+        return any(real == r or r in real.parents for r in self.config.roots)
+
+    def _resolve(self, raw: Any) -> Path:
+        """Percorso risolto (realpath, symlink seguiti), dentro l'allowlist. Altrimenti ``McpError`` generico."""
+        if not isinstance(raw, str) or not raw or "\0" in raw or len(raw) > _PATH_LIMIT:
+            raise McpError("percorso non valido")
+        p = Path(raw)
+        if ".." in p.parts:
+            raise McpError("percorso non consentito: '..' non e' ammesso")
+        if not p.is_absolute():
+            p = self.config.roots[0] / p
+        real = Path(os.path.realpath(p))
+        if not self._inside(real):
+            raise McpError(_DENIED)
+        if _is_forbidden_name(real.name) or _is_forbidden_name(p.name):
+            raise McpError("file non ammesso: identita' (.krgid) e quote di recupero non sono accessibili")
+        return real
+
+    def _open_source(self, raw: Any) -> tuple[Path, int, int]:
+        """Apre in sola lettura un file regolare ammesso. Restituisce (percorso reale, fd, dimensione)."""
+        real = self._resolve(raw)
+        try:
+            fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+        except OSError:
+            raise McpError("file non trovato o non leggibile") from None
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise McpError(_DENIED)
+            if st.st_size > self.config.max_bytes:
+                raise McpError(f"file troppo grande (limite {self.config.max_bytes // (1024 * 1024)} MiB)")
+            head = os.pread(fd, 4, 0)
+            if head[:3] in _SECRET_PREFIXES:
+                raise McpError("file non ammesso: sembra una quota di recupero")
+        except BaseException:
+            os.close(fd)
+            raise
+        return real, fd, st.st_size
+
+    def _output_path(self, src: Path, out_path: str | None, anonymize: bool) -> Path:
+        if out_path is None:
+            folder, fixed = src.parent, None
+        else:
+            target = self._resolve_loose(out_path)
+            if target.is_dir():
+                folder, fixed = target, None
+            else:
+                folder, fixed = target.parent, target.name
+        if not folder.is_dir() or not self._inside(folder):
+            raise McpError("cartella di destinazione non consentita o inesistente")
+        if anonymize and fixed is not None:
+            raise McpError("con anonymize=true 'out_path' puo' essere solo una cartella esistente")
+        if anonymize:
+            while True:
+                cand = folder / f"{secrets.token_hex(8)}.krg"
+                if not os.path.lexists(cand):
+                    break
+        else:
+            cand = folder / (fixed if fixed is not None else src.name + ".krg")
+        if not cand.name.endswith(".krg"):
+            # Solo nomi .krg: con overwrite=true l'AI non puo' cosi' sovrascrivere file qualsiasi della cartella.
+            raise McpError("il file di destinazione deve avere estensione .krg")
+        if _is_forbidden_name(cand.name) or cand.name.endswith(".partial"):
+            raise McpError("nome di destinazione non ammesso")
+        if os.path.islink(cand):
+            raise McpError(_DENIED)
+        if cand == src:
+            raise McpError("la destinazione coincide con il file di origine")
+        return cand
+
+    def _resolve_loose(self, raw: Any) -> Path:
+        """Come ``_resolve`` ma per un percorso che puo' non esistere (output): risolve il genitore."""
+        if not isinstance(raw, str) or not raw or "\0" in raw or len(raw) > _PATH_LIMIT:
+            raise McpError("percorso non valido")
+        p = Path(raw)
+        if ".." in p.parts:
+            raise McpError("percorso non consentito: '..' non e' ammesso")
+        if not p.is_absolute():
+            p = self.config.roots[0] / p
+        if os.path.lexists(p) or not p.name:
+            real = Path(os.path.realpath(p))  # esiste (anche symlink): si segue fino in fondo
+        else:
+            real = Path(os.path.realpath(p.parent)) / p.name
+        if not self._inside(real):
+            raise McpError(_DENIED)
+        return real
+
+    # -- strumenti --------------------------------------------------------------------
+    def encrypt_file(self, path: str, out_path: str | None = None, overwrite: bool = False,
+                     anonymize: bool = False) -> dict[str, Any]:
+        """Cifra ``path`` in KRG4 verso le chiavi pubbliche configurate (nessun segreto). Non cancella l'originale."""
+        src, fd, size = self._open_source(path)
+        try:
+            out = self._output_path(src, out_path, bool(anonymize))
+            if os.path.lexists(out) and not overwrite:
+                raise McpError("la destinazione esiste gia': nessuna sovrascrittura (usare overwrite=true)")
+            try:
+                with os.fdopen(fd, "rb") as fin:
+                    fd = -1
+                    with kv4.atomic_write(out, overwrite=bool(overwrite)) as dst:
+                        written = kv4.encrypt_stream(fin, size, dst, None, recipients=self.recipients,
+                                                     name=None if anonymize else src.name)
+            except FileExistsError:
+                raise McpError("la destinazione esiste gia': nessuna sovrascrittura") from None
+            except ValueError as exc:
+                raise McpError(f"cifratura non riuscita (il file e' cambiato durante la lettura?): {exc}") from None
+            except OSError as exc:
+                raise McpError(f"scrittura non riuscita: {exc.strerror or 'errore di I/O'}") from None
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        log.info("encrypt_file: ok (%d byte in, %d byte out)", size, written)
+        return {"out_path": str(out), "bytes_in": size, "bytes_out": written, "format": "KRG4",
+                "recipients": len(self.recipients), "original_kept": True, "anonymized": bool(anonymize)}
+
+    def _entries(self, directory: str, recursive: bool) -> tuple[list[tools.ScanEntry], bool]:
+        root = self._resolve(directory)
+        if not root.is_dir():
+            raise McpError("non e' una cartella")
+        files: list[Path] = []
+        if recursive:
+            for f in tools.iter_files([root]):
+                if not _is_forbidden_name(f.name):
+                    files.append(f)
+                if len(files) > MAX_LIST_ENTRIES:
+                    break
+        else:
+            with os.scandir(root) as it:
+                for e in sorted(it, key=lambda x: x.name):
+                    if (e.is_file(follow_symlinks=False) and not e.is_symlink()
+                            and not _is_forbidden_name(e.name)):
+                        files.append(Path(e.path))
+                    if len(files) > MAX_LIST_ENTRIES:
+                        break
+        truncated = len(files) > MAX_LIST_ENTRIES
+        entries = []
+        for f in files[:MAX_LIST_ENTRIES]:
+            entry = tools.scan_file(f)
+            entry.path = str(f.relative_to(root))
+            entries.append(entry)
+        return entries, truncated
+
+    def list_files(self, dir: str, recursive: bool = False) -> dict[str, Any]:
+        """Elenco dei file (nome, dimensione, tipo di busta, rischio): solo metadati in chiaro dell'header."""
+        entries, truncated = self._entries(dir, recursive)
+        return {"files": [{"path": e.path, "size": e.size, "kind": e.kind, "risk": e.risk} for e in entries],
+                "truncated": truncated}
+
+    def scan(self, dir: str, recursive: bool = True) -> dict[str, Any]:
+        """Stato delle buste in ``dir`` (come ``kryptogram scan``): solo metadati dell'header, nessuna decifratura."""
+        entries, truncated = self._entries(dir, recursive)
+        return {"entries": [e.to_dict() for e in entries], "truncated": truncated}
+
+    def verify_file(self, path: str) -> dict[str, Any]:
+        """Controllo di struttura e, se la busta KRG4 e' firmata, verifica della firma. Nessuna decifratura."""
+        real, fd, size = self._open_source(path)
+        with os.fdopen(fd, "rb") as fh:
+            entry = tools.scan_file(real)
+            out: dict[str, Any] = {"kind": entry.kind, "size": size, "structure_ok": entry.risk is not None,
+                                   "note": entry.note, "signed": entry.signed}
+            if entry.kind != tools.KIND_KRG4 or entry.container != "raw" or entry.risk is None:
+                out["signature"] = "non applicabile"
+                return out
+            out.update(self._verify_signature(fh, size))
+        return out
+
+    def _verify_signature(self, fh: Any, size: int) -> dict[str, Any]:
+        try:
+            fixed = fh.read(kv4.FIXED_HEADER_LEN)
+            ext_len = kv4._parse_fixed_header(fixed)[4]
+            info = kv4.inspect_header(fixed + fh.read(ext_len))
+            ss_header = fh.read(kv4.SS_HEADER_LEN)
+            layout = kv4.stream_layout(info, size)
+        except (ValueError, RuntimeError) as exc:
+            return {"structure_ok": False, "signature": "non verificabile", "note": f"struttura non valida: {exc}"}
+        if not info.signed or info.signer_pk is None:
+            return {"signature": "assente"}
+        signer = pq.CompositePublicKey.from_bytes(info.signer_pk)
+        res: dict[str, Any] = {"signer_fingerprint": signer.fingerprint().hex()}
+        try:
+            fh.seek(size - kv4.SIGNATURE_LEN)
+            signature = fh.read(kv4.SIGNATURE_LEN)
+            stream_hash = kv4._hash_cipher_region(fh, info, layout)
+            pq.verify(signer, info.header + info.ext + ss_header, stream_hash, signature)
+        except pq.InvalidHybridSignatureError:
+            res["signature"] = "NON VALIDA"
+            return res
+        except (ValueError, RuntimeError) as exc:
+            res["signature"] = "non verificabile"
+            res["note"] = str(exc)
+            return res
+        expected = self.config.signer_pk
+        if expected is None:
+            res["signature"] = "valida (firmatario non verificato: nessuna chiave di firma configurata)"
+            res["signer_matches_configured"] = None
+        elif expected.fingerprint() == signer.fingerprint():
+            res["signature"] = "valida"
+            res["signer_matches_configured"] = True
+        else:
+            res["signature"] = "valida ma il firmatario NON e' quello configurato"
+            res["signer_matches_configured"] = False
+        return res
+
+    def public_identity(self) -> dict[str, Any]:
+        """Impronta (rid SHA3-256) e Sigillo delle chiavi pubbliche configurate."""
+        def one(pk: kem.RecipientPublicKey) -> dict[str, str]:
+            return {"rid": pk.rid.hex(), "sigil": identity.describe_public(pk, ascii_mode=True).split("\n", 1)[1]}
+
+        out: dict[str, Any] = {"recipient": one(self.config.recipient), "recovery": None, "signer_fingerprint": None}
+        if self.config.recovery is not None:
+            out["recovery"] = one(self.config.recovery)
+        if self.config.signer_pk is not None:
+            out["signer_fingerprint"] = self.config.signer_pk.fingerprint().hex()
+        return out
+
+
+# --------------------------------------------------------------------------------------
+# Wrapper MCP
+# --------------------------------------------------------------------------------------
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _guarded(name: str, fn: _F, error_cls: type[Exception] = ValueError) -> _F:
+    """Converte gli errori in messaggi in italiano; gli errori imprevisti non rivelano dettagli."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except McpError as exc:
+            log.warning("%s: rifiutato", name)
+            raise error_cls(str(exc)) from None
+        except Exception as exc:
+            log.error("%s: errore interno (%s)", name, type(exc).__name__)
+            raise error_cls("errore interno del server (dettagli solo nel log su stderr)") from None
+
+    return wrapper  # type: ignore[return-value]
+
+
+def build_server(policy: BlindPolicy) -> Any:
+    """Crea il server MCP (richiede il pacchetto opzionale ``mcp``: ``pip install kryptogram[mcp]``)."""
+    try:
+        try:
+            server_cls = importlib.import_module("mcp.server.mcpserver").MCPServer  # mcp >= 2
+            error_cls = importlib.import_module("mcp.server.mcpserver.exceptions").ToolError
+        except (ImportError, AttributeError):
+            server_cls = importlib.import_module("mcp.server.fastmcp").FastMCP  # mcp 1.x
+            error_cls = importlib.import_module("mcp.server.fastmcp.exceptions").ToolError
+    except ImportError:
+        raise ConfigError("il pacchetto 'mcp' non e' installato: pip install 'kryptogram[mcp]'") from None
+    server = server_cls(
+        "kryptogram-ai-cieca",
+        instructions=("Cifra file verso la chiave pubblica dell'utente (KRG4). Non puo' decifrare ne' leggere "
+                      "contenuti: solo cifratura, elenco/scan, verifica della struttura/firma e impronta pubblica."),
+    )
+
+    def encrypt_file(path: str, out_path: str | None = None, overwrite: bool = False,
+                     anonymize: bool = False) -> dict[str, Any]:
+        """Cifra un file (KRG4) verso le chiavi pubbliche configurate, senza segreti. Non cancella l'originale e
+        non sovrascrive se overwrite e' false. anonymize: nome casuale .krg e nome originale omesso."""
+        return policy.encrypt_file(path, out_path, overwrite, anonymize)
+
+    def list_files(dir: str, recursive: bool = False) -> dict[str, Any]:
+        """Elenca i file di una cartella autorizzata con tipo di busta e rischio (solo metadati dell'header)."""
+        return policy.list_files(dir, recursive)
+
+    def scan(dir: str, recursive: bool = True) -> dict[str, Any]:
+        """Stato delle buste in una cartella autorizzata (metadati dell'header, nessuna decifratura)."""
+        return policy.scan(dir, recursive)
+
+    def verify_file(path: str) -> dict[str, Any]:
+        """Verifica la struttura di una busta e, se firmata, la firma con la chiave pubblica configurata."""
+        return policy.verify_file(path)
+
+    def public_identity() -> dict[str, Any]:
+        """Impronta e Sigillo delle chiavi pubbliche (destinatario, recupero) usate per cifrare."""
+        return policy.public_identity()
+
+    for fn in (encrypt_file, list_files, scan, verify_file, public_identity):
+        server.tool(name=fn.__name__)(_guarded(fn.__name__, fn, error_cls))
+    return server
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m kryptogram.mcp_server",
+                                     description="Server MCP «AI cieca» di KryptoGram (stdio): cifra, non decifra.")
+    parser.add_argument("--config", default=os.environ.get(ENV_CONFIG), metavar="FILE",
+                        help=f"configurazione TOML/JSON (oppure variabile {ENV_CONFIG})")
+    parser.add_argument("--check", action="store_true", help="controlla la configurazione, stampa l'identita' e esce")
+    args = parser.parse_args(argv)
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(asctime)s kryptogram-mcp %(message)s")
+    try:
+        if not args.config:
+            raise ConfigError(f"configurazione mancante: usare --config FILE o la variabile {ENV_CONFIG}")
+        policy = BlindPolicy(load_config(args.config))
+        if args.check:
+            print(json.dumps(policy.public_identity(), ensure_ascii=False, indent=2))
+            return 0
+        server = build_server(policy)
+    except ConfigError as exc:
+        print(f"Errore: {exc}", file=sys.stderr)
+        return 2
+    log.info("avvio: %d destinatari, %d cartelle autorizzate", len(policy.recipients), len(policy.config.roots))
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run("stdio")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

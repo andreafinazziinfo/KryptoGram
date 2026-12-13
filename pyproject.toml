@@ -30,6 +30,7 @@ dependencies = [
 [project.optional-dependencies]
 yubikey = ["fido2>=2.0,<3"]
 pq = ["cryptography>=47,<52"]
+mcp = ["mcp>=1.2", "cryptography>=47,<52"]
 dev = [
     "fido2>=2.0,<3",
     "cryptography>=47,<52",
@@ -44,6 +45,7 @@ dev = [
 [project.scripts]
 kryptogram = "kryptogram.cli:main"
 kryptogram-gui = "kryptogram.gui:main"
+kryptogram-mcp = "kryptogram.mcp_server:main"
 
 [tool.setuptools]
 packages = ["kryptogram"]
