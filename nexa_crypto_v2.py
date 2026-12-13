@@ -11,6 +11,10 @@ Primitive (nessun fallback: se mancano si ottiene un errore esplicito):
 
 NON c'e' alcun componente post-quantum ne' scambio di chiavi asimmetrico.
 
+Estensione opzionale FIDO2 / YubiKey (flag bit 1, ``docs/spec-nxs3-fido2.md``): la chiave dei dati (DEK) e'
+avvolta per ogni chiavetta registrata (slot); per decifrare servono passphrase **e** una delle chiavette.
+La chiavetta e' fornita da un :class:`nexa_fido2.PrfProvider`; senza flag il formato e' invariato byte per byte.
+
 Formati legacy (NXS2, NEXA1) sono solo leggibili, mai prodotti. Il plaintext e i buffer
 Python ``bytes``/``str`` sono immutabili: non possono essere azzerati in memoria
 (vedi :func:`secure_zero`, che opera solo su ``bytearray``).
@@ -29,9 +33,12 @@ import struct
 import sys
 import time
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal
+
+from nexa_fido2 import Credential, Fido2EncryptParams, Fido2Error, Fido2NoDeviceError, PrfProvider
 
 # --------------------------------------------------------------------------------------
 # Dipendenze obbligatorie (verificate all'uso, non all'import)
@@ -86,9 +93,19 @@ MAGIC_LEGACY = b"NEXA1"  # legacy, sola lettura
 
 NXS3_VERSION = 3
 FLAG_SIGNED = 0x01
+FLAG_FIDO2 = 0x02
 KDF_ID_ARGON2ID = 0x01
 HEADER_LEN = 56
 SIG_CONTEXT = b"KRYPTOGRAM-NXS3-SIG\x00"
+
+# Estensione FIDO2 (docs/spec-nxs3-fido2.md)
+FIDO2_MAX_SLOTS = 8
+FIDO2_RP_ID_MAX = 253
+FIDO2_CRED_ID_MAX = 1023
+FIDO2_PRF_INPUT_LEN = 32
+FIDO2_WRAP_NONCE_LEN = NONCE_LEN
+FIDO2_WRAPPED_DEK_LEN = KEY_LEN + TAG_LEN
+FIDO2_SLOT_INFO = b"KRYPTOGRAM-NXS3-FIDO2-SLOT\x00"
 
 # Limiti parametri KDF (difesa DoS: un attaccante controlla l'header)
 M_COST_MIN, M_COST_MAX = 8192, 1_048_576
@@ -155,6 +172,7 @@ class DecryptResult:
     format: str = "NXS3"
     signed: bool = False
     signer_pk: bytes | None = None
+    fido2_cred_id: bytes | None = None  # credenziale FIDO2 usata per aprire la busta (None = nessuna)
 
 
 def _require_nacl() -> None:
@@ -332,6 +350,24 @@ def decrypt_xchacha20(ciphertext: bytes, key: bytes, nonce: bytes, aad: bytes = 
 
 
 # --------------------------------------------------------------------------------------
+# HKDF-SHA256 (RFC 5869)
+# --------------------------------------------------------------------------------------
+def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+    """HKDF-SHA256 (RFC 5869, extract + expand)."""
+    if not 0 < length <= 255 * hashlib.sha256().digest_size:
+        raise ValueError("lunghezza HKDF non valida")
+    prk = hmac.new(salt if salt else bytes(hashlib.sha256().digest_size), ikm, hashlib.sha256).digest()
+    okm = b""
+    block = b""
+    counter = 1
+    while len(okm) < length:
+        block = hmac.new(prk, block + info + bytes([counter]), hashlib.sha256).digest()
+        okm += block
+        counter += 1
+    return okm[:length]
+
+
+# --------------------------------------------------------------------------------------
 # NXS3: costruzione
 # --------------------------------------------------------------------------------------
 def _bucket_size(length: int, min_pad: int) -> int:
@@ -354,6 +390,57 @@ def _signed_message(prefix: bytes, ciphertext: bytes) -> bytes:
     return SIG_CONTEXT + prefix + ciphertext
 
 
+def _slot_key(pw_key: bytes, prf_out: bytes, salt: bytes, rp_id: bytes, cred_id: bytes) -> bytes:
+    """Chiave di slot: HKDF-SHA256(pw_key || prf_out, salt dell'header, info = contesto || rp_id || cred_id)."""
+    return hkdf_sha256(pw_key + prf_out, salt, FIDO2_SLOT_INFO + rp_id + cred_id, KEY_LEN)
+
+
+def _validate_fido2_credentials(credentials: list[Credential]) -> None:
+    if not 1 <= len(credentials) <= FIDO2_MAX_SLOTS:
+        raise ValueError(f"FIDO2: servono da 1 a {FIDO2_MAX_SLOTS} credenziali")
+    seen: set[tuple[str, bytes]] = set()
+    for cred in credentials:
+        if not 1 <= len(cred.rp_id) <= FIDO2_RP_ID_MAX or not cred.rp_id.isascii():
+            raise ValueError("FIDO2: rp_id non valido (1..253 caratteri ASCII)")
+        if not 1 <= len(cred.cred_id) <= FIDO2_CRED_ID_MAX:
+            raise ValueError("FIDO2: cred_id non valido (1..1023 byte)")
+        if (cred.rp_id, cred.cred_id) in seen:
+            raise ValueError("FIDO2: credenziale duplicata")
+        seen.add((cred.rp_id, cred.cred_id))
+
+
+def _build_fido2_slots(
+    fido2: Fido2EncryptParams, pw_key: bytes, salt: bytes, header: bytes, rand: Callable[[int], bytes]
+) -> tuple[bytes, bytes]:
+    """Crea la DEK e il blocco slot. Restituisce ``(dek, slots_block)``; riempie ``fido2.skipped``."""
+    credentials = list(fido2.credentials)
+    dek = rand(KEY_LEN)
+    fido2.skipped.clear()
+    blocks: list[bytes] = []
+    for cred in credentials:
+        if fido2.confirm is not None and not fido2.confirm(cred):
+            fido2.skipped.append(cred)
+            continue
+        prf_input = rand(FIDO2_PRF_INPUT_LEN)
+        wrap_nonce = rand(FIDO2_WRAP_NONCE_LEN)
+        try:
+            used, prf_out = fido2.provider.evaluate(cred.rp_id, [cred.cred_id], {cred.cred_id: prf_input})
+        except Fido2NoDeviceError:
+            fido2.skipped.append(cred)
+            continue
+        if used != cred.cred_id or len(prf_out) != KEY_LEN:
+            raise Fido2Error("la chiavetta ha restituito una credenziale o un output PRF inattesi")
+        rp = cred.rp_id.encode("ascii")
+        wrapped = encrypt_xchacha20(dek, _slot_key(pw_key, prf_out, salt, rp, cred.cred_id), wrap_nonce, aad=header)
+        blocks.append(
+            bytes([len(rp)]) + rp + struct.pack(">H", len(cred.cred_id)) + cred.cred_id
+            + prf_input + wrap_nonce + wrapped
+        )
+    if not blocks:
+        raise Fido2NoDeviceError("nessuna YubiKey disponibile: impossibile creare uno slot FIDO2")
+    return dek, bytes([len(blocks)]) + b"".join(blocks)
+
+
 def pack_nxs3_envelope(
     payload: bytes,
     passphrase: str,
@@ -364,14 +451,20 @@ def pack_nxs3_envelope(
     signing_key: bytes | None = None,
     lossless_orig_text: str | None = None,
     timestamp: int | None | Literal["now"] = "now",
+    fido2: Fido2EncryptParams | None = None,
     _salt: bytes | None = None,
     _nonce: bytes | None = None,
+    _fido2_rand: Callable[[int], bytes] | None = None,
 ) -> bytes:
     """Produce una busta NXS3 (unico formato di scrittura).
 
     ``kdf_params`` sostituisce il profilo (meta ``p`` = "custom"). ``timestamp``: int, None (omesso)
-    oppure "now". ``_salt``/``_nonce`` esistono solo per i vettori di test: in produzione sono
-    sempre generati da CSPRNG.
+    oppure "now". ``fido2``: se presente aggiunge il secondo fattore YubiKey (flag bit 1): la chiave dei
+    dati (DEK) e' casuale e viene avvolta per ogni credenziale con una chiave derivata da passphrase e
+    output PRF della chiavetta; serve la chiavetta presente (PIN + tocco) per ogni slot. Le credenziali
+    senza slot finiscono in ``fido2.skipped``; se nessuna riesce, ``Fido2NoDeviceError``.
+    ``_salt``/``_nonce``/``_fido2_rand`` esistono solo per i vettori di test: in produzione sono sempre
+    generati da CSPRNG.
     """
     _require_nacl()
     _require_argon2()
@@ -380,6 +473,8 @@ def pack_nxs3_envelope(
     _check_min_pad(min_pad)
     params = kdf_params if kdf_params is not None else KDF_PARAMS[profile]
     validate_kdf_params(params)
+    if fido2 is not None:
+        _validate_fido2_credentials(list(fido2.credentials))
     salt = _salt if _salt is not None else os.urandom(SALT_LEN)
     nonce = _nonce if _nonce is not None else os.urandom(NONCE_LEN)
     if len(salt) != SALT_LEN or len(nonce) != NONCE_LEN:
@@ -394,7 +489,7 @@ def pack_nxs3_envelope(
     if lossless_orig_text is not None:
         meta["orig"] = lossless_orig_text
 
-    flags = FLAG_SIGNED if signing_key is not None else 0
+    flags = (FLAG_SIGNED if signing_key is not None else 0) | (FLAG_FIDO2 if fido2 is not None else 0)
     header = _HEADER_STRUCT.pack(
         MAGIC_NXS3, NXS3_VERSION, flags, KDF_ID_ARGON2ID, params.parallelism,
         params.m_cost_kib, params.t_cost, salt, nonce,
@@ -402,6 +497,9 @@ def pack_nxs3_envelope(
     prefix = header + (ed25519_public_key(signing_key) if signing_key is not None else b"")
 
     key = _argon2id(passphrase.encode("utf-8"), salt, params)
+    if fido2 is not None:
+        key, slots_block = _build_fido2_slots(fido2, key, salt, header, _fido2_rand or os.urandom)
+        prefix += slots_block  # key = DEK
     ciphertext = encrypt_xchacha20(_build_plaintext(payload, meta, min_pad), key, nonce, aad=prefix)
     envelope = prefix + ciphertext
     if signing_key is not None:
@@ -413,15 +511,62 @@ def pack_nxs3_envelope(
 # NXS3: lettura
 # --------------------------------------------------------------------------------------
 @dataclass(frozen=True)
+class _Slot:
+    rp_id: bytes
+    cred_id: bytes
+    prf_input: bytes
+    wrap_nonce: bytes
+    wrapped_dek: bytes
+
+
+@dataclass(frozen=True)
 class _ParsedNxs3:
+    header: bytes
     prefix: bytes
     params: KDFParams
     salt: bytes
     nonce: bytes
     signed: bool
     signer_pk: bytes | None
+    slots: tuple[_Slot, ...]
     ciphertext: bytes
     signature: bytes | None
+
+
+def _parse_fido2_slots(envelope: bytes, offset: int, limit: int) -> tuple[tuple[_Slot, ...], int]:
+    """Legge il blocco slot con limiti rigidi (nessuna KDF). ``limit`` = fine massima del blocco."""
+    pos = offset
+
+    def take(n: int) -> bytes:
+        nonlocal pos
+        if n < 0 or pos + n > limit:
+            raise EnvelopeError("Blocco slot FIDO2 troncato o fuori limite")
+        chunk = envelope[pos : pos + n]
+        pos += n
+        return chunk
+
+    n_slots = take(1)[0]
+    if not 1 <= n_slots <= FIDO2_MAX_SLOTS:
+        raise EnvelopeError(f"Numero di slot FIDO2 non valido (1..{FIDO2_MAX_SLOTS})")
+    slots: list[_Slot] = []
+    seen: set[tuple[bytes, bytes]] = set()
+    for _ in range(n_slots):
+        rp_len = take(1)[0]
+        if not 1 <= rp_len <= FIDO2_RP_ID_MAX:
+            raise EnvelopeError("Lunghezza rp_id FIDO2 non valida")
+        rp_id = take(rp_len)
+        if not rp_id.isascii():
+            raise EnvelopeError("rp_id FIDO2 non ASCII")
+        (cred_len,) = struct.unpack(">H", take(2))
+        if not 1 <= cred_len <= FIDO2_CRED_ID_MAX:
+            raise EnvelopeError("Lunghezza cred_id FIDO2 non valida")
+        cred_id = take(cred_len)
+        slot = _Slot(rp_id, cred_id, take(FIDO2_PRF_INPUT_LEN), take(FIDO2_WRAP_NONCE_LEN), take(FIDO2_WRAPPED_DEK_LEN))
+        if (rp_id, cred_id) in seen:
+            raise EnvelopeError("Slot FIDO2 duplicato")
+        seen.add((rp_id, cred_id))
+        slots.append(slot)
+    return tuple(slots), pos
 
 
 def _parse_nxs3(envelope: bytes) -> _ParsedNxs3:
@@ -431,7 +576,7 @@ def _parse_nxs3(envelope: bytes) -> _ParsedNxs3:
     magic, version, flags, kdf_id, par, m_cost, t_cost, salt, nonce = _HEADER_STRUCT.unpack_from(envelope)
     if magic != MAGIC_NXS3 or version != NXS3_VERSION:
         raise EnvelopeError("Magic o versione NXS3 non validi")
-    if flags & ~FLAG_SIGNED:
+    if flags & ~(FLAG_SIGNED | FLAG_FIDO2):
         raise EnvelopeError("Flag riservati impostati: busta rifiutata")
     if kdf_id != KDF_ID_ARGON2ID:
         raise EnvelopeError("kdf_id non supportato")
@@ -439,17 +584,24 @@ def _parse_nxs3(envelope: bytes) -> _ParsedNxs3:
     validate_kdf_params(params)
 
     signed = bool(flags & FLAG_SIGNED)
-    prefix_len = HEADER_LEN + (PK_LEN if signed else 0)
+    pk_end = HEADER_LEN + (PK_LEN if signed else 0)
     tail = SIG_LEN if signed else 0
-    if len(envelope) < prefix_len + TAG_LEN + tail:
+    limit = len(envelope) - tail - TAG_LEN  # il ciphertext occupa almeno TAG_LEN byte
+    if limit < pk_end:
         raise EnvelopeError("Busta NXS3 troppo corta")
+    slots: tuple[_Slot, ...] = ()
+    prefix_len = pk_end
+    if flags & FLAG_FIDO2:
+        slots, prefix_len = _parse_fido2_slots(envelope, pk_end, limit)
     return _ParsedNxs3(
+        header=envelope[:HEADER_LEN],
         prefix=envelope[:prefix_len],
         params=params,
         salt=salt,
         nonce=nonce,
         signed=signed,
-        signer_pk=envelope[HEADER_LEN:prefix_len] if signed else None,
+        signer_pk=envelope[HEADER_LEN:pk_end] if signed else None,
+        slots=slots,
         ciphertext=envelope[prefix_len : len(envelope) - tail],
         signature=envelope[len(envelope) - tail :] if signed else None,
     )
@@ -499,18 +651,57 @@ def _validate_meta(meta: Any) -> None:
         raise EnvelopeError("Metadata non validi: orig")
 
 
+def _unwrap_fido2_dek(parsed: _ParsedNxs3, pw_key: bytes, provider: PrfProvider) -> tuple[bytes, bytes]:
+    """Apre uno slot con la chiavetta. Restituisce ``(dek, cred_id_usata)``.
+
+    Ogni errore di unwrap e' un :class:`AuthenticationError` generico (non rivela quale fattore sbagli).
+    """
+    by_rp: dict[bytes, list[_Slot]] = {}
+    for slot in parsed.slots:
+        by_rp.setdefault(slot.rp_id, []).append(slot)
+    no_device: Fido2NoDeviceError | None = None
+    for rp_bytes, group in by_rp.items():
+        try:
+            used, prf_out = provider.evaluate(
+                rp_bytes.decode("ascii"), [s.cred_id for s in group], {s.cred_id: s.prf_input for s in group}
+            )
+        except Fido2NoDeviceError as exc:
+            no_device = exc
+            continue
+        match = next((s for s in group if s.cred_id == used), None)
+        if match is None or len(prf_out) != KEY_LEN:
+            raise AuthenticationError("Autenticazione fallita: passphrase errata o busta alterata")
+        slot_key = _slot_key(pw_key, prf_out, parsed.salt, match.rp_id, match.cred_id)
+        try:
+            dek = decrypt_xchacha20(match.wrapped_dek, slot_key, match.wrap_nonce, aad=parsed.header)
+        except AuthenticationError:
+            raise AuthenticationError("Autenticazione fallita: passphrase errata o busta alterata") from None
+        return dek, match.cred_id
+    raise no_device or Fido2NoDeviceError("nessuna chiavetta collegata contiene una credenziale di questa busta")
+
+
 def _unpack_nxs3(
-    envelope: bytes, passphrase: str, expected_signer: bytes | None, require_signature: bool
+    envelope: bytes,
+    passphrase: str,
+    expected_signer: bytes | None,
+    require_signature: bool,
+    prf_provider: PrfProvider | None = None,
 ) -> DecryptResult:
-    parsed = _parse_nxs3(envelope)  # (a) parsing e limiti
+    parsed = _parse_nxs3(envelope)  # (a) parsing e limiti (inclusi gli slot FIDO2)
     if parsed.signer_pk is not None and parsed.signature is not None:  # (b) firma PRIMA della KDF
         if not verify_detached(parsed.signer_pk, _signed_message(parsed.prefix, parsed.ciphertext), parsed.signature):
             raise SignatureError("Firma Ed25519 non valida")
     _enforce_signer_policy(parsed.signed, parsed.signer_pk, expected_signer, require_signature)  # (c)
+    if parsed.slots and prf_provider is None:
+        raise EnvelopeError("Questa busta richiede la YubiKey (secondo fattore FIDO2)")
     key = _argon2id(passphrase.encode("utf-8"), parsed.salt, parsed.params)  # (d)
+    cred_used: bytes | None = None
+    if parsed.slots:
+        assert prf_provider is not None  # noqa: S101  (garantito dal controllo sopra, per mypy)
+        key, cred_used = _unwrap_fido2_dek(parsed, key, prf_provider)
     plaintext = decrypt_xchacha20(parsed.ciphertext, key, parsed.nonce, aad=parsed.prefix)
     payload, meta = _parse_plaintext(plaintext)
-    return DecryptResult(payload, meta, "NXS3", parsed.signed, parsed.signer_pk)
+    return DecryptResult(payload, meta, "NXS3", parsed.signed, parsed.signer_pk, cred_used)
 
 
 # --------------------------------------------------------------------------------------
@@ -610,12 +801,18 @@ def unpack_envelope(
     *,
     expected_signer: bytes | None = None,
     require_signature: bool = False,
+    prf_provider: PrfProvider | None = None,
 ) -> DecryptResult:
-    """Decifra una busta NXS3 (o legacy NXS2 / NEXA1, sola lettura) applicando la policy firma."""
+    """Decifra una busta NXS3 (o legacy NXS2 / NEXA1, sola lettura) applicando la policy firma.
+
+    Se la busta ha il flag FIDO2 serve ``prf_provider`` (altrimenti ``EnvelopeError`` "richiede la YubiKey");
+    senza chiavetta o con il fattore sbagliato la decifratura fallisce (``AuthenticationError`` generico se lo
+    unwrap non riesce, ``Fido2NoDeviceError`` se nessuna chiavetta adatta e' presente).
+    """
     if not passphrase:
         raise ValueError("Passphrase vuota non ammessa")
     if envelope.startswith(MAGIC_NXS3):
-        return _unpack_nxs3(envelope, passphrase, expected_signer, require_signature)
+        return _unpack_nxs3(envelope, passphrase, expected_signer, require_signature, prf_provider)
     if envelope.startswith(MAGIC_NXS2):
         return _unpack_nxs2(envelope, passphrase, expected_signer, require_signature)
     if envelope.startswith(MAGIC_LEGACY):

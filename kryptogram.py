@@ -5,7 +5,8 @@
 Entrypoint del pacchetto:
 - API crittografiche NXS3 (Argon2id + XChaCha20-Poly1305, firme Ed25519 opzionali)
 - Motore di traslitterazione fonetica (notazione visiva/offuscamento, NON cifratura)
-- CLI unificata (`kryptogram encrypt|decrypt|keygen|transliterate`)
+- Secondo fattore FIDO2 / YubiKey opzionale (`kryptogram fido2 ...`, `pip install kryptogram[yubikey]`)
+- CLI unificata (`kryptogram encrypt|decrypt|keygen|fido2|transliterate`)
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from nexa_crypto_v2 import (
     generate_ed25519_keypair,
     hash_blake2b,
     hash_blake3,
+    hkdf_sha256,
     pack_nxs2_envelope,
     pack_nxs3_envelope,
     secure_zero,
@@ -38,6 +40,19 @@ from nexa_crypto_v2 import (
     unpack_envelope,
     unpack_nxs2_envelope,
     verify_signature,
+)
+from nexa_fido2 import (
+    DEFAULT_RP_ID,
+    Credential,
+    CredentialStore,
+    FakePrfProvider,
+    Fido2CancelledError,
+    Fido2EncryptParams,
+    Fido2Error,
+    Fido2NoDeviceError,
+    Fido2UnavailableError,
+    PrfProvider,
+    YubikeyPrfProvider,
 )
 from nexa_lib import (
     DYNAMIC_GLYPH_POOL,
@@ -64,6 +79,18 @@ __all__ = [
     "decrypt_xchacha20",
     "pack_nxs3_envelope",
     "unpack_envelope",
+    "hkdf_sha256",
+    "PrfProvider",
+    "YubikeyPrfProvider",
+    "FakePrfProvider",
+    "Fido2EncryptParams",
+    "Credential",
+    "CredentialStore",
+    "DEFAULT_RP_ID",
+    "Fido2Error",
+    "Fido2NoDeviceError",
+    "Fido2CancelledError",
+    "Fido2UnavailableError",
     "pack_nxs2_envelope",  # deprecato (produce NXS3)
     "unpack_nxs2_envelope",  # deprecato
     "generate_ed25519_keypair",

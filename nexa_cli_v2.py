@@ -4,6 +4,9 @@
 Comandi:
 - ``encrypt`` / ``decrypt``: cifratura a passphrase (Argon2id + XChaCha20-Poly1305), firma Ed25519 opzionale
 - ``keygen``: genera una coppia di chiavi Ed25519 (``PREFIX.sk`` / ``PREFIX.pk``, esadecimale)
+- ``fido2 enroll|list|remove``: gestione delle YubiKey (FIDO2) registrate come secondo fattore
+- ``encrypt --fido2`` / ``decrypt``: con ``--fido2`` servono passphrase **e** una YubiKey (PIN + tocco);
+  ``decrypt`` usa la chiavetta in automatico se la busta lo richiede (``pip install kryptogram[yubikey]``)
 - ``transliterate``: traslitterazione fonetica a glifi (notazione visiva/offuscamento, NON cifratura)
 
 La passphrase si legge dal terminale (getpass) oppure da stdin se non interattivo.
@@ -11,6 +14,11 @@ Le buste legacy NXS2/NEXA1 si possono solo decifrare.
 
 Hook di test: se ``KRYPTOGRAM_TEST_FAST_KDF=1`` la cifratura usa Argon2id m=8192,t=1,p=1 (INSICURO,
 solo per la suite di test; stampa un avviso). La decifratura legge sempre i parametri dall'header.
+
+Hook di test FIDO2: se ``KRYPTOGRAM_TEST_FAKE_FIDO2=1`` al posto della YubiKey si usa un ``FakePrfProvider``
+con seed pubblico e fisso (INSICURO, solo test; stampa un avviso). ``KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT``
+(opzionale) elenca i nomi delle credenziali "possedute" dal dispositivo finto, separati da virgola
+(vuoto = nessun dispositivo collegato).
 """
 
 from __future__ import annotations
@@ -19,11 +27,13 @@ import argparse
 import base64
 import binascii
 import getpass
+import hashlib
 import os
 import sys
 from pathlib import Path
 
 from nexa_crypto_v2 import (
+    FLAG_FIDO2,
     MAGIC_LEGACY,
     MAGIC_NXS2,
     MAGIC_NXS3,
@@ -33,10 +43,24 @@ from nexa_crypto_v2 import (
     pack_nxs3_envelope,
     unpack_envelope,
 )
+from nexa_fido2 import (
+    DEFAULT_RP_ID,
+    Credential,
+    CredentialStore,
+    FakePrfProvider,
+    Fido2EncryptParams,
+    Fido2Error,
+    PrfProvider,
+    YubikeyPrfProvider,
+    b64u_encode,
+)
 from nexa_lib import italian_to_nexa, nexa_to_italian
 
 ENV_ALPHABET_KEY = "KRYPTOGRAM_ALPHABET_KEY"
 ENV_FAST_KDF = "KRYPTOGRAM_TEST_FAST_KDF"
+ENV_FAKE_FIDO2 = "KRYPTOGRAM_TEST_FAKE_FIDO2"
+ENV_FAKE_FIDO2_PRESENT = "KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT"
+_FAKE_FIDO2_SEED = hashlib.sha256(b"KRYPTOGRAM-TEST-FAKE-FIDO2-INSECURE").digest()
 _RAW_MAGICS = (MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY)
 
 
@@ -151,6 +175,49 @@ def _kdf_for_encrypt() -> KDFParams | None:
     return None
 
 
+def _get_provider() -> PrfProvider:
+    """Provider FIDO2: la YubiKey reale, oppure il finto provider se ``KRYPTOGRAM_TEST_FAKE_FIDO2=1``."""
+    if os.environ.get(ENV_FAKE_FIDO2) == "1":
+        print("ATTENZIONE: KRYPTOGRAM_TEST_FAKE_FIDO2=1, YubiKey SIMULATA e INSICURA (solo test).", file=sys.stderr)
+        present_env = os.environ.get(ENV_FAKE_FIDO2_PRESENT)
+        present: set[bytes] | None = None
+        if present_env is not None:
+            names = {n for n in present_env.split(",") if n}
+            present = {c.cred_id for c in CredentialStore().load() if c.name in names}
+        return FakePrfProvider(_FAKE_FIDO2_SEED, present=present)
+    return YubikeyPrfProvider()
+
+
+def _envelope_needs_fido2(envelope: bytes) -> bool:
+    return envelope.startswith(MAGIC_NXS3) and len(envelope) > 5 and bool(envelope[5] & FLAG_FIDO2)
+
+
+def _confirm_insert(cred: Credential) -> bool:
+    """Prompt sequenziale per piu' chiavette su una sola porta (solo da terminale)."""
+    if not sys.stdin.isatty():
+        return True
+    print(f"Inserisci la YubiKey '{cred.name}' e premi Invio (s = salta)", file=sys.stderr, flush=True)
+    answer = sys.stdin.readline().strip().lower()
+    return answer not in ("s", "salta")
+
+
+def _select_credentials(args: argparse.Namespace) -> tuple[list[Credential], list[Credential]]:
+    """Restituisce ``(selezionate, non_selezionate)`` dall'archivio credenziali."""
+    enrolled = CredentialStore().load()
+    if not enrolled:
+        raise CliError("nessuna YubiKey registrata: usa prima 'kryptogram fido2 enroll --name NOME'")
+    if args.fido2_name:
+        wanted = list(dict.fromkeys(args.fido2_name))
+        by_name = {c.name: c for c in enrolled}
+        missing = [n for n in wanted if n not in by_name]
+        if missing:
+            raise CliError(f"credenziali non registrate: {', '.join(missing)} (vedi 'kryptogram fido2 list')")
+        chosen = [by_name[n] for n in wanted]
+    else:
+        chosen = enrolled
+    return chosen, [c for c in enrolled if c not in chosen]
+
+
 def cmd_encrypt(args: argparse.Namespace) -> int:
     if args.pq:
         raise CliError("--pq non supportato in v1.1: KryptoGram non ha componenti post-quantum")
@@ -159,6 +226,14 @@ def cmd_encrypt(args: argparse.Namespace) -> int:
     if out_path.exists() and not args.force:
         raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
     signing_key = _read_hex_key(args.sign_key, "chiave di firma") if args.sign_key else None
+    use_fido2 = bool(args.fido2 or args.fido2_name)
+    fido2_params: Fido2EncryptParams | None = None
+    unselected: list[Credential] = []
+    if use_fido2:
+        chosen, unselected = _select_credentials(args)
+        fido2_params = Fido2EncryptParams(
+            _get_provider(), chosen, confirm=_confirm_insert if len(chosen) > 1 else None
+        )
     passphrase = read_passphrase(confirm=args.new_passphrase)
     alphabet_key = _resolve_alphabet_key(args) if args.nexa else None
 
@@ -177,12 +252,19 @@ def cmd_encrypt(args: argparse.Namespace) -> int:
     try:
         envelope = pack_nxs3_envelope(
             payload, passphrase, profile=profile, kdf_params=kdf_params, min_pad=args.pad,
-            signing_key=signing_key, lossless_orig_text=orig_text,
+            signing_key=signing_key, lossless_orig_text=orig_text, fido2=fido2_params,
         )
     except ValueError as exc:
         raise CliError(str(exc)) from exc
+    n_slots = 0
+    if fido2_params is not None:
+        n_slots = len(fido2_params.credentials) - len(fido2_params.skipped)
+        for cred in [*fido2_params.skipped, *unselected]:
+            print(f"Avviso: la YubiKey '{cred.name}' NON ha ricevuto uno slot: non potra' aprire questa busta.",
+                  file=sys.stderr)
     _write_private(out_path, envelope if args.raw_binary else encode_envelope_text(envelope), args.force)
-    print(f"Busta NXS3 creata: {out_path} ({len(envelope)} byte{', firmata' if signing_key else ''})")
+    extra = (", firmata" if signing_key else "") + (f", {n_slots} slot YubiKey" if fido2_params else "")
+    print(f"Busta NXS3 creata: {out_path} ({len(envelope)} byte{extra})")
     return 0
 
 
@@ -195,7 +277,12 @@ def cmd_decrypt(args: argparse.Namespace) -> int:
     passphrase = read_passphrase()
     alphabet_key = _resolve_alphabet_key(args) if args.nexa else None
 
-    result = unpack_envelope(envelope, passphrase, expected_signer=expected, require_signature=args.require_signature)
+    provider: PrfProvider | None = None
+    if _envelope_needs_fido2(envelope):
+        print("Questa busta richiede la YubiKey (PIN + tocco).", file=sys.stderr)
+        provider = _get_provider()
+    result = unpack_envelope(envelope, passphrase, expected_signer=expected,
+                             require_signature=args.require_signature, prf_provider=provider)
     orig = result.metadata.get("orig")
     if isinstance(orig, str):
         final = orig.encode("utf-8")
@@ -213,7 +300,37 @@ def cmd_decrypt(args: argparse.Namespace) -> int:
         info += f", firma Ed25519 valida (firmatario {result.signer_pk.hex()})"
     else:
         info += ", non firmata"
+    if result.fido2_cred_id is not None:
+        info += ", YubiKey verificata"
     print(f"File decifrato: {out_path} ({len(final)} byte, {info})")
+    return 0
+
+
+def cmd_fido2(args: argparse.Namespace) -> int:
+    store = CredentialStore()
+    if args.fido2_cmd == "list":
+        creds = store.load()
+        if not creds:
+            print("Nessuna YubiKey registrata.")
+            return 0
+        for c in creds:
+            print(f"{c.name}\t{c.rp_id}\t{c.created}\t{b64u_encode(c.cred_id)[:16]}...")
+        return 0
+    if args.fido2_cmd == "remove":
+        removed = store.remove(args.name)
+        print(f"Credenziale '{removed.name}' rimossa dall'elenco locale. La credenziale resta sulla chiavetta; "
+              "le buste create con essa continuano a richiederla.")
+        return 0
+    # enroll
+    if any(c.name == args.name for c in store.load()):
+        raise CliError(f"esiste gia' una credenziale di nome '{args.name}'")
+    provider = _get_provider()
+    print("Registrazione: collega la YubiKey; serviranno PIN e tocco.", file=sys.stderr)
+    cred = provider.enroll(args.rp_id, args.name)
+    store.add(cred)
+    print(f"YubiKey '{cred.name}' registrata (rp_id {cred.rp_id}, credenziale {b64u_encode(cred.cred_id)[:16]}...).")
+    if len(store.load()) < 2:
+        print("Registra anche una chiave di riserva con un altro nome e cifra con entrambe collegate.")
     return 0
 
 
@@ -266,6 +383,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Con --nexa conserva il testo originale nella busta (default; --no-lossless per disattivare)")
     _add_alphabet_args(enc)
     enc.add_argument("--sign-key", default=None, help="File con il seed Ed25519 (esadecimale) per firmare la busta")
+    enc.add_argument("--fido2", action="store_true",
+                     help="Secondo fattore YubiKey: tutte le chiavi registrate (vedi 'fido2 enroll')")
+    enc.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
+                     help="Usa solo la YubiKey registrata con questo nome (ripetibile; implica --fido2)")
     enc.add_argument("--new-passphrase", action="store_true", help="Chiede conferma della passphrase")
     enc.add_argument("--raw-binary", action="store_true", help="Scrive binario anziche' Base64url")
     enc.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
@@ -280,6 +401,15 @@ def build_parser() -> argparse.ArgumentParser:
     dec.add_argument("--require-signature", action="store_true", help="Rifiuta buste non firmate")
     dec.add_argument("--force", action="store_true", help="Sovrascrive il file di output se esiste")
 
+    fd = sub.add_parser("fido2", help="Gestione YubiKey / chiavi FIDO2 (secondo fattore)")
+    fsub = fd.add_subparsers(dest="fido2_cmd", required=True)
+    fe = fsub.add_parser("enroll", help="Registra una chiave FIDO2 (PIN + tocco)")
+    fe.add_argument("--name", required=True, help="Nome della credenziale (es. principale, riserva)")
+    fe.add_argument("--rp-id", default=DEFAULT_RP_ID, help=f"RP ID (default {DEFAULT_RP_ID})")
+    fsub.add_parser("list", help="Elenca le chiavi registrate")
+    fr = fsub.add_parser("remove", help="Rimuove una chiave dall'elenco locale")
+    fr.add_argument("--name", required=True, help="Nome della credenziale")
+
     kg = sub.add_parser("keygen", help="Genera una coppia di chiavi Ed25519 (PREFIX.sk / PREFIX.pk)")
     kg.add_argument("--out", dest="outp", required=True, help="Prefisso dei file di chiave")
     kg.add_argument("--force", action="store_true", help="Sovrascrive chiavi esistenti")
@@ -291,7 +421,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_COMMANDS = {"encrypt": cmd_encrypt, "decrypt": cmd_decrypt, "keygen": cmd_keygen, "transliterate": cmd_transliterate}
+_COMMANDS = {
+    "encrypt": cmd_encrypt,
+    "decrypt": cmd_decrypt,
+    "keygen": cmd_keygen,
+    "fido2": cmd_fido2,
+    "transliterate": cmd_transliterate,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -302,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
         return _COMMANDS[args.cmd](args)
     except CliError as exc:
         print(f"Errore: {exc}", file=sys.stderr)
-    except (ValueError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError, Fido2Error) as exc:
         print(f"Errore: {exc}", file=sys.stderr)
     return 1
 

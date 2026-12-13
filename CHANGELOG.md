@@ -2,6 +2,21 @@
 
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [Unreleased]
+
+### Aggiunto
+- **Secondo fattore FIDO2 / YubiKey** (estensione NXS3 opzionale, `docs/spec-nxs3-fido2.md`): flag `FIDO2` (bit 1),
+  blocco slot autenticato (AAD, coperto dalla firma), chiave dati casuale (DEK) avvolta per ogni chiavetta con
+  HKDF-SHA256 su `pw_key || PRF`. Le buste senza il flag restano identiche byte per byte (vettori invariati).
+- Nuovo modulo `nexa_fido2.py`: `PrfProvider`, `YubikeyPrfProvider` (python-fido2 >= 2.0, WebAuthn PRF; su
+  Windows usa l'API WebAuthn senza privilegi di amministratore), `FakePrfProvider` (solo test),
+  `CredentialStore` (`~/.config/kryptogram/fido2.json`, `%APPDATA%\kryptogram\fido2.json`).
+- API: `pack_nxs3_envelope(..., fido2=Fido2EncryptParams(...))`, `unpack_envelope(..., prf_provider=...)`,
+  `hkdf_sha256` (RFC 5869).
+- CLI: `kryptogram fido2 enroll|list|remove`, `encrypt --fido2 / --fido2-name` (prompt sequenziale per piu'
+  chiavette su una sola porta, avviso sulle chiavi escluse), `decrypt` usa la YubiKey in automatico.
+- Extra opzionale `pip install kryptogram[yubikey]`; nuovi vettori `tests/vectors/nxs3_fido2_vectors.json`.
+
 ## [1.1.0] - Security hardening
 
 Release di correzione a seguito di un audit di sicurezza verificato con PoC. Introduce il formato **NXS3**
