@@ -104,8 +104,7 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
 
 ## 6. Fase C: chiave pubblica e AI cieca
 
-Specifica: `docs/spec-krg4-recipients.md`. Codice nella PR della Fase C (bozza finché non è completa, vedi
-`CONTINUA.md`). Su Proxmox l'AI (o lo script) cifra **senza conoscere alcun segreto**: può solo chiudere, mai aprire.
+Specifica: `docs/spec-krg4-recipients.md`. Codice nella PR della Fase C (#10). Su Proxmox l'AI (o lo script) cifra **senza conoscere alcun segreto**: può solo chiudere, mai aprire.
 
 - [ ] **Identità sul PC**: `kryptogram identity new --name pc` (passphrase digitata da te; con `--fido2` anche la
   YubiKey). Conserva una copia del file `.krgid` fuori dal PC.
