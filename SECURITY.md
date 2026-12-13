@@ -2,14 +2,16 @@
 
 ## Stato
 
-KryptoGram 1.1.x e' software **Alpha**, non sottoposto ad audit crittografico indipendente. Non usarlo come unica
-protezione per dati la cui perdita o divulgazione avrebbe conseguenze gravi.
+KryptoGram e' software **Alpha**, non sottoposto ad audit crittografico indipendente. Non usarlo come unica
+protezione per dati la cui perdita o divulgazione avrebbe conseguenze gravi. Il formato **KRG4** (e con esso la firma
+ibrida, i destinatari a chiave pubblica e il server MCP) e' **in anteprima** fino a una revisione esterna indipendente;
+NXS3 resta il formato predefinito.
 
 ## Versioni supportate
 
 | Versione | Supporto |
 | --- | --- |
-| 1.1.x (NXS3) | Correzioni di sicurezza |
+| 1.1.x e ramo `main` (NXS3, KRG4 in anteprima) | Correzioni di sicurezza |
 | 1.0.x (NXS2 / Web NXS2) | Non supportata: contiene vulnerabilita' note, migrare a NXS3 (solo lettura legacy in Python) |
 
 ## Segnalare una vulnerabilita'
@@ -24,19 +26,56 @@ Le release sono firmate offline con SLH-DSA-SHA2-256s (FIPS 205) e attestate con
 `docs/RELEASE.md`. L'impronta della chiave pubblica di release va verificata anche su un canale indipendente dal
 repository. Se la chiave di release venisse compromessa o sostituita, lo annunceremo qui.
 
+## Modello di minaccia
+
+Formati e primitive (specifiche: `docs/spec-nxs3.md`, `docs/spec-krg4.md`, `docs/spec-krg4-recipients.md`):
+
+| Formato | Protezione | Parte asimmetrica |
+| --- | --- | --- |
+| NXS3 (predefinito) | Argon2id + XChaCha20-Poly1305 con l'intero header come AAD; secondo fattore YubiKey (FIDO2 PRF) opzionale | Solo firma **Ed25519** opzionale: non e' post-quantum, e' segnalata come non piu' sufficiente da sola (mai rifiutata) |
+| KRG4 (anteprima) | Cifratura a blocchi, padding Padme, nome e metadati cifrati, HKDF-SHA-512; stessa KDF e stesso secondo fattore di NXS3 | Firma ibrida **ML-DSA-87 + ECDSA P-384** (valida solo se verificano entrambe, controllata prima della derivazione della chiave) |
+| KRG4 con destinatari (anteprima) | La chiave del file e' avvolta per ogni destinatario (1-16, nessun identificativo nella busta) | KEM ibrido **ML-KEM-1024 + ECDH P-384**; con `--psk` serve anche la passphrase; senza `--no-passphrase` anche la passphrase apre la busta |
+
+Cosa si assume e cosa si vuole impedire:
+
+- **Attaccante che ottiene le buste** (cloud, chat, disco rubato): senza passphrase, YubiKey, identita' o quote non
+  legge nulla; Argon2id rallenta il brute force ma non lo rende impossibile. Con KRG4 a destinatari la riservatezza non
+  dipende da una passphrase e resiste a un attaccante quantistico finche' regge almeno uno tra ML-KEM-1024 e P-384.
+- **AI cieca** (agente AI, script o server MCP su Proxmox): puo' solo **cifrare** verso la chiave pubblica
+  (`encrypt --v4 --to ... --no-passphrase`). Non possiede ne' legge `.krgid`, quote o passphrase, e non espone alcuno
+  strumento che decifri o restituisca contenuti (`docs/mcp.md`). Le passphrase non vanno mai scritte nella chat con
+  l'AI. Chi controlla l'AI puo' pero' riempire il disco, creare nuove buste o (con `overwrite`) sostituire un `.krg`
+  nelle cartelle autorizzate: permessi e backup sono la difesa. Chi ha root sul server vede i file in chiaro durante la
+  cifratura.
+- **Perdita dell'identita'**: il segreto di recupero codex32 (quote Shamir K di N) e' un destinatario derivato in modo
+  deterministico; con meno di K quote non si ricava nulla. Le quote vanno conservate su carta, in luoghi diversi, e
+  controllate ogni 3 mesi (`kryptogram recovery check`).
+- **Fuori modello**: dispositivo compromesso (malware, keylogger, memoria), coercizione, analisi del traffico oltre
+  l'ordine di grandezza della dimensione.
+
 ## Limiti noti
 
-- Nessuna crittografia post-quantum: NXS3 e' simmetrico (XChaCha20-Poly1305 + Argon2id); un attaccante quantistico
-  resta limitato da Grover (sicurezza simmetrica dimezzata, 256 bit -> ~128), ma non c'e' scambio di chiavi.
-  Un KEM ibrido (X25519 + ML-KEM) e' lavoro futuro, non implementato.
+- Azzeramento della memoria **best effort**: Python non puo' azzerare la memoria in modo affidabile (stringhe/bytes
+  immutabili, copie del GC); le chiavi segrete di identita' sono `bytearray` azzerate dopo l'uso, ma segreti possono
+  restare in RAM, swap o crash dump. `MemoryLock` e' best effort.
+- Nella CLI, per le buste KRG4 **con destinatari** la firma ibrida e' verificata **dopo** lo sblocco dell'identita'
+  (serve una prima passata sul file per farlo prima); per le buste a passphrase la firma e' verificata prima della KDF.
+- La **Web Terminal non e' stata provata in browser reali** (solo test automatici con jsdom e interoperabilita' con i
+  vettori Python): le prove su Chrome/Edge/Firefox, su telefono e con YubiKey reale sono in `LOCAL_TODO.md`. Apre e
+  verifica KRG4 ma non cifra in KRG4, non firma mai e non apre le buste per destinatari.
+- **KRG4 e' in anteprima** fino a revisione esterna indipendente: non e' ancora il formato predefinito.
+- NXS3 e' simmetrico: nessun KEM; la sua firma Ed25519 e' falsificabile da un computer quantistico. Per Grover la
+  sicurezza simmetrica a 256 bit scende a ~128, comunque ampia.
 - Nessuna forward secrecy: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
 - La sicurezza dipende dalla forza della passphrase: Argon2id rallenta il brute force ma non lo impedisce.
-- Python non puo' azzerare la memoria in modo affidabile (stringhe/bytes immutabili, copie del GC): segreti
-  possono restare in RAM, swap o crash dump. `MemoryLock` e' best effort.
 - L'alfabeto a glifi (anche con chiave) e' una sostituzione monoalfabetica: **non e' cifratura** e si rompe con
-  l'analisi delle frequenze. Non affidarvi alcuna riservatezza.
-- La dimensione del file rivela solo l'ordine di grandezza (padding a bucket), non e' protezione da traffic analysis completa.
+  l'analisi delle frequenze. Non affidarvi alcuna riservatezza. Anche l'armatura kg32 e il Sigillo sono solo presentazione.
+- La dimensione del file rivela solo l'ordine di grandezza (padding a bucket in NXS3, Padme in KRG4), non e' protezione
+  da traffic analysis completa.
+- Una YubiKey registrata dopo la cifratura, o non collegata in quel momento, non apre quella busta; se si perdono tutte
+  le chiavi con slot e non c'e' altro modo di aprire (passphrase non basta), la busta e' irrecuperabile.
 - Un endpoint compromesso (malware, keylogger) annulla qualsiasi protezione.
-- Il Web Terminal e' cifratura lato client in JavaScript: la sicurezza dipende dal browser e dall'origine della pagina.
+- La Web Terminal e' cifratura lato client in JavaScript: la sicurezza dipende dal browser e dall'origine della pagina.
 - Estensione VS Code: il testo in chiaro transita brevemente in un file temporaneo privato in `os.tmpdir()`.
 - Il plugin Obsidian non esegue crittografia.
+- `open` e `view` non danno garanzie sul disco: la sovrascrittura dei temporanei non e' garantita su SSD.

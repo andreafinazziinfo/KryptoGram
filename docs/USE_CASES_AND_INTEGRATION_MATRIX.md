@@ -1,9 +1,10 @@
 # Casi d'uso e integrazioni
 
-> Stato: Alpha (v1.1.0), non sottoposto ad audit indipendente. Questo documento sostituisce la versione 1.0, che
-> conteneva affermazioni non vere: supporto post-quantum (mai implementato), firme Ed25519 "non ripudiabili" mai
-> verificate, glifi "immuni all'analisi di frequenza" e repository "sicuro al 100%". Specifica attuale:
-> [spec-nxs3.md](./spec-nxs3.md).
+> Stato: Alpha, non sottoposto ad audit indipendente. Questo documento sostituisce la versione 1.0, che
+> conteneva affermazioni non vere: supporto post-quantum (allora mai implementato), firme Ed25519 "non ripudiabili" mai
+> verificate, glifi "immuni all'analisi di frequenza" e repository "sicuro al 100%". Specifiche attuali:
+> [spec-nxs3.md](./spec-nxs3.md) (NXS3), [spec-krg4.md](./spec-krg4.md) e
+> [spec-krg4-recipients.md](./spec-krg4-recipients.md) (KRG4, anteprima). Uso pratico: [MANUALE.md](./MANUALE.md).
 
 ## Due livelli, da tenere separati
 
@@ -31,6 +32,7 @@ Non utile per: segretezza contro un avversario motivato, OCR/crawler/LLM, cold s
 | Integrità e provenienza | Verificare che una busta provenga da una chiave nota | `keygen`, `--sign-key`, `--verify-key`, `--require-signature` | Le firme Ed25519 non sono post-quantum; custodire la chiave privata |
 | Editor (VS Code) | Cifrare/decifrare selezioni | Estensione `vscode-kryptogram` (usa la CLI installata) | Testo in chiaro transita brevemente in un temp privato |
 | Obsidian | Visualizzare glifi e conservare buste NXS3 | Plugin `obsidian-kryptogram` | Il plugin non cifra né decifra |
+| Agente AI che deve cifrare file | Cifrare verso la tua chiave pubblica senza poter decifrare ("AI cieca") | `encrypt --v4 --to ... --no-passphrase`, server MCP ([mcp.md](./mcp.md)) | KRG4 in anteprima; la chiave segreta (`.krgid`) e le quote non vanno mai sul server |
 | Cold storage fisico | Se serve segretezza, incidere/stampare una **busta NXS3** o usare metodi dedicati (es. BIP-39 con passphrase, Shamir) | CLI | **Non** affidare seed phrase ai soli glifi |
 | Backup a lungo termine | Archiviare buste NXS3 insieme alla specifica | `docs/spec-nxs3.md` | Conservare anche i vettori di test e la versione del software |
 
@@ -50,6 +52,6 @@ Il piano di difesa anti-scraping è in [plans/ANTISCRAPING_IP_DEFENSE_9P_PLAN.md
 
 ## Roadmap sicurezza
 
-1. Audit crittografico indipendente.
-2. Valutare una modalità a chiave pubblica con KEM ibrido (X25519 + ML-KEM) basata su librerie validate (non implementata).
-3. Release firmate e verifica interoperabilità continua Python/Web con i vettori NXS3.
+1. Audit crittografico indipendente (anche di KRG4 e dei destinatari a chiave pubblica).
+2. La modalità a chiave pubblica con KEM ibrido **ML-KEM-1024 + ECDH P-384** è implementata in anteprima in KRG4 ([spec-krg4-recipients.md](./spec-krg4-recipients.md)); resta da fare la revisione esterna.
+3. Release firmate ([RELEASE.md](./RELEASE.md)) e verifica di interoperabilità continua Python/Web con i vettori NXS3 e KRG4.

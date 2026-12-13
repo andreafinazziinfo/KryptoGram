@@ -2,12 +2,14 @@
 
 # KryptoGram
 
-**Cifratura di file e testo con passphrase (NXS3) e un conlang a glifi fonetici come notazione visiva.**
+**Cifratura di file e testo con passphrase (NXS3, KRG4) o per destinatari a chiave pubblica, e un conlang a glifi fonetici come notazione visiva.**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
 [![CI](https://github.com/andreafinazziinfo/kryptogram/actions/workflows/ci.yml/badge.svg)](https://github.com/andreafinazziinfo/kryptogram/actions/workflows/ci.yml)
 
 *Stato: **Alpha**, non sottoposto ad audit crittografico indipendente.*
+
+**Manuale d'uso passo per passo: [docs/MANUALE.md](./docs/MANUALE.md).**
 
 </div>
 
@@ -17,7 +19,8 @@
 
 KryptoGram contiene due componenti **indipendenti**, da non confondere:
 
-1. **Cifratura NXS3** (la parte che protegge i dati). Busta simmetrica basata su passphrase:
+1. **Cifratura** (la parte che protegge i dati). Il formato storico e predefinito è **NXS3**, una busta simmetrica
+   basata su passphrase (il formato **KRG4**, in anteprima, è descritto più sotto):
    - KDF **Argon2id** (profili `desktop` 256 MiB / `mobile` 64 MiB);
    - cifratura autenticata **XChaCha20-Poly1305**, con l'intero header come dato associato (AAD);
    - **firme Ed25519 opzionali**, verificate prima della derivazione della chiave;
@@ -31,8 +34,11 @@ KryptoGram contiene due componenti **indipendenti**, da non confondere:
 
 ## Stato e garanzie
 
-- Versione **1.1.0**, Alpha. Nessun audit indipendente: non usarlo come unica difesa per dati critici.
-- Nessuna componente **post-quantum**: NXS3 è simmetrico, senza scambio di chiavi. Un KEM ibrido è solo nella roadmap.
+- Ultima versione pubblicata **1.1.0**; il ramo `main` è la 1.2 in sviluppo. Alpha, nessun audit indipendente: non
+  usarlo come unica difesa per dati critici.
+- **NXS3** (predefinito) è simmetrico, senza componenti post-quantum e senza scambio di chiavi. Le parti post-quantum
+  (firma ibrida ML-DSA-87 + ECDSA P-384, destinatari ML-KEM-1024 + ECDH P-384) esistono solo nel formato **KRG4**, che
+  resta **in anteprima** fino a una revisione indipendente.
 - Le versioni 1.0 dichiaravano ML-KEM/Kyber, firme verificate e sicurezza "al 100%": non era vero. Vedi [CHANGELOG.md](./CHANGELOG.md).
 
 ## Quick start
@@ -41,8 +47,11 @@ Requisiti: Python 3.10+.
 
 ```bash
 pip install .            # dalla radice del repository
-kryptogram --help
+kryptogram --help        # oppure: python -m kryptogram --help
 ```
+
+Extra opzionali: `pip install ".[yubikey]"` (YubiKey), `".[pq]"` (KRG4: firma ibrida e destinatari), `".[mcp]"` (server MCP).
+Installazione guidata per Windows e Proxmox: [docs/MANUALE.md](./docs/MANUALE.md).
 
 ```bash
 # Genera una coppia di chiavi Ed25519: chiave_firma.sk (segreta, 0600) e chiave_firma.pk (pubblica)
@@ -62,7 +71,8 @@ kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt --verify-key chiave_f
 kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt --require-signature
 ```
 
-I nomi esatti delle opzioni sono mostrati da `kryptogram <comando> --help`. L'output testuale è Base64url senza padding.
+I nomi esatti delle opzioni sono mostrati da `kryptogram <comando> --help` (anche per i sottocomandi, es.
+`kryptogram recovery check --help`). L'output testuale è Base64url senza padding.
 Il flag `--glyphs` (alias deprecato `--nexa`, rimosso nella 1.3) traslittera in glifi **prima** di cifrare; la chiave d'alfabeto va passata con `--alphabet-key-file`,
 `--alphabet-key-prompt` o `KRYPTOGRAM_ALPHABET_KEY`, mai in argv.
 
@@ -87,7 +97,7 @@ pip install .[yubikey]                     # installa anche il pacchetto fido2
 # Registra la chiave principale e una di riserva (PIN + tocco per ciascuna)
 kryptogram fido2 enroll --name principale
 kryptogram fido2 enroll --name riserva
-kryptogram fido2 list
+kryptogram fido2 list                      # (kryptogram fido2 remove --name NOME toglie una voce dall'elenco locale)
 
 # Cifra con tutte le chiavi registrate (se hai una sola porta, la CLI chiede di scambiarle: "s" salta)
 kryptogram encrypt --in nota.txt --out nota.nxs3 --fido2
@@ -110,6 +120,8 @@ kryptogram scan ~/Documenti --json
 
 # Migrazione dei file legacy (NXS2, NEXA1) a NXS3, con verifica byte per byte; gli originali non vengono toccati
 kryptogram migrate ~/Documenti/vecchi --out-dir ~/Documenti/nxs3 --reuse-passphrase
+# ...con --to v4 anche NXS3 -> KRG4 (anteprima)
+kryptogram migrate ~/Documenti/nxs3 --to v4 --out-dir ~/Documenti/krg4 --reuse-passphrase
 
 # Passphrase casuale: 7 parole da una lista fissa di 8192 = 91 bit (generatore crittografico del sistema)
 kryptogram passgen --words 7 --show-glyphs
@@ -138,8 +150,8 @@ Strato di presentazione sopra NXS3: **non è cifratura**, la riservatezza viene 
 ```bash
 kryptogram armor   --in busta.nxs3 --out busta.kg32 --kind env   # glifi; --ascii per bech32m puro
 kryptogram dearmor --in busta.kg32 --out busta.nxs3              # valida ogni riga e indica quella sbagliata
-kryptogram sigil   --pubkey firmatario.pk                         # randomart + nome pronunciabile + impronta
-kryptogram sigil   --in busta.nxs3                                # sigillo della chiave che ha firmato
+kryptogram sigil   --pubkey firmatario.pk                         # randomart + nome pronunciabile + impronta (chiave Ed25519 esadecimale)
+kryptogram sigil   --in busta.nxs3                                # sigillo della chiave che ha firmato (busta NXS3 firmata)
 ```
 
 Tipi: `env` (busta), `pk` (chiave pubblica), `share` (quota di recupero, file 0600). Ogni riga ha un checksum
@@ -192,6 +204,7 @@ kryptogram identity from-recovery --shares-file quote.txt --out recupero.krgpub
 kryptogram encrypt --v4 --in relazione.docx --out relazione.krg --to pc.krgpub --to-recovery recupero.krgpub --no-passphrase
 kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub                  # con passphrase: la apre anche da sola
 kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub --psk            # servono identità E passphrase
+# --to e --to-recovery si possono ripetere/combinare (fino a 16 destinatari in tutto)
 
 # 4. Decifra con l'identità oppure con le quote di recupero
 kryptogram decrypt --in relazione.krg --out relazione.docx --identity pc
@@ -207,7 +220,7 @@ kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-f
 
 ### Server MCP per l'AI (mini PC Proxmox)
 
-`python -m kryptogram.mcp_server --config mcp.toml` (extra `pip install ".[mcp]"`) espone a un'AI solo cinque strumenti:
+`python -m kryptogram.mcp_server --config mcp.toml [--check]` (comando equivalente `kryptogram-mcp`; extra `pip install ".[mcp]"`) espone a un'AI solo cinque strumenti:
 `encrypt_file` (sempre KRG4 verso le tue chiavi pubbliche, senza segreti), `list_files`, `scan`, `verify_file` e
 `public_identity`. Nessuno strumento decifra; i percorsi devono stare nelle cartelle autorizzate, i file `.krgid` e le
 quote sono rifiutati e le destinazioni possono essere solo file `.krg`. Installazione e modello di minaccia:
@@ -236,7 +249,8 @@ Conserva le quote in luoghi diversi e non fotografarle nel cloud. Procedura e pr
   garantita, e le applicazioni possono tenere copie in cache. Su Linux la cartella temporanea è creata in `/dev/shm` (RAM),
   quindi il file in chiaro non tocca il disco; `--tmpdir` sceglie un'altra base.
 
-Entrambi supportano NXS3, NXS2, NEXA1 e KRG4, firme e YubiKey.
+Entrambi supportano NXS3, NXS2, NEXA1 e KRG4 (con passphrase), firme e YubiKey. Le buste per destinatari a chiave
+pubblica (`--to`) non si aprono con `view`/`open`: si usa `decrypt --identity` o `decrypt --recovery`.
 
 ## Web Terminal
 
@@ -270,6 +284,7 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 ## Formato e sicurezza
 
 - Specifica normativa: [docs/spec-nxs3.md](./docs/spec-nxs3.md); vettori di test in `tests/vectors/`.
+- KRG4 e destinatari: [docs/spec-krg4.md](./docs/spec-krg4.md), [docs/spec-krg4-recipients.md](./docs/spec-krg4-recipients.md); recupero: [docs/spec-recovery.md](./docs/spec-recovery.md); armatura kg32: [docs/spec-kg32.md](./docs/spec-kg32.md).
 - Whitepaper (in parte storico, NXS2): [docs/whitepaper.md](./docs/whitepaper.md).
 - Segnalazione vulnerabilità e limiti noti: [SECURITY.md](./SECURITY.md).
 
@@ -278,7 +293,9 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 - La sicurezza dipende dalla **passphrase**: Argon2id rallenta il brute force ma non lo rende impossibile. Usa frasi lunghe e casuali.
 - Nessuna *forward secrecy*: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
 - Protezione post-quantum asimmetrica solo nella modalità a destinatari di KRG4 (ML-KEM-1024 + P-384, anteprima) e nelle firme ibride ML-DSA-87 + ECDSA P-384; NXS3 usa solo firme Ed25519, che un computer quantistico potrebbe falsificare.
-- Python non può azzerare la memoria in modo affidabile: segreti possono restare in RAM/swap. `MemoryLock` è best effort.
+- Python non può azzerare la memoria in modo affidabile: segreti possono restare in RAM/swap. `MemoryLock` e l'azzeramento delle chiavi dopo l'uso sono best effort.
+- Nella CLI, per le buste con destinatari la firma è verificata dopo lo sblocco dell'identità (non prima, come per le buste a passphrase).
+- La Web Terminal non è ancora stata provata in browser reali (solo test automatici con jsdom).
 - Un dispositivo compromesso (malware, keylogger) annulla ogni protezione.
 
 ## Componenti
@@ -296,7 +313,10 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 | `obsidian-kryptogram/` | Plugin Obsidian: solo visualizzazione, **nessuna crittografia** |
 | `nexa_*.py`, `kryptogram_*.py`, `cyclelab_bridge.py`, `gui_nexa.py` | Shim di compatibilità con i vecchi nomi dei moduli (`DeprecationWarning`, rimossi nella 1.3) |
 | `run_ci.py` | Runner locale di test e controlli |
+| `kryptogram/mcp_server.py` | Server MCP «AI cieca» (`kryptogram-mcp`): solo cifratura e verifica |
+| [docs/MANUALE.md](./docs/MANUALE.md) | Manuale d'uso |
 | [LOCAL_TODO.md](./LOCAL_TODO.md) | Verifiche manuali ancora da fare |
+| [CONTINUA.md](./CONTINUA.md) | Stato dei lavori e prompt per riprenderli |
 
 ## Tavola dei glifi
 
@@ -313,9 +333,8 @@ installare.
 
 ## Roadmap
 
-- KRG4 come formato predefinito dopo una revisione indipendente; KRG4 nella Web Terminal (decifratura e verifica).
-- Modalità a chiave pubblica **ML-KEM-1024 + P-384** (CNSA 2.0), con il segreto di recupero come destinatario: implementata in anteprima (vedi sopra); resta da fare la revisione indipendente.
-- Server MCP per far cifrare un agente AI senza che possa decifrare.
+- KRG4 come formato predefinito dopo una revisione indipendente (già implementati, in anteprima: Web Terminal in sola apertura/verifica, destinatari **ML-KEM-1024 + P-384** con il recupero come destinatario, server MCP).
+- Quando sarà pubblicato lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva.
 - Audit crittografico indipendente prima di qualsiasi dichiarazione di "sicuro".
 
 ## Licenza

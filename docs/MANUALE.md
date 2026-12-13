@@ -1,0 +1,373 @@
+# Manuale d'uso di KryptoGram
+
+Manuale pratico per l'uso quotidiano. Stato: **Alpha**, senza audit indipendente; il formato **KRG4** è in anteprima
+(vedi [SECURITY.md](../SECURITY.md)). Ogni comando qui sotto esiste davvero: per le opzioni complete usa
+`kryptogram <comando> --help` (anche per i sottocomandi, es. `kryptogram recovery check --help`).
+Il comando equivale a `python -m kryptogram`.
+
+## Indice
+
+1. [Installazione](#1-installazione)
+2. [Primi passi](#2-primi-passi)
+3. [Uso quotidiano](#3-uso-quotidiano)
+4. [YubiKey](#4-yubikey)
+5. [Recupero con quote codex32](#5-recupero-con-quote-codex32)
+6. [Identità e cifratura per destinatari (AI cieca)](#6-identità-e-cifratura-per-destinatari-ai-cieca)
+7. [Server MCP su Proxmox](#7-server-mcp-su-proxmox)
+8. [Web Terminal (PC e telefono)](#8-web-terminal-pc-e-telefono)
+9. [Release e verifica delle firme](#9-release-e-verifica-delle-firme)
+10. [Cosa NON fare](#10-cosa-non-fare)
+11. [Risoluzione dei problemi](#11-risoluzione-dei-problemi)
+
+## Quale formato uso?
+
+| Formato | Quando | Come si crea |
+| --- | --- | --- |
+| **NXS3** | Predefinito: passphrase (+ YubiKey facoltativa), firma Ed25519 facoltativa | `kryptogram encrypt` |
+| **KRG4** (anteprima) | File grandi (a blocchi), nome cifrato, firma ibrida post-quantum, destinatari a chiave pubblica | `kryptogram encrypt --v4` |
+| `NXS2`, `NEXA1` | Solo lettura dei file vecchi, per migrarli | `kryptogram decrypt` / `migrate` |
+| **kg32** | Solo trascrizione in testo (glifi o ASCII) di buste, chiavi pubbliche e quote: non è cifratura | `kryptogram armor` |
+
+I glifi (`--glyphs`, `transliterate`) sono una notazione visiva e **non proteggono nulla**: la riservatezza viene
+sempre dalla cifratura.
+
+## 1. Installazione
+
+Serve Python 3.10 o più recente. Dalla radice del repository (clone di `https://github.com/andreafinazziinfo/KryptoGram`).
+
+### PC Windows 11 Pro
+
+Apri **PowerShell non amministratore** (con i privilegi di amministratore la YubiKey verrebbe usata in modo diverso):
+
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install ".[yubikey,pq]"
+kryptogram --help
+```
+
+- Extra `yubikey`: pacchetto `fido2`, serve per `kryptogram fido2 ...` e per `--fido2`.
+- Extra `pq`: `cryptography >= 47`, serve per KRG4 (firma ibrida, destinatari, `identity`).
+- Senza extra funziona solo NXS3 senza YubiKey.
+- Le configurazioni (identità, YubiKey registrate, profili KDF) stanno in `%APPDATA%\kryptogram`
+  (cartella `identities` per le identità); si sposta con la variabile `KRYPTOGRAM_CONFIG_DIR`.
+- Per aggiornare: `git pull`, poi di nuovo `python -m pip install ".[yubikey,pq]"`.
+
+### Mini PC Proxmox (solo server MCP)
+
+Sul server non serve la YubiKey e non va mai copiata un'identità. Installazione completa in
+[mcp.md](./mcp.md); in breve, in un venv dedicato dal clone:
+
+```bash
+python3 -m venv /opt/krg-mcp/venv
+/opt/krg-mcp/venv/bin/pip install '/percorso/del/clone[mcp]'
+```
+
+Extra `mcp`: pacchetto `mcp` e `cryptography >= 47`.
+
+### Sviluppo (facoltativo)
+
+```bash
+pip install -e ".[dev]"
+pytest -q
+ruff check .
+```
+
+## 2. Primi passi
+
+```bash
+kryptogram passgen --words 7 --show-glyphs      # passphrase casuale: 7 parole = 91 bit
+kryptogram dice --words 7                       # oppure con dadi fisici
+kryptogram calibrate --target-seconds 2 --name pc   # facoltativo: profilo Argon2id tarato sul tuo PC
+```
+
+Poi una prova completa su un file inutile:
+
+```bash
+echo "prova" > prova.txt
+kryptogram encrypt --in prova.txt --out prova.nxs3          # chiede la passphrase due volte
+kryptogram decrypt --in prova.nxs3 --out prova_ok.txt
+```
+
+Le passphrase si digitano **solo nel terminale** (senza eco). Mai da argomenti o variabili d'ambiente.
+`--passphrase-stdin` esiste solo per script e automazioni tue: non usarlo con un'AI.
+
+## 3. Uso quotidiano
+
+### Cifrare e decifrare in KRG4
+
+```bash
+pip install ".[pq]"                                    # una volta sola, se non l'hai già fatto
+kryptogram encrypt --v4 --in archivio.zip --out archivio.krg
+kryptogram decrypt --in archivio.krg --out archivio.zip
+```
+
+Opzioni utili di `encrypt --v4`: `--anonymize` (nome pubblico casuale; `--out` è una cartella), `--no-name` (non salva il
+nome originale), `--chunk-size 1m`, `--armor` (testo Base64url) o `--armor kg32`, `--profile mobile|desktop|<nome>`.
+Per riavere il nome originale: `kryptogram decrypt --in ./cartella/3f9a....krg --restore-name --out-dir ./ripristino`.
+`--force` sovrascrive un file di destinazione esistente.
+
+### Firma ibrida (KRG4) e firma Ed25519 (NXS3)
+
+```bash
+kryptogram keygen --pq --out chiave                    # chiave.pqsk (segreta, 0600) e chiave.pqpk (pubblica)
+kryptogram encrypt --v4 --in contratto.pdf --out contratto.krg --sign-key chiave.pqsk
+kryptogram decrypt --in contratto.krg --out contratto.pdf --verify-key chiave.pqpk --require-signature
+```
+
+La firma ibrida **ML-DSA-87 + ECDSA P-384** è valida solo se verificano entrambe le componenti ed è controllata prima di
+derivare la chiave. Per NXS3 (firma Ed25519, non post-quantum):
+
+```bash
+kryptogram keygen --out chiave_firma                   # chiave_firma.sk e chiave_firma.pk
+kryptogram encrypt --in nota.txt --out nota.nxs3 --sign-key chiave_firma.sk
+kryptogram decrypt --in nota.nxs3 --out nota_ok.txt --verify-key chiave_firma.pk --require-signature
+```
+
+Una firma presente ma non valida è sempre un errore. Le firme solo Ed25519 sono segnalate come non più sufficienti da sole
+(avviso NSA del dicembre 2026), mai rifiutate. Custodisci le chiavi segrete di firma (`.sk`, `.pqsk`) come le passphrase.
+
+### Armatura kg32 e Sigillo
+
+Per stampare o ricopiare a mano una busta, una chiave pubblica o una quota:
+
+```bash
+kryptogram armor   --in busta.nxs3 --out busta.kg32 --kind env     # glifi; aggiungi --ascii per testo ASCII
+kryptogram dearmor --in busta.kg32 --out busta.nxs3                # indica la riga sbagliata e propone la correzione
+kryptogram sigil   --pubkey chiave_firma.pk                        # impronta visiva di una chiave Ed25519 (esadecimale)
+kryptogram sigil   --in busta.nxs3                                 # sigillo di chi ha firmato una busta NXS3
+```
+
+`--kind` vale `env` (busta), `pk` (chiave pubblica), `share` (quota). L'armatura non cifra: la riservatezza resta quella
+della busta. Anche `decrypt` accetta direttamente file kg32.
+
+### Scansione dei file (senza passphrase)
+
+```bash
+kryptogram scan "$HOME/Documenti"          # PowerShell: kryptogram scan "$HOME\Documents"
+kryptogram scan cartella --json
+```
+
+Mostra per ogni file formato, rischio (ok / migrare / esposto) e parametri KDF. Un testo protetto solo dai glifi è
+**esposto**: leggibile da chiunque. Le buste solo-destinatari mostrano «nessuna KDF (solo destinatari)».
+
+### Migrare i vecchi file
+
+```bash
+kryptogram migrate cartella_vecchia --out-dir cartella_nxs3 --reuse-passphrase            # NXS2/NEXA1 -> NXS3
+kryptogram migrate cartella_nxs3 --to v4 --out-dir cartella_krg4 --reuse-passphrase       # NXS3 -> KRG4
+```
+
+Prima di tutto un **backup** dei file originali e prova su una copia. `migrate` verifica ogni file byte per byte e non
+tocca gli originali: aprine a mano qualcuno prima di eliminare i vecchi. Opzioni: `--profile`, `--sign-key`, `--fido2`,
+`--force`. Le buste della vecchissima Web Terminal (AES-GCM/PBKDF2, «NXS2 web») non si migrano: vanno aperte con la
+versione precedente del programma.
+
+### Leggere senza lasciare file: `view` e `open`
+
+```bash
+kryptogram view appunti.krg                         # mostra il testo nel terminale, nulla su disco
+kryptogram open relazione.krg                       # decifra in una cartella temporanea privata e apre l'app predefinita
+kryptogram open relazione.krg --app notepad         # con un'app a scelta (--tmpdir sceglie la cartella temporanea)
+```
+
+Alla chiusura `open` sovrascrive e rimuove la cartella (su SSD la sovrascrittura non è garantita; su Linux la cartella è
+in `/dev/shm`, cioè in RAM). Entrambi accettano `--verify-key` e `--require-signature`. **Non** aprono le buste per
+destinatari (`--to`): per quelle serve `decrypt --identity` o `decrypt --recovery` (sezione 6).
+
+### Traslitterazione in glifi
+
+`kryptogram transliterate --text "ciao"` (e `--reverse`) o `encrypt --glyphs` riscrivono in glifi: solo notazione.
+La chiave d'alfabeto va passata con `--alphabet-key-file` o `--alphabet-key-prompt`, mai in `--alphabet-key`.
+
+## 4. YubiKey
+
+Con la YubiKey 5C NFC come secondo fattore servono passphrase **e** chiavetta (PIN + tocco). Specifica:
+[spec-nxs3-fido2.md](./spec-nxs3-fido2.md).
+
+1. Con **Yubico Authenticator** imposta un PIN FIDO2 (8 o più caratteri). Dopo 8 PIN errati la parte FIDO2 si blocca e il
+   reset cancella le credenziali: non provare PIN a caso.
+2. Registra la chiave principale e quella di riserva:
+
+   ```bash
+   kryptogram fido2 enroll --name principale
+   kryptogram fido2 enroll --name riserva
+   kryptogram fido2 list
+   ```
+
+3. Cifra con **tutte** le chiavi collegate (la CLI chiede di inserirle una alla volta):
+
+   ```bash
+   kryptogram encrypt --in nota.txt --out nota.nxs3 --fido2
+   kryptogram encrypt --v4 --in nota.txt --out nota.krg --fido2-name principale     # solo alcune
+   ```
+
+4. Decifra: la YubiKey viene chiesta in automatico.
+
+   ```bash
+   kryptogram decrypt --in nota.nxs3 --out nota_ok.txt
+   ```
+
+Limite importante: le chiavi che dovranno aprire il file devono essere collegate **durante la cifratura**. Una chiave
+registrata dopo, o non presente in quel momento, non aprirà quella busta; se perdi tutte le chiavi con slot la busta è
+irrecuperabile. Per togliere una voce dall'elenco locale: `kryptogram fido2 remove --name NOME`.
+
+Credenziali registrate dal browser (sezione 8): `kryptogram fido2 import descrittore.json [--name NOME]` e
+`kryptogram fido2 export --name NOME --out backup.json`. Con un'identità (sezione 6) la YubiKey può proteggere anche il
+file `.krgid` (`identity new --name pc --fido2`).
+
+Telefono Samsung: la YubiKey 5C NFC si usa solo dalla Web Terminal su https (sezione 8); la CLI gira sul PC.
+Non collegare la YubiKey al server Proxmox.
+
+## 5. Recupero con quote codex32
+
+`recovery` divide un segreto in **K di N** quote (standard codex32, BIP-93): con meno di K quote non si ricava nulla.
+Specifica e procedura: [spec-recovery.md](./spec-recovery.md). Consigliato **2 di 3**.
+
+```bash
+kryptogram recovery new --threshold 2 --shares 3 --glyphs --print ./quote      # nuovo segreto di recupero + pagine stampabili
+kryptogram recovery split -k 2 -n 3 --passphrase                              # divide una passphrase tua (max 61 byte UTF-8)
+kryptogram recovery combine                                                    # ricostruisce dalle quote, solo su terminale
+kryptogram recovery check                                                      # controlla le quote senza mostrare il segreto
+```
+
+- `--print DIR` scrive una pagina per quota (file 0600): stampala, poi **cancella i file**. Conserva le quote in
+  **luoghi fisici diversi**, su carta, mai fotografate né nel cloud, né per e-mail o chat.
+- `combine` e `check` chiedono le quote una alla volta (nascoste); con `--shares-file FILE` leggono un file con una quota
+  per riga (permessi 0600), da cancellare subito dopo. Se hai sbagliato un carattere, il programma indica la quota e propone
+  la correzione.
+- **Prova ogni 3 mesi**: `kryptogram recovery check` con un sottoinsieme diverso di K quote, controllando a vista che ogni
+  quota sia leggibile. Annota solo data ed esito. Se una quota è rovinata, genera un nuovo set e distruggi il vecchio.
+
+## 6. Identità e cifratura per destinatari (AI cieca)
+
+Con `--to` si cifra **solo con una chiave pubblica**: chi cifra (anche un'AI) non conosce alcun segreto e non può decifrare.
+KEM ibrido **ML-KEM-1024 + ECDH P-384**, KRG4 in anteprima ([spec-krg4-recipients.md](./spec-krg4-recipients.md)).
+Richiede l'extra `pq`.
+
+### Sul PC: crea l'identità e la chiave pubblica
+
+```bash
+kryptogram identity new --name pc                       # chiede la passphrase; con --fido2 anche la YubiKey
+kryptogram identity list                                # nome, rid (SHA3-256) e se serve la YubiKey
+kryptogram identity export --name pc --out pc.krgpub    # chiave pubblica (--armor per testo kg32)
+```
+
+La chiave segreta è il file `pc.krgid` (cifrato, in `<config>\identities`). **Fanne una copia fuori dal PC** e non copiarla
+mai su un server.
+
+### Destinatario di recupero
+
+```bash
+kryptogram identity from-recovery --out recupero.krgpub        # chiede le quote; salva solo la chiave PUBBLICA
+```
+
+Il segreto di recupero non viene stampato né salvato. Esegui il comando su una macchina fidata.
+
+### Cifrare (anche da un'AI o da Proxmox)
+
+```bash
+kryptogram encrypt --v4 --in relazione.docx --out relazione.krg --to pc.krgpub --to-recovery recupero.krgpub --no-passphrase
+kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub              # la passphrase apre anche da sola
+kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub --psk        # servono identità E passphrase
+```
+
+`--to` si può ripetere (fino a 16 destinatari). Con `--no-passphrase` non c'è nessuna KDF e nessun segreto: la busta si apre
+solo con un'identità o con il recupero. Nella busta non c'è alcun identificativo del destinatario.
+
+### Decifrare
+
+```bash
+kryptogram decrypt --in relazione.krg --out relazione.docx --identity pc
+kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-file quote.txt     # emergenza (o senza --shares-file: le chiede)
+```
+
+`--identity` si ripete per più identità; `-v` indica con quale slot si è aperta la busta. Gli errori sono uniformi: non
+rivelano quale destinatario ha fallito. Nota: nella CLI la firma di una busta con destinatari è verificata dopo lo sblocco
+dell'identità.
+
+## 7. Server MCP su Proxmox
+
+Il server `python -m kryptogram.mcp_server` (comando `kryptogram-mcp`, extra `mcp`) permette a un'AI di **cifrare** file verso
+le tue chiavi pubbliche e di elencarli, scansionarli e verificarli, ma **mai decifrare**. Installazione, `mcp.toml`, utente
+dedicato, configurazione del client e modello di minaccia: **[mcp.md](./mcp.md)**.
+
+```bash
+python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check     # stampa le impronte ed esce
+python -m kryptogram.mcp_server --help
+```
+
+Sul server vanno **solo** i `.krgpub`. Confronta le impronte di `--check` con `kryptogram identity list` sul PC. Il file
+cifrato `.krg` lo copi sul PC e lo apri con `decrypt --identity pc` (o col recupero). L'originale in chiaro resta sul server:
+rimuovilo tu.
+
+## 8. Web Terminal (PC e telefono)
+
+La pagina [index.html](../index.html) cifra/decifra NXS3 e apre/verifica KRG4 interamente nel browser, senza rete.
+Note tecniche: [web/README.md](../web/README.md). **Non ancora provata in browser reali** (solo test automatici).
+
+**PC**: nella cartella del repository esegui `python -m http.server 8000` e apri `http://localhost:8000` (usa `localhost`,
+non `127.0.0.1`). Limiti: non firma mai (solo verifica), non cifra in KRG4, non apre le buste per destinatari (solo CLI).
+
+**YubiKey nel browser** (WebAuthn PRF; serve `https` o `http://localhost`):
+
+1. nella pagina premi «Registra YubiKey per questo sito» (PIN + tocco) e scarica il descrittore JSON;
+2. sul PC: `kryptogram fido2 import kryptogram-fido2-yubikey-web.json`;
+3. cifra con `kryptogram encrypt --in nota.txt --out nota.nxs3 --fido2` (la busta avrà uno slot anche per il browser);
+4. decifra nella pagina con passphrase e YubiKey.
+
+Una credenziale vale solo per il sito su cui è registrata (`localhost` e un host https sono due credenziali diverse).
+
+**Telefono Samsung (Chrome, NFC)**: WebAuthn richiede https. Pubblica la Web Terminal su un host https di tua scelta (per
+esempio GitHub Pages), registra lì la YubiKey, importa il descrittore nella CLI sul PC, cifra con `--fido2`; sul telefono
+apri la pagina e avvicina la YubiKey all'antenna NFC. Per i file da aprire sul telefono usa il profilo `mobile`
+(`encrypt --profile mobile`).
+
+## 9. Release e verifica delle firme
+
+Le release hanno attestazioni Sigstore, checksum, SBOM e una firma offline **SLH-DSA-SHA2-256s** su `SHA512SUMS`.
+Procedura completa: [RELEASE.md](./RELEASE.md). Da utente:
+
+```bash
+gh attestation verify kryptogram-X.Y.Z-py3-none-any.whl --repo andreafinazziinfo/kryptogram
+python scripts/release/slhdsa.py verify --pub kg-release.pk SHA512SUMS SHA512SUMS.slhdsa.sig
+sha256sum -c SHA256SUMS
+```
+
+Controlla che l'impronta della chiave pubblica stampata coincida con quella pubblicata nel README e su un canale
+indipendente. Se qualcosa non coincide, **non installare**. La firma richiede liboqs (vedi RELEASE.md); la chiave segreta di
+release resta offline e non va mai in CI o su GitHub.
+
+## 10. Cosa NON fare
+
+- **Mai la passphrase (o le quote, o `.krgid`) nella chat con l'AI**, in un messaggio, in un prompt o in un file che l'AI
+  può leggere. L'AI cifra, non decifra mai.
+- Mai `.krgid` o quote di recupero sul server Proxmox o in una cartella autorizzata al server MCP; sul server solo `.krgpub`.
+- Mai la passphrase in argv, variabili d'ambiente o cronologia della shell (`--alphabet-key` e simili sono sconsigliati).
+- Mai fotografare le quote nel cloud, inviarle per e-mail/chat o tenerne due nello stesso posto.
+- Non considerare i glifi, kg32 o il Sigillo come cifratura. Non affidare seed phrase ai soli glifi.
+- Non provare PIN a caso sulla YubiKey (8 errori = blocco). Non perdere tutte le chiavi con slot.
+- Non migrare senza backup; non eliminare gli originali prima di aver aperto a mano qualche file nuovo.
+- Non usare KRG4 come unica difesa di dati critici (anteprima, senza revisione esterna).
+- Non lanciare la CLI da un terminale amministratore con la YubiKey; non incollare comandi di cui non capisci le opzioni.
+- Non mettere la chiave segreta di release (SLH-DSA) su GitHub o in CI.
+
+## 11. Risoluzione dei problemi
+
+| Sintomo | Causa probabile e rimedio |
+| --- | --- |
+| `stdin non interattivo: i segreti si leggono solo dal terminale` | Normale: la passphrase si digita nel terminale. Per script tuoi usa `--passphrase-stdin`. |
+| `Questa busta si apre solo con un'identità o con il recupero` | Busta creata con `--no-passphrase`: usa `decrypt --identity NOME` o `--recovery`; `view`/`open` non la aprono. |
+| Errore su KRG4, firma ibrida o `identity` per libreria mancante | Installa l'extra: `python -m pip install ".[pq]"`. |
+| `fido2` non trovato | Installa l'extra: `python -m pip install ".[yubikey]"`. |
+| La YubiKey non apre una busta | Non era collegata e registrata durante la cifratura; ricifra con tutte le chiavi collegate. |
+| Il file di output esiste già | Aggiungi `--force` (sovrascrive) oppure scegli un altro nome. |
+| `migrate` non apre una busta della vecchia Web Terminal | Le buste AES-GCM/PBKDF2 non si migrano: usa la versione precedente (commit `46243a7`) e ricifra. |
+| Firma «ambra» nella Web Terminal | Firma valida ma firmatario non verificato, oppure solo Ed25519: indica il firmatario atteso (`.pqpk`). |
+| «WebCrypto non disponibile» nella Web Terminal | Apri la pagina da `https` o `http://localhost`, non da `file://`. |
+| WebAuthn/YubiKey non funziona nel browser | Serve https o `localhost`; la credenziale vale solo per quel sito. Usa `localhost`, non `127.0.0.1`. |
+| `recovery combine` segnala una quota sbagliata | Ricopia la quota: il programma indica posizione e correzione; controlla di usare quote dello stesso set (stesso identificativo). |
+| Il server MCP non parte | Esegui `--check`: la configurazione è rifiutata se manca la chiave, punta a un `.krgid`, o una cartella non esiste. |
+| Su Python 3.10 `mcp.toml` non funziona | Per Python 3.10 la configurazione deve essere `.json` (TOML richiede 3.11+). |
+| Altro | Ripeti il comando con `--help`; in caso di dubbio non cancellare gli originali e annota il messaggio esatto. |

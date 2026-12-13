@@ -50,7 +50,8 @@ sudo useradd --system --create-home --home-dir /opt/krg-mcp --shell /usr/sbin/no
 
 # ambiente virtuale e installazione (con l'extra mcp)
 sudo -u krgmcp python3 -m venv /opt/krg-mcp/venv
-sudo -u krgmcp /opt/krg-mcp/venv/bin/pip install 'kryptogram[mcp]'
+# (finché il pacchetto non è su PyPI: da un clone o da una wheel della release; poi, ad esempio:)
+sudo -u krgmcp /opt/krg-mcp/venv/bin/pip install '/percorso/del/clone[mcp]'
 
 # cartelle: l'AI scrive qui, l'utente krgmcp non ha altro accesso
 sudo install -d -o krgmcp -g krgmcp -m 0700 /srv/krg/inbox
