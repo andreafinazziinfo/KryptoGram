@@ -170,6 +170,41 @@ kryptogram migrate ./archivio --to v4 --reuse-passphrase
 Per `--v4` l'uscita è binaria; per testo usa `--armor base64url` o `--armor kg32`. Dopo l'avviso NSA del 2 dicembre
 2026 le firme solo Ed25519 di NXS3 sono segnalate come non più sufficienti da sole, mai rifiutate.
 
+## Cifratura per destinatari a chiave pubblica (AI cieca, anteprima)
+
+Con `encrypt --v4 --to` si cifra **senza conoscere alcun segreto**, solo con la chiave pubblica del destinatario
+([docs/spec-krg4-recipients.md](./docs/spec-krg4-recipients.md)). Serve a tre cose: un agente AI che cifra ma non può
+decifrare, il segreto di recupero Shamir come destinatario di ogni file, più identità per lo stesso utente (PC, riserva).
+Il KEM è ibrido **ML-KEM-1024 + ECDH P-384** (livello CNSA 2.0; nessun algoritmo inventato, nessuna cascata). Richiede
+`pip install ".[pq]"`. Nella busta non c'è alcun identificativo del destinatario: in decifratura si provano tutti gli slot.
+
+```bash
+# 1. Identità: la chiave segreta resta cifrata (passphrase, e YubiKey con --fido2) in <config>/identities/pc.krgid
+kryptogram identity new --name pc
+kryptogram identity list                                     # nome, rid (SHA3-256) e se serve la YubiKey
+kryptogram identity export --name pc --out pc.krgpub         # chiave pubblica da condividere (--armor per testo kg32)
+
+# 2. Destinatario di recupero: dalle quote codex32 si ricava SOLO la chiave pubblica (il segreto non si salva)
+kryptogram recovery new --threshold 2 --shares 3 --print ./quote
+kryptogram identity from-recovery --shares-file quote.txt --out recupero.krgpub
+
+# 3. Cifra senza passphrase ("AI cieca"): nessuna KDF, nessun segreto; si apre solo con un'identità o col recupero
+kryptogram encrypt --v4 --in relazione.docx --out relazione.krg --to pc.krgpub --to-recovery recupero.krgpub --no-passphrase
+kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub                  # con passphrase: la apre anche da sola
+kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub --psk            # servono identità E passphrase
+
+# 4. Decifra con l'identità oppure con le quote di recupero
+kryptogram decrypt --in relazione.krg --out relazione.docx --identity pc
+kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-file quote.txt
+```
+
+- Fino a 16 destinatari (`--to` si ripete; `--to-recovery` aggiunge quello di recupero). `scan` mostra «nessuna KDF
+  (solo destinatari)» per le buste create con `--no-passphrase`.
+- `--psk` lega la chiave dei destinatari alla passphrase: il file resta protetto anche se cadessero sia ML-KEM sia P-384.
+- Gli errori di decifratura sono uniformi: non rivelano quale destinatario o slot ha fallito. Le chiavi segrete in
+  memoria sono azzerate dopo l'uso (best effort). Conserva comunque una copia di `pc.krgid` e le quote in luoghi diversi.
+- L'AI (o qualunque programma senza identità né quote) può solo cifrare: non ha nulla con cui decifrare.
+
 ## Recupero con quote Shamir
 
 `kryptogram recovery` divide un segreto in **K di N** quote con lo standard **codex32 (BIP-93)**: con meno di K quote
@@ -234,7 +269,7 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 
 - La sicurezza dipende dalla **passphrase**: Argon2id rallenta il brute force ma non lo rende impossibile. Usa frasi lunghe e casuali.
 - Nessuna *forward secrecy*: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
-- Nessuna protezione post-quantum asimmetrica (non c'è parte asimmetrica oltre alle firme Ed25519, che un computer quantistico potrebbe falsificare).
+- Protezione post-quantum asimmetrica solo nella modalità a destinatari di KRG4 (ML-KEM-1024 + P-384, anteprima) e nelle firme ibride ML-DSA-87 + ECDSA P-384; NXS3 usa solo firme Ed25519, che un computer quantistico potrebbe falsificare.
 - Python non può azzerare la memoria in modo affidabile: segreti possono restare in RAM/swap. `MemoryLock` è best effort.
 - Un dispositivo compromesso (malware, keylogger) annulla ogni protezione.
 
@@ -271,7 +306,7 @@ installare.
 ## Roadmap
 
 - KRG4 come formato predefinito dopo una revisione indipendente; KRG4 nella Web Terminal (decifratura e verifica).
-- Modalità a chiave pubblica **ML-KEM-1024 + P-384** (CNSA 2.0), con il segreto di recupero come destinatario.
+- Modalità a chiave pubblica **ML-KEM-1024 + P-384** (CNSA 2.0), con il segreto di recupero come destinatario: implementata in anteprima (vedi sopra); resta da fare la revisione indipendente.
 - Server MCP per far cifrare un agente AI senza che possa decifrare.
 - Audit crittografico indipendente prima di qualsiasi dichiarazione di "sicuro".
 

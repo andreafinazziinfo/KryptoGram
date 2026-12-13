@@ -4,6 +4,25 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Fase C: destinatari a chiave pubblica e «AI cieca» (anteprima)
+- KRG4 con destinatari (`docs/spec-krg4-recipients.md`): KEM ibrido **ML-KEM-1024 + ECDH P-384** (`kryptogram/kem.py`,
+  confrontato byte per byte con `@noble/post-quantum`), DEK avvolta per ogni destinatario (da 1 a 16, nessun
+  identificativo nella busta), slot passphrase facoltativo (`PASS_SLOT`) e modalità `--psk`; `kdf_id` 0 (nessuna KDF) per
+  la cifratura senza segreti.
+- Nuovi comandi: `identity new|list|export|from-recovery` (`.krgid` cifrato + `.krgpub`), `encrypt --v4 --to PUBFILE
+  [--to-recovery PUBFILE] [--no-passphrase|--psk]`, `decrypt --identity NOME | --recovery [--shares-file FILE]`.
+  Il segreto di recupero codex32 è un destinatario derivato in modo deterministico: le quote su carta bastano.
+- `scan` su una busta solo-destinatari mostra «nessuna KDF (solo destinatari)» (JSON: `kdf: "none"`), senza l'avviso
+  sulla KDF e senza rischio alzato.
+- Revisione di sicurezza: le chiavi segrete (`RecipientSecretKey`) sono `bytearray` azzerabili (`wipe()`, blocco
+  `with`) e la CLI le azzera dopo l'uso; il buffer con la chiave segreta in chiaro è azzerato dopo la lettura del
+  `.krgid`; `decrypt` verifica la coerenza della dimensione della busta prima di chiedere quote o passphrase
+  dell'identità; l'errore di apertura via YubiKey di una busta con destinatari è identico a quello degli altri modi.
+- CI: il job `interop` esegue anche `make_krg4_recipients_vectors.py --check` e il cross-check con
+  `@noble/post-quantum` (da `web/node_modules`; con `CI_REQUIRE_NOBLE=1` il test non può essere saltato).
+- Nuovi test: `tests/test_fase_c_scan.py`, `test_fase_c_cli_e2e.py` (CLI end-to-end con quote e identità),
+  `test_fase_c_security.py`.
+
 ### Web Terminal: apertura e verifica KRG4
 - `web/krg4.js`: apertura di buste KRG4 nel browser (testo Base64url o file `.krg` fino a 512 MiB), secretstream a
   blocchi, HKDF-SHA-512, slot FIDO2. La firma ibrida ML-DSA-87 + ECDSA P-384 è verificata prima della KDF, sempre su

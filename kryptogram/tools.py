@@ -110,7 +110,7 @@ class ScanEntry:
     note: str = ""
     signed: bool | None = None
     fido2: bool | None = None
-    kdf: dict[str, int] | None = None
+    kdf: dict[str, int] | str | None = None  # parametri Argon2id; "none" per KRG4 senza KDF (solo destinatari)
     chunk_size: int | None = None  # solo KRG4
     recipients_count: int | None = None  # solo KRG4, se l'intestazione lo espone (Fase C)
     has_pass_slot: bool | None = None
@@ -190,7 +190,9 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
     except ValueError as exc:
         return bad(str(exc))
     signed, fido2 = bool(flags & kryptogram_v4.FLAG_SIGNED), bool(flags & kryptogram_v4.FLAG_FIDO2)
-    notes = [f"Argon2id m={params.m_cost_kib // 1024} MiB t={params.t_cost} p={params.parallelism}",
+    no_kdf = data[8] == kryptogram_v4.KDF_ID_NONE  # kdf_id 0: solo destinatari, nessuna passphrase (AI cieca)
+    notes = ["nessuna KDF (solo destinatari)" if no_kdf else
+             f"Argon2id m={params.m_cost_kib // 1024} MiB t={params.t_cost} p={params.parallelism}",
              f"blocchi da {chunk_size // 1024} KiB"]
     n_slots: int | None = None
     phase_c: dict[str, Any] = {}
@@ -222,11 +224,11 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
         notes.append("passphrase: sì" if phase_c["has_pass_slot"] else "passphrase: no")
     if phase_c.get("psk"):
         notes.append("PSK")
-    if params.m_cost_kib < KDF_PARAMS[KDFProfile.MOBILE_TERMINAL].m_cost_kib:
+    if not no_kdf and params.m_cost_kib < KDF_PARAMS[KDFProfile.MOBILE_TERMINAL].m_cost_kib:
         notes.append("ATTENZIONE: KDF sotto il profilo mobile (64 MiB)")
-    entry = ScanEntry("", size, KIND_KRG4, container, RISK_OK, "; ".join(notes), signed, fido2,
-                      {"m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism},
-                      chunk_size)
+    kdf_info: dict[str, int] | str = "none" if no_kdf else {
+        "m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism}
+    entry = ScanEntry("", size, KIND_KRG4, container, RISK_OK, "; ".join(notes), signed, fido2, kdf_info, chunk_size)
     if phase_c:
         entry.recipients_count = int(phase_c.get("recipients_count", 0))
         entry.has_pass_slot = bool(phase_c.get("has_pass_slot", False))

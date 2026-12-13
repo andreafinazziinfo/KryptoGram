@@ -361,7 +361,9 @@ def tlv(tlv_type: int, value: bytes) -> bytes:
         ({"magic": b"KRG3"}, "Magic"),
         ({"version": 3}, "Magic o versione"),
         ({"version": 5}, "Magic o versione"),
-        ({"flags": 0x04}, "Flag riservati"),
+        ({"flags": 0x10}, "Flag riservati"),
+        ({"flags": 0x04}, "RECIPIENTS"),  # flag RECIPIENTS senza TLV (Fase C): incoerente
+        ({"flags": 0x08}, "PSK"),  # PSK senza destinatari
         ({"flags": 0x80}, "Flag riservati"),
         ({"suite": 2}, "Suite"),
         ({"suite": 0}, "Suite"),
@@ -400,7 +402,7 @@ def test_structure_checks_before_kdf(no_kdf: None) -> None:
     rejects(craft(chunk=4096, body=4096 + 17 + 3), match="ultimo blocco")
 
 
-def test_tlv_unknown_type_recipients_and_order(no_kdf: None) -> None:
+def test_tlv_unknown_type_recipients_flag_and_order(no_kdf: None) -> None:
     rejects(craft(ext=tlv(0x0009, b"xx")), match="sconosciuta")
     rejects(craft(ext=tlv(0x0000, b"")), match="sconosciuta")
     rejects(craft(ext=tlv(0xFFFF, b"")), match="sconosciuta")
