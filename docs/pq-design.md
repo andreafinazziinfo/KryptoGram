@@ -1,7 +1,7 @@
 # Proposta post-quantum per KryptoGram (KRG4)
 
-Stato: **proposta / prototipo** (non normativa). Codice di riferimento: `kryptogram/pq.py`, test: `tests/test_pq.py`.
-Nessuna modifica al formato NXS3 (`docs/spec-nxs3.md`): la busta non usa ancora questi componenti.
+Stato: **proposta di progetto** (non normativa; le specifiche normative sono `docs/spec-krg4.md` e `docs/spec-krg4-recipients.md`). Codice di riferimento: `kryptogram/pq.py`, test: `tests/test_pq.py`.
+Nessuna modifica al formato NXS3 (`docs/spec-nxs3.md`): i componenti post-quantum sono usati solo dal formato KRG4 (anteprima).
 
 ## 1. Contesto e threat model
 

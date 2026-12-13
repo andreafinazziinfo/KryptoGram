@@ -90,6 +90,7 @@ una riga che mescola glifi e ASCII nei dati e' rifiutata.
 kryptogram recovery new --threshold 2 --shares 3 [--bytes 32] [--identifier acde] [--dice] [--glyphs] [--print DIR]
 kryptogram recovery split --threshold 2 --shares 3 [--passphrase] [--glyphs] [--print DIR]
 kryptogram recovery combine [--shares-file FILE] [--hex]
+kryptogram recovery check [--shares-file FILE]     # controlla le quote senza mostrare il segreto
 ```
 
 - I segreti si leggono **solo** dal terminale (getpass). Da stdin non interattivo solo con le opzioni esplicite
@@ -132,7 +133,7 @@ di emergenza.
 
 ## 7. Prova di recupero ogni 3 mesi
 
-1. Da un terminale privato eseguire `kryptogram recovery combine` con **k** quote prelevate dai loro luoghi (o dalle
+1. Da un terminale privato eseguire `kryptogram recovery check` (verifica checksum, set, soglia e ricostruzione senza mostrare il segreto) oppure `kryptogram recovery combine` con **k** quote prelevate dai loro luoghi (o dalle
    copie in cassaforte), scegliendo ogni volta un sottoinsieme diverso.
 2. Verificare che l'identificativo mostrato sia quello atteso e che il segreto (o la passphrase) sia corretto:
    per una passphrase, controllare che apra un file di prova.

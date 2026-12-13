@@ -2,25 +2,29 @@
 
 Tutto il codice è testato automaticamente nel cloud e nella CI (Linux, Windows, macOS). Restano le cose che
 **solo tu** puoi fare: usare la YubiKey fisica, i tuoi file reali, browser e telefono veri, VS Code e Obsidian, le
-impostazioni del repository su GitHub e la chiave di firma offline.
+impostazioni del repository su GitHub e la chiave di firma offline. I comandi sono spiegati nel
+[manuale](./docs/MANUALE.md); lo stato dei lavori in cloud è in [CONTINUA.md](./CONTINUA.md).
 
 Spunta una voce solo quando ottieni il risultato atteso. Se qualcosa non va, annota il messaggio esatto.
 
 ## Ordine consigliato
 
-1. Unisci le PR nell'ordine indicato (sezione 1).
-2. Fai un backup dei file cifrati e lancia `kryptogram scan` (sezione 2).
+1. Impostazioni GitHub: protezione di `main` e revisione dei PR di Dependabot (sezione 1).
+2. Installa sul PC e fai un backup dei file cifrati; lancia `kryptogram scan` (sezione 2).
 3. Imposta il PIN della YubiKey e registrala (sezione 3).
-4. Migra i file vecchi e prova gli strumenti quotidiani (sezioni 2 e 4).
+4. Migra i file vecchi, crea identità e quote di recupero e prova gli strumenti quotidiani (sezioni 2, 4 e 6).
 5. Prova la Web Terminal sul PC e sul telefono (sezione 5).
-6. Il resto quando hai tempo.
+6. Quando la PR #18 è unita: server MCP su Proxmox (sezione 6).
+7. Il resto (editor, GUI, release firmate, revisione esterna) quando hai tempo.
 
-## 1. GitHub: unire le PR e proteggere il repository
+## 1. GitHub: protezioni e dipendenze
 
-- [ ] Unisci le PR **in ordine**, perché ognuna è costruita sulla precedente: #1 → #2 → #3 → #4 → #5 → #6 → #7 → le
-  successive. Prima di ogni merge controlla che la CI sia verde.
+Le PR #1–#10 sono già **unite in `main`**; la #18 (server MCP) è in revisione.
+
 - [ ] Settings → Branches: **protezione di `main`** (PR obbligatoria, controlli obbligatori: lint, type-check, security,
   test-matrix, web, interop).
+- [ ] Rivedi le **PR di Dependabot** (#11–#17) e il ramo `feature/deps-web` (aggiorna libsodium, hash-wasm, jsdom e le
+  copie vendorizzate): unisci solo con CI verde; per le copie in `web/vendor/` controlla `web/vendor/README.md`.
 - [ ] Settings → Code security: **Private vulnerability reporting**, **Dependabot alerts** e **security updates**.
 - [ ] Settings → Actions → General: permessi del workflow in **sola lettura**.
 - [ ] Facoltativo: un job macOS a volte viene annullato perché GitHub non assegna una macchina in tempo (non è un
@@ -73,7 +77,8 @@ Specifiche: `docs/spec-nxs3-fido2.md`. Tutto è testato con una chiavetta simula
 - [ ] `encrypt --v4 --fido2`, `--anonymize` e `decrypt --restore-name --out-dir`.
 - [ ] **Recupero**: `kryptogram recovery new --threshold 2 --shares 3 --print .\quote`, stampa le quote, cancella i
   file, ricostruisci con `recovery combine` copiando a mano 2 quote (prova anche un errore di battitura: deve indicarlo
-  e proporre la correzione). Poi `recovery check`. Conserva le quote in **tre luoghi diversi**, mai fotografate nel cloud.
+  e proporre la correzione). Poi `recovery check` (da ripetere **ogni 3 mesi**). Conserva le quote in **tre luoghi
+  diversi**, mai fotografate nel cloud.
 - [ ] `kryptogram view` su un file di testo e `kryptogram open` su un PDF: alla chiusura la cartella temporanea deve
   sparire.
 - [ ] `kryptogram armor` / `dearmor` di una busta: stampa e ricopia a mano una riga per provare la segnalazione degli
@@ -104,14 +109,14 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
 
 ## 6. Fase C: chiave pubblica e AI cieca
 
-Specifica: `docs/spec-krg4-recipients.md`. Codice nella PR della Fase C (#10). Su Proxmox l'AI (o lo script) cifra **senza conoscere alcun segreto**: può solo chiudere, mai aprire.
+Specifica: `docs/spec-krg4-recipients.md`. Codice già in `main` (PR #10). Su Proxmox l'AI (o lo script) cifra **senza conoscere alcun segreto**: può solo chiudere, mai aprire.
 
 - [ ] **Identità sul PC**: `kryptogram identity new --name pc` (passphrase digitata da te; con `--fido2` anche la
   YubiKey). Conserva una copia del file `.krgid` fuori dal PC.
 - [ ] **Chiave pubblica**: `kryptogram identity export --name pc --out pc.krgpub`, copiala sul mini PC Proxmox.
-- [ ] **Destinatario di recupero**: `kryptogram identity from-recovery --shares-file quote.txt --out recupero.krgpub`
-  (le quote vengono da `recovery new`). Copia anche questo su Proxmox. Esegui il comando su una macchina fidata,
-  poi chiudi il terminale.
+- [ ] **Destinatario di recupero**: `kryptogram identity from-recovery --out recupero.krgpub` (le quote vengono da
+  `recovery new`: digitando le quote quando richiesto, oppure `--shares-file` con un file 0600 da cancellare subito).
+  Copia anche questo su Proxmox. Esegui il comando su una macchina fidata, poi chiudi il terminale.
 - [ ] **Su Proxmox**: `kryptogram encrypt --v4 --to pc.krgpub --to-recovery recupero.krgpub --no-passphrase --in
   FILE --out FILE.krg`. Atteso: «nessun segreto usato».
 - [ ] **Sul PC**: `kryptogram decrypt --identity pc --in FILE.krg --out FILE`; poi, come prova di emergenza,
@@ -119,11 +124,11 @@ Specifica: `docs/spec-krg4-recipients.md`. Codice nella PR della Fase C (#10). S
 - [ ] `kryptogram scan` sulla cartella: le buste mostrano «destinatari: 2; passphrase: no».
 - [ ] Prova che una busta alterata di un byte venga rifiutata senza lasciare file in uscita.
 
-### Server MCP «AI cieca» su Proxmox
+### Server MCP «AI cieca» su Proxmox (PR #18, in revisione)
 
-Guida completa: [docs/mcp.md](./docs/mcp.md).
+Guida completa: [docs/mcp.md](./docs/mcp.md). Da fare dopo l'unione della #18 in `main`.
 
-- [ ] Crea l'utente `krgmcp` senza shell, il venv in `/opt/krg-mcp` e `pip install 'kryptogram[mcp]'`.
+- [ ] Crea l'utente `krgmcp` senza shell, il venv in `/opt/krg-mcp` e installa dal clone (`pip install '/percorso/clone[mcp]'`).
 - [ ] Copia sul server **solo** i `.krgpub` (principale ed eventuale recupero), mai i `.krgid`; scrivi
   `/etc/krg-mcp/mcp.toml`.
 - [ ] `python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check` stampa le impronte: confrontale con

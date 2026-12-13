@@ -1,6 +1,7 @@
 # Tutorial KryptoGram - Primi passi
 
-> Stato: Alpha (v1.1.0), senza audit indipendente. La cifratura è NXS3 ([spec](./spec-nxs3.md)); i glifi sono solo notazione visiva.
+> Stato: Alpha, senza audit indipendente. Qui si usa la cifratura NXS3 ([spec](./spec-nxs3.md)); i glifi sono solo notazione visiva.
+> Per l'uso completo (KRG4, YubiKey, recupero, AI cieca, Web Terminal) vedi il [manuale](./MANUALE.md).
 
 ## 1) Installazione
 
@@ -47,7 +48,7 @@ Una firma presente ma non valida è sempre un errore; `--require-signature` rifi
 kryptogram-gui
 ```
 
-Seleziona file di input/output, inserisci la passphrase e clicca "Cifra" o "Decifra". Richiede Tkinter.
+Seleziona file di input/output, inserisci la passphrase e clicca "Cifra" o "Decifra". Richiede Tkinter. La GUI usa NXS3: per KRG4, destinatari e recupero serve la CLI.
 
 ## 6) Estensione VS Code
 
