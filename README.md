@@ -202,6 +202,10 @@ nessuna chiamata di rete). Alcuni browser limitano WebAssembly da `file://`: in 
 `python -m http.server` e apri `http://localhost:8000`. Il formato è identico a quello della CLI.
 
 - **Solo verifica delle firme**: la Web Terminal non crea mai firme (si creano con `kryptogram encrypt --sign-key`).
+- **KRG4 (anteprima)**: apre anche le buste KRG4, da testo Base64url o da file `.krg` (massimo 512 MiB, decifrato a
+  blocchi). La firma ibrida ML-DSA-87 + ECDSA P-384 è verificata prima della derivazione della chiave; il firmatario
+  atteso si indica in esadecimale o con il file `.pqpk`. Le buste per destinatari a chiave pubblica si aprono solo con
+  la CLI.
   Le firme Ed25519 sono segnalate in ambra come non più sufficienti da sole (avviso NSA, dicembre 2026).
 - **YubiKey nel browser**: decifra le buste con secondo fattore tramite WebAuthn PRF (USB-C sul PC, NFC sul telefono).
   Serve `https` oppure `http://localhost`, e la chiavetta va registrata per quel sito con il pulsante

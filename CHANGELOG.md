@@ -4,6 +4,16 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Web Terminal: apertura e verifica KRG4
+- `web/krg4.js`: apertura di buste KRG4 nel browser (testo Base64url o file `.krg` fino a 512 MiB), secretstream a
+  blocchi, HKDF-SHA-512, slot FIDO2. La firma ibrida ML-DSA-87 + ECDSA P-384 è verificata prima della KDF, sempre su
+  entrambe le componenti.
+- Etichetta verde solo se il firmatario coincide con quello atteso (esadecimale o file `.pqpk`); ambra «firma valida,
+  firmatario non verificato» altrimenti. Ed25519 legacy resta ambra. Ispettore di header e TLV KRG4.
+- Bundle `web/vendor/noble-pq.min.js` (`@noble/post-quantum` 0.7.1, ricostruibile con `npm run build:vendor`, sha256
+  verificato nei test). CSP invariata; nel browser nessuna firma e nessuna cifratura KRG4. Le buste per destinatari a
+  chiave pubblica si aprono solo con la CLI.
+
 ### Migrazione in streaming, verifica delle quote e rifiniture
 - `migrate --to v4` scrive KRG4 in streaming da uno spool privato (0600, cartella 0700 rimossa anche in caso di
   errore) e verifica il risultato rileggendolo con SHA-512. Limite: NXS3/NXS2/NEXA1 sono AEAD su tutto il file, quindi

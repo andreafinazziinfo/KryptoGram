@@ -7,7 +7,10 @@
  * - Keyed alphabet permutation (sostituzione monoalfabetica: OFFUSCAMENTO VISIVO, non cifratura)
  * - Tactile Virtual Glyph Keyboard
  * - Vault NXS3 (web/nxs3.js): Argon2id + XChaCha20-Poly1305; firme Ed25519 solo VERIFICATE (mai create nel browser)
- *   (docs/spec-nxs3.md). Nessuna componente post-quantum.
+ *   (docs/spec-nxs3.md).
+ * - KRG4 (web/krg4.js, docs/spec-krg4.md, anteprima): SOLA apertura e verifica. La firma ibrida ML-DSA-87 + ECDSA P-384
+ *   si verifica (ML-DSA con web/vendor/noble-pq.min.js, ECDSA con WebCrypto) prima della KDF; il browser non firma e non
+ *   cifra in KRG4. Le buste per destinatari a chiave pubblica (flag RECIPIENTS) si aprono solo con la CLI.
  * - Argon2id in un Web Worker (web/kdf-worker.js, web/kdf-client.js): l'interfaccia non si blocca.
  * - YubiKey / FIDO2 (docs/spec-nxs3-fido2.md): decifratura di buste con secondo fattore via WebAuthn PRF
  *   e registrazione di una credenziale per questo sito (la cifratura con YubiKey e' solo CLI).
@@ -460,10 +463,11 @@
 
   /* ==========================================================================
      4. CRITTOGRAFIA CLIENT-SIDE: NXS3 (vedi docs/spec-nxs3.md e web/nxs3.js)
-     Passphrase -> Argon2id -> XChaCha20-Poly1305, firma Ed25519 opzionale.
-     Nessuna componente post-quantum. Se il motore NXS3 non e' caricato, il Vault si rifiuta di operare.
+     Passphrase -> Argon2id -> XChaCha20-Poly1305; firme solo VERIFICATE (Ed25519 legacy in NXS3).
+     KRG4 (web/krg4.js): solo apertura e verifica. Se il motore NXS3 non e' caricato, il Vault si rifiuta di operare.
      ========================================================================== */
   const NXS3 = window.NXS3 || null;
+  const KRG4 = window.KRG4 || null;
   const textEnc = new TextEncoder();
   const textDec = new TextDecoder('utf-8', { fatal: true });
 
@@ -513,6 +517,33 @@
       fido2: !!res.fido2,
       credId: res.credId || null,
     };
+  }
+
+  /** Decifra una busta KRG4 (sola apertura): restituisce i byte, i metadati e lo stato della firma. */
+  async function krg4Decrypt(envelopeBytes, passphrase, policy) {
+    await KRG4.ready();
+    return KRG4.decrypt(envelopeBytes, passphrase, policy);
+  }
+
+  const formatBytes = (n) => {
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB (${n} B)`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MiB (${n} B)`;
+  };
+
+  /** Legge un File in un Uint8Array (File.arrayBuffer se disponibile, altrimenti FileReader). Massimo 512 MiB. */
+  function readFileBytes(file) {
+    const max = KRG4 ? KRG4.maxInput : 512 * 1024 * 1024;
+    if (file.size > max) {
+      return Promise.reject(new Error(`File troppo grande per il browser (${formatBytes(file.size)}; massimo 512 MiB): usa la CLI.`));
+    }
+    if (typeof file.arrayBuffer === 'function') return file.arrayBuffer().then((b) => new Uint8Array(b));
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(new Uint8Array(fr.result));
+      fr.onerror = () => reject(new Error('Lettura del file non riuscita.'));
+      fr.readAsArrayBuffer(file);
+    });
   }
 
   /* ==========================================================================
@@ -669,6 +700,7 @@
       onNote,
     });
     NXS3.setKdfProvider(client.derive);
+    if (KRG4) KRG4.setKdfProvider(client.derive);
     return client;
   }
 
@@ -768,6 +800,22 @@
     const vaultLosslessCheck = document.getElementById('vaultLosslessCheck');
     const expectedSignerInput = document.getElementById('expectedSignerInput');
     const requireSigCheck = document.getElementById('requireSigCheck');
+    const expectedSignerFile = document.getElementById('expectedSignerFile');
+
+    // KRG4: apertura da file, risultato e ispettore
+    const vaultFileInput = document.getElementById('vaultFileInput');
+    const vaultFileInfo = document.getElementById('vaultFileInfo');
+    const vaultFileClearBtn = document.getElementById('vaultFileClearBtn');
+    const krg4Result = document.getElementById('krg4Result');
+    const krg4ResultTitle = document.getElementById('krg4ResultTitle');
+    const krg4ResultRows = document.getElementById('krg4ResultRows');
+    const krg4DownloadBtn = document.getElementById('krg4DownloadBtn');
+    const krg4DownloadNote = document.getElementById('krg4DownloadNote');
+    const krg4Legend = document.getElementById('krg4Legend');
+    const krg4Layout = document.getElementById('krg4Layout');
+    const krg4LayoutRows = document.getElementById('krg4LayoutRows');
+    const inspectFileInput = document.getElementById('inspectFileInput');
+    const inspectMessage = document.getElementById('inspectMessage');
 
     // FIDO2 / YubiKey + nota KDF
     const fido2EnrollBtn = document.getElementById('fido2EnrollBtn');
@@ -1117,13 +1165,73 @@
       return err && err.message ? err.message : String(err);
     }
 
-    function parseExpectedSigner() {
+    /** Firmatario atteso dal campo (hex, incollato o caricato da file): NXS3 = Ed25519 32 byte, KRG4 = chiave composita 2690 byte. */
+    function parseExpectedSigner(kind) {
       const raw = (expectedSignerInput.value || '').replace(/[\s:]/g, '');
       if (!raw) return null;
+      if (kind === 'krg4') {
+        if (/^[0-9a-fA-F]{64}$/.test(raw)) {
+          throw new Error('Questa è una busta KRG4: serve la chiave pubblica composita ML-DSA-87 + ECDSA P-384 (5380 caratteri esadecimali, oppure un file .pqpk), non una chiave Ed25519 da 64 caratteri.');
+        }
+        return KRG4.parseSignerKey(raw);
+      }
       if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
-        throw new Error('Firmatario atteso non valido: servono 64 caratteri esadecimali (chiave pubblica Ed25519, 32 byte).');
+        throw new Error('Firmatario atteso non valido: servono 64 caratteri esadecimali (chiave pubblica Ed25519, 32 byte). Per le buste KRG4 serve la chiave composita (.pqpk).');
       }
       return NXS3.fromHex(raw);
+    }
+
+    // ---- Busta da file (KRG4/NXS3 binari) ----
+    let loadedFile = null; // { name, bytes }
+    let lastKrg4 = null; // { data, meta } dell'ultima decifratura KRG4 (per il download)
+
+    function setFileInfo(text) { if (vaultFileInfo) vaultFileInfo.textContent = text; }
+
+    function clearLoadedFile() {
+      loadedFile = null;
+      if (vaultFileInput) vaultFileInput.value = '';
+      if (vaultFileClearBtn) vaultFileClearBtn.hidden = true;
+      setFileInfo('Nessun file selezionato: si usa il testo Base64url nel box a destra. Il file è letto per intero in memoria (massimo 512 MiB); per file più grandi usa la CLI.');
+    }
+
+    if (vaultFileInput) {
+      vaultFileInput.addEventListener('change', async () => {
+        const f = vaultFileInput.files && vaultFileInput.files[0];
+        if (!f) { clearLoadedFile(); return; }
+        setFileInfo('Lettura del file in corso...');
+        try {
+          const bytes = await readFileBytes(f);
+          loadedFile = { name: f.name, bytes };
+          if (vaultFileClearBtn) vaultFileClearBtn.hidden = false;
+          const fmt = KRG4 && KRG4.isKrg4(bytes) ? 'KRG4' : (startsWithAscii(bytes, 'NXS3') ? 'NXS3' : 'formato non riconosciuto');
+          setFileInfo(`File caricato: ${KRG4 ? KRG4.displayName(f.name, 80) : f.name} • ${formatBytes(bytes.length)} • ${fmt}. Inserisci la passphrase e premi "Decifra Busta".`);
+        } catch (err) {
+          clearLoadedFile();
+          setFileInfo(explainError(err));
+        }
+      });
+    }
+    if (vaultFileClearBtn) vaultFileClearBtn.addEventListener('click', () => { audio.playClick(500, 0.03); clearLoadedFile(); });
+
+    if (expectedSignerFile) {
+      expectedSignerFile.addEventListener('change', async () => {
+        const f = expectedSignerFile.files && expectedSignerFile.files[0];
+        if (!f) return;
+        try {
+          if (f.size > 65536) throw new Error('File chiave troppo grande (massimo 64 KiB): serve un file .pqpk.');
+          const bytes = await readFileBytes(f);
+          const key = KRG4 ? KRG4.parseSignerKey(bytes) : null;
+          if (key) {
+            expectedSignerInput.value = KRG4.toHex(key);
+          } else {
+            expectedSignerInput.value = textDec.decode(bytes).replace(/\s+/g, '');
+          }
+          setStatus('text-emerald', document.createTextNode(`Chiave pubblica del firmatario caricata da file: impronta SHA3-256 ${key ? KRG4.fingerprint(key) : ''}`));
+        } catch (err) {
+          expectedSignerFile.value = '';
+          setStatus('text-rose', document.createTextNode(`Rifiutato: ${explainError(err)}`));
+        }
+      });
     }
 
     // Operazione Cifratura Envelope (NXS3)
@@ -1184,12 +1292,85 @@
       }
     });
 
-    // Operazione Decifratura Envelope (NXS3)
+    // ---- KRG4: presentazione del risultato (solo textContent: nessun innerHTML con dati dell'utente) ----
+    function addRow(container, key, value) {
+      const row = document.createElement('div');
+      row.className = 'krg4-row';
+      const k = document.createElement('span');
+      k.className = 'krg4-k';
+      k.textContent = key;
+      const v = document.createElement('span');
+      v.className = 'krg4-v';
+      if (value instanceof Node) v.append(value); else v.textContent = String(value);
+      row.append(k, v);
+      container.append(row);
+    }
+
+    const groupHex = (h) => h.match(/.{1,8}/g).join(' ');
+
+    function describeFlags(flags) {
+      const names = [];
+      if (flags & 0x01) names.push('firmata');
+      if (flags & 0x02) names.push('FIDO2');
+      return names.length ? names.join(', ') : 'nessuno';
+    }
+
+    function renderKrg4Result(dec, expectedMatched) {
+      const meta = dec.meta;
+      lastKrg4 = { data: dec.data, meta };
+      krg4ResultRows.textContent = '';
+      const shownName = KRG4.displayName(meta.name || '', 120);
+      addRow(krg4ResultRows, 'Nome nel file', meta.name !== undefined ? shownName : '(nessun nome salvato nella busta)');
+      addRow(krg4ResultRows, 'Dimensione', formatBytes(meta.size));
+      if (Number.isInteger(meta.ts)) {
+        const dt = new Date(meta.ts * 1000);
+        addRow(krg4ResultRows, 'Data di cifratura', Number.isFinite(dt.getTime()) && Math.abs(meta.ts) < 8.64e12 ? dt.toISOString() : String(meta.ts));
+      }
+      addRow(krg4ResultRows, 'Derivazione chiave', describeKdfWork(dec.kdf));
+      addRow(krg4ResultRows, 'Blocchi', `${formatBytes(dec.chunkSize)} per blocco (secretstream XChaCha20-Poly1305, ordine e fine del flusso autenticati)`);
+      if (meta.p) addRow(krg4ResultRows, 'Profilo', meta.p);
+      let lab;
+      let fpGrouped = null;
+      if (dec.signed) {
+        fpGrouped = groupHex(KRG4.fingerprint(dec.signerPk));
+        lab = SigLabels.describeSignature({ scheme: 'hybrid-mldsa87-p384', signerVerified: !!expectedMatched, fingerprint: fpGrouped });
+        addRow(krg4ResultRows, 'Firma', makeBadge(lab.cls, lab.text));
+        addRow(krg4ResultRows, 'Impronta firmatario (SHA3-256)', fpGrouped);
+      } else {
+        lab = SigLabels.describeSignature({ scheme: 'none' });
+        addRow(krg4ResultRows, 'Firma', makeBadge(lab.cls, lab.text));
+      }
+      if (dec.fido2) addRow(krg4ResultRows, 'YubiKey', `secondo fattore verificato (credenziale ${NXS3 ? NXS3.toB64url(dec.credId).slice(0, 12) : ''}…)`);
+      krg4ResultTitle.textContent = 'Busta KRG4 decifrata (anteprima del formato)';
+      const safe = KRG4.safeFileName(meta.name);
+      krg4DownloadBtn.dataset.fileName = safe || 'decifrato.bin';
+      krg4DownloadNote.textContent = safe
+        ? `Il file sarà salvato come "${KRG4.displayName(safe, 80)}".`
+        : (meta.name !== undefined ? 'Il nome originale non è utilizzabile in sicurezza: il file sarà salvato come "decifrato.bin".' : 'Nessun nome nella busta: il file sarà salvato come "decifrato.bin".');
+      krg4Result.hidden = false;
+      return { lab, fpGrouped };
+    }
+
+    if (krg4DownloadBtn) {
+      krg4DownloadBtn.addEventListener('click', () => {
+        audio.playClick(850, 0.05);
+        if (!lastKrg4) return;
+        const blob = new Blob([lastKrg4.data], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = krg4DownloadBtn.dataset.fileName || 'decifrato.bin';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      });
+    }
+
+    // Operazione Decifratura Envelope (NXS3 e KRG4: formato riconosciuto dal magic)
     decryptActionBtn.addEventListener('click', async () => {
       const pass = vaultPassphrase.value;
       const rawInput = vaultEnvelopeOutput.value.trim();
 
-      if (!NXS3) {
+      if (!NXS3 && !KRG4) {
         audio.playError();
         setStatus('text-rose', document.createTextNode('Motore NXS3 non caricato: decifratura disabilitata.'));
         return;
@@ -1200,24 +1381,33 @@
         vaultPassphrase.focus();
         return;
       }
-      if (!rawInput) {
+      if (!rawInput && !loadedFile) {
         audio.playError();
-        setStatus('text-rose', document.createTextNode('Errore: nessuna busta nel box.'));
+        setStatus('text-rose', document.createTextNode('Errore: nessuna busta nel box e nessun file selezionato.'));
         return;
       }
 
       decryptActionBtn.disabled = true;
       setButton(decryptActionBtn, '', 'Verifica e decifratura...', true);
+      krg4Result.hidden = true;
+      lastKrg4 = null;
 
       let stopProgress = () => {};
       try {
         let envelopeBytes;
-        try {
-          envelopeBytes = NXS3.fromB64url(rawInput.replace(/\s+/g, ''));
-        } catch (e) {
-          throw new Error('Il contenuto del box non è una busta Base64url valida.');
+        if (loadedFile) {
+          envelopeBytes = loadedFile.bytes;
+        } else {
+          if (!NXS3) throw new Error('Motore NXS3 non caricato (web/nxs3.js): impossibile leggere il testo Base64url.');
+          try {
+            envelopeBytes = NXS3.fromB64url(rawInput.replace(/\s+/g, ''));
+          } catch (e) {
+            throw new Error('Il contenuto del box non è una busta Base64url valida.');
+          }
         }
-        const expectedSigner = parseExpectedSigner();
+        const isKrg4 = !!(KRG4 && KRG4.isKrg4(envelopeBytes));
+        if (!isKrg4 && !NXS3) throw new Error('Motore NXS3 non caricato: decifratura disabilitata.');
+        const expectedSigner = parseExpectedSigner(isKrg4 ? 'krg4' : 'nxs3');
         const policy = {};
         if (expectedSigner) policy.expectedSigner = expectedSigner;
         if (requireSigCheck && requireSigCheck.checked) policy.requireSignature = true;
@@ -1226,6 +1416,46 @@
         stopProgress = startProgress(() => stage);
         policy.prf = createWebAuthnPrf((text) => { stage = text; });
         await nextPaint();
+
+        if (isKrg4) {
+          policy.onProgress = (p) => {
+            if (p.stage === 'verify') stage = 'Verifica della firma ibrida ML-DSA-87 + ECDSA P-384 (prima della derivazione della chiave)';
+            else if (p.stage === 'kdf') stage = `Derivazione chiave (Argon2id) in corso${kdfWhere()}`;
+            else if (p.stage === 'decrypt') stage = `Decifratura dei blocchi: ${p.done} di ${p.total}`;
+          };
+          const dec = await krg4Decrypt(envelopeBytes, pass, policy);
+          stopProgress();
+          const { lab, fpGrouped } = renderKrg4Result(dec, !!expectedSigner);
+          let shown = null;
+          if (dec.data.length <= 1024 * 1024) {
+            try {
+              const t = textDec.decode(dec.data);
+              if (!t.includes('\u0000')) shown = t;
+            } catch (e) { shown = null; }
+          }
+          if (shown !== null && typeof dec.meta.orig === 'string') {
+            vaultEnvelopeOutput.value = `[RIPRISTINO LOSSLESS ORTOGRAFIA ORIGINALE]:\n${dec.meta.orig}\n\n[PAYLOAD GLIFI DECIFRATO]:\n${shown}`;
+            envelopeByteCount.textContent = `${dec.meta.orig.length} car. (originali)`;
+          } else if (shown !== null) {
+            vaultEnvelopeOutput.value = shown;
+            envelopeByteCount.textContent = `${shown.length} caratteri (decifrati)`;
+          } else {
+            vaultEnvelopeOutput.value = `[contenuto di ${dec.data.length} byte, non mostrato come testo: usa "Scarica file decifrato"]`;
+            envelopeByteCount.textContent = `${dec.data.length} byte (decifrati)`;
+          }
+          const parts = [document.createTextNode('✓ Busta KRG4 decifrata: integrità autenticata (secretstream XChaCha20-Poly1305, blocco finale verificato).')];
+          if (dec.fido2) parts.push(makeBadge('badge-emerald', 'Secondo fattore YubiKey verificato'));
+          parts.push(makeBadge(lab.cls, lab.text));
+          if (dec.signed) {
+            const pk = document.createElement('div');
+            pk.className = 'mono-small';
+            pk.textContent = `Impronta SHA3-256 della chiave pubblica composita: ${fpGrouped}`;
+            parts.push(pk);
+          }
+          setStatus('text-emerald', ...parts);
+          audio.playSuccess();
+          return;
+        }
 
         const dec = await nxs3Decrypt(envelopeBytes, pass, policy);
         stopProgress();
@@ -1266,7 +1496,7 @@
       } finally {
         stopProgress();
         decryptActionBtn.disabled = false;
-        setButton(decryptActionBtn, '🔓', 'Decifra Busta (NXS3)', false);
+        setButton(decryptActionBtn, '🔓', 'Decifra Busta (NXS3 / KRG4)', false);
       }
     });
 
@@ -1340,6 +1570,16 @@
     // Test di Manomissione (Chaos & Resilience Test - Pilastro 6)
     tamperTestBtn.addEventListener('click', () => {
       audio.playClick(300, 0.05);
+      if (loadedFile) {
+        // File aperto da disco: si altera un bit in memoria (il file su disco non cambia)
+        const t = Math.floor(loadedFile.bytes.length / 2);
+        loadedFile.bytes[t] ^= 0x01;
+        const strong = document.createElement('strong');
+        strong.textContent = `Bit manomesso nel byte ${t} del file in memoria!`;
+        setStatus('text-rose', strong, document.createTextNode(' Clicca ora "Decifra Busta": la firma o il tag di autenticazione rifiuteranno la busta.'));
+        audio.playClick(200, 0.1, 'sawtooth');
+        return;
+      }
       const currentB64 = vaultEnvelopeOutput.value.trim();
       if (!NXS3 || !currentB64 || currentB64.startsWith('⟦') || currentB64.startsWith('[')) {
         setStatus('text-amber', document.createTextNode('Cifra prima un messaggio per poter testare la manomissione del pacchetto.'));
@@ -1362,8 +1602,124 @@
       }
     });
 
-    inspectEnvelopeBtn.addEventListener('click', () => {
+    const nxs3Legend = document.querySelector('.byte-legend');
+
+    function setInspectorMode(mode) {
+      if (nxs3Legend) nxs3Legend.hidden = mode === 'krg4';
+      if (krg4Legend) krg4Legend.hidden = mode !== 'krg4';
+      if (krg4Layout) krg4Layout.hidden = mode !== 'krg4';
+    }
+
+    function setInspectNote(text, cls) {
+      if (!inspectMessage) return;
+      inspectMessage.textContent = text;
+      inspectMessage.className = `sign-note ${cls || ''}`.trim();
+    }
+
+    /** Ispezione di una busta KRG4: SOLO struttura (nessuna chiave, nessuna decifratura, nessuna verifica di firma). */
+    async function inspectKrg4(bytes) {
+      setInspectorMode('krg4');
+      hexDumpViewer.textContent = generateHexDump(bytes, 320);
+      inspTotalSize.textContent = `${bytes.length} Byte`;
+      krg4LayoutRows.textContent = '';
+      let info;
+      try {
+        info = KRG4.parse(bytes);
+      } catch (err) {
+        inspPayloadSize.textContent = 'n/d';
+        inspPaddingSize.textContent = 'n/d';
+        inspTagStatus.textContent = 'STRUTTURA NON VALIDA';
+        inspTagStatus.className = 's-val text-rose';
+        setInspectNote(`Busta KRG4 non valida: ${explainError(err)}`, 'text-rose');
+        const e = document.createElement('div');
+        e.className = 'krg4-row';
+        e.textContent = explainError(err);
+        krg4LayoutRows.append(e);
+        return;
+      }
+      await KRG4.ready();
+      const R = (name, off, len, val) => addRow(krg4LayoutRows, name, `+${off} • ${len} B • ${val}`);
+      R('Magic, versione, flag', 0, 6, `KRG4 • versione 4 • flag 0x${info.flags.toString(16).padStart(2, '0')} (${describeFlags(info.flags)})`);
+      R('Suite', 6, 2, '0x0001 (Argon2id, HKDF-SHA-512, secretstream XChaCha20-Poly1305)');
+      R('KDF', 8, 10, `Argon2id • m=${info.kdf.m} KiB (${MiB(info.kdf.m)}) • t=${info.kdf.t} • p=${info.kdf.p}`);
+      R('Salt', 18, 32, groupHex(KRG4.toHex(info.salt)));
+      R('chunk_size', 50, 4, `${info.chunkSize} B`);
+      R('ext_len', 54, 4, `${info.extLen} B di estensioni TLV`);
+      if (info.tlvs.length === 0) addRow(krg4LayoutRows, 'Estensioni TLV', 'nessuna');
+      for (const t of info.tlvs) {
+        let detail = '';
+        if (t.name === 'FIDO2_SLOTS') {
+          detail = `${info.slots.length} slot: ${info.slots.map((sl) => KRG4.displayName(sl.rpId, 60)).join(', ')}`;
+        } else if (t.name === 'SIGNER') {
+          detail = `chiave pubblica composita (suite 0x02: ML-DSA-87 2592 B + P-384 97 B) • SHA3-256 ${groupHex(KRG4.fingerprint(info.signerPk))}`;
+        }
+        R(`TLV 0x${t.type.toString(16).padStart(4, '0')} ${t.name}`, t.offset, 6 + t.length, `valore ${t.length} B${detail ? ' • ' + detail : ''} (autenticato e firmato)`);
+      }
+      R('ss_header (secretstream)', info.prefix0Len, 24, groupHex(KRG4.toHex(info.ssHeader)));
+      R('Blocchi cifrati', info.cipherStart, info.cipherLen, `${info.nChunks} blocchi da al più ${info.chunkSize + 17} B (dati + 17 B di tag); l'ultimo ha tag FINAL`);
+      if (info.signed) R('Firma ibrida', info.signatureStart, 4723, 'ML-DSA-87 (4627 B) || ECDSA P-384 r||s (96 B); verificata solo alla decifratura');
+      inspPayloadSize.textContent = `${info.plainLen} Byte (meta + dati + padding, cifrati)`;
+      inspPaddingSize.textContent = 'non visibile senza chiave';
+      inspTagStatus.textContent = 'NON VERIFICATA (serve la decifratura)';
+      inspTagStatus.className = 's-val text-amber';
+      setInspectNote('Solo struttura: nessuna chiave, nessuna decifratura, nessuna verifica di firma.', '');
+    }
+
+    function inspectNxs3Bytes(bytes) {
+      setInspectorMode('nxs3');
+      hexDumpViewer.textContent = generateHexDump(bytes, 320);
+      inspTotalSize.textContent = `${bytes.length} Byte`;
+      inspPayloadSize.textContent = 'n/d (cifrato)';
+      inspPaddingSize.textContent = 'n/d (cifrato)';
+      let note = 'Busta NXS3: solo struttura.';
+      try {
+        const e = NXS3.parse(bytes);
+        inspTagStatus.textContent = `NON VERIFICATA (NXS3${e.signed ? ', firmata Ed25519' : ''}${e.fido2 ? ', FIDO2' : ''})`;
+        inspTagStatus.className = 's-val text-amber';
+      } catch (err) {
+        inspTagStatus.textContent = 'STRUTTURA NON VALIDA';
+        inspTagStatus.className = 's-val text-rose';
+        note = `Busta NXS3 non valida: ${explainError(err)}`;
+      }
+      setInspectNote(note, '');
+    }
+
+    async function inspectAny(bytes) {
+      if (KRG4 && KRG4.isKrg4(bytes)) { await inspectKrg4(bytes); return true; }
+      if (NXS3 && startsWithAscii(bytes, 'NXS3')) { inspectNxs3Bytes(bytes); return true; }
+      setInspectNote('Formato non riconosciuto (attesi magic KRG4 o NXS3).', 'text-rose');
+      return false;
+    }
+
+    if (inspectFileInput) {
+      inspectFileInput.addEventListener('change', async () => {
+        const f = inspectFileInput.files && inspectFileInput.files[0];
+        if (!f) return;
+        setInspectNote('Lettura del file in corso...', '');
+        try {
+          const bytes = await readFileBytes(f);
+          await inspectAny(bytes);
+        } catch (err) {
+          setInspectNote(explainError(err), 'text-rose');
+        }
+      });
+    }
+
+    inspectEnvelopeBtn.addEventListener('click', async () => {
       audio.playClick(650, 0.03);
+      let bytes = null;
+      if (loadedFile) bytes = loadedFile.bytes;
+      else {
+        const raw = vaultEnvelopeOutput.value.trim().replace(/\s+/g, '');
+        if (NXS3 && /^[A-Za-z0-9_-]{16,}$/.test(raw)) {
+          try { bytes = NXS3.fromB64url(raw); } catch (e) { bytes = null; }
+        }
+      }
+      if (bytes && KRG4 && KRG4.isKrg4(bytes)) await inspectAny(bytes);
+      else if (bytes && NXS3 && startsWithAscii(bytes, 'NXS3')) {
+        // busta appena cifrata nel Vault: l'ispettore e' gia' aggiornato con le dimensioni reali
+        if (!currentEnvelopeBytes || currentEnvelopeBytes.length !== bytes.length) inspectNxs3Bytes(bytes);
+      }
       switchTab('inspector');
     });
 
@@ -1376,6 +1732,8 @@
 
     function updateInspector(encResult) {
       if (!encResult || !encResult.envelopeBytes) return;
+      setInspectorMode('nxs3');
+      setInspectNote('', '');
       hexDumpViewer.textContent = generateHexDump(encResult.envelopeBytes, 320);
       inspTotalSize.textContent = `${encResult.envelopeBytes.length} Byte`;
       inspPayloadSize.textContent = `${encResult.payloadLength} Byte`;

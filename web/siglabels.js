@@ -6,7 +6,7 @@
  * rifiutate, ma sono segnalate in ambra: "firma Ed25519: non più sufficiente da sola (avviso NSA dic. 2026)".
  *
  * describeSignature({ scheme, signerVerified, fingerprint }) -> { level, cls, text }
- *   scheme: 'none' | 'ed25519'        (futuro: 'hybrid-mldsa87-p384', vedi HOOK)
+ *   scheme: 'none' | 'ed25519' | 'hybrid-mldsa87-p384'   (KRG4: firma ibrida ML-DSA-87 + ECDSA P-384)
  *   level:  'neutral' | 'amber' | 'ok'
  */
 (function (root, factory) {
@@ -18,6 +18,8 @@
   'use strict';
 
   const ED25519_WARNING = 'firma Ed25519: non più sufficiente da sola (avviso NSA dic. 2026)';
+  const HYBRID_VERIFIED = 'firma ibrida ML-DSA-87 + ECDSA P-384 verificata';
+  const HYBRID_UNVERIFIED = 'firma valida, firmatario non verificato';
   const ED25519_VERIFIED_WARNING = 'firmatario verificato, ma firma Ed25519 non più sufficiente da sola (avviso NSA dic. 2026)';
 
   function describeSignature(info) {
@@ -33,13 +35,15 @@
           cls: 'badge-amber',
           text: fp + (info.signerVerified ? ED25519_VERIFIED_WARNING : 'firmatario NON verificato • ' + ED25519_WARNING),
         };
-      // HOOK (futuro, solo verifica): quando la Web Terminal leggera' il formato post-quantum KryptoGram, aggiungere qui
-      //   case 'hybrid-mldsa87-p384':  -> { level: 'ok', cls: 'badge-emerald', text: 'firma ibrida ML-DSA-87 + P-384 ...' }
-      // Nessun formato PQ esiste ancora nel web: oggi questo ramo non e' raggiungibile.
+      case 'hybrid-mldsa87-p384':
+        // La firma e' SEMPRE stata verificata (altrimenti la decifratura fallisce): verde solo se il firmatario atteso
+        // coincide; senza firmatario atteso la firma prova l'integrita', non l'identita' -> ambra.
+        if (info.signerVerified) return { level: 'ok', cls: 'badge-emerald', text: fp + HYBRID_VERIFIED };
+        return { level: 'amber', cls: 'badge-amber', text: fp + HYBRID_UNVERIFIED };
       default:
         return { level: 'amber', cls: 'badge-amber', text: 'schema di firma non riconosciuto: nessuna garanzia' };
     }
   }
 
-  return { describeSignature, ED25519_WARNING, ED25519_VERIFIED_WARNING };
+  return { describeSignature, ED25519_WARNING, ED25519_VERIFIED_WARNING, HYBRID_VERIFIED, HYBRID_UNVERIFIED };
 });
