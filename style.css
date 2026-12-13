@@ -1,5 +1,5 @@
 /* ==========================================================================
-   NEXA-S CRYPTOGRAPHIC TERMINAL — DESIGN SYSTEM & STYLESHEET
+   KRYPTOGRAM CRYPTOGRAPHIC TERMINAL — DESIGN SYSTEM & STYLESHEET
    Aesthetics: Cyber-Tactical Dark Glassmorphism, Neon Accents, Responsive
    ========================================================================== */
 
@@ -363,6 +363,9 @@ html, body {
 .badge-emerald { background: rgba(0, 255, 157, 0.15); color: var(--accent-emerald); border: 1px solid rgba(0, 255, 157, 0.3); }
 .badge-purple { background: rgba(168, 85, 247, 0.15); color: var(--accent-purple); border: 1px solid rgba(168, 85, 247, 0.3); }
 .badge-amber { background: rgba(255, 184, 0, 0.15); color: var(--accent-amber); border: 1px solid rgba(255, 184, 0, 0.3); }
+[hidden] { display: none !important; }
+
+.badge-neutral { background: rgba(148, 163, 184, 0.12); color: var(--text-muted); border: 1px solid rgba(148, 163, 184, 0.3); }
 
 .panel-body {
   flex: 1;
@@ -1427,6 +1430,53 @@ input:checked + .slider:before {
 .sig-badge {
   margin-left: 6px;
   font-size: 0.75rem;
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+  text-transform: none;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+/* ---- Pannello FIDO2 / YubiKey (Vault) ---- */
+.fido-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 243, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(8, 12, 20, 0.5);
+}
+
+.fido-panel .fido-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.fido-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.fido-status {
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.fido-descriptor {
+  min-height: 7.5rem;
+  resize: vertical;
+}
+
+.kdf-note {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--accent-amber);
+  margin-top: 4px;
 }
 
 .honest-note {

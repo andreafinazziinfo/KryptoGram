@@ -2,8 +2,13 @@
  * KryptoGram NXS3 - implementazione JavaScript (browser + Node).
  *
  * Implementa docs/spec-nxs3.md (normativa): cifratura simmetrica basata su passphrase
- * (Argon2id + XChaCha20-Poly1305 IETF) con firma Ed25519 opzionale.
+ * (Argon2id + XChaCha20-Poly1305 IETF); le firme Ed25519 si SOLO VERIFICANO (mai create nel browser), piu' l'estensione FIDO2 / YubiKey
+ * (docs/spec-nxs3-fido2.md) in SOLA DECIFRATURA: la cifratura con YubiKey e' solo CLI.
  * Nessun componente post-quantum, nessuno scambio di chiavi asimmetrico.
+ *
+ * Decifratura FIDO2: decrypt(env, pass, { prf: async (slots) => ({ credId, prfOut }) }). Il chiamante fornisce la
+ * funzione PRF (nel browser: WebAuthn, vedi app.js), cosi' questo modulo resta testabile in Node.
+ * KDF: di default hash-wasm sul thread corrente; setKdfProvider(fn) permette di spostarla in un Web Worker.
  *
  * Dipendenze (iniettate o globali):
  *   - libsodium-wrappers-sumo  (global `sodium`)   -> AEAD, Ed25519, CSPRNG, memzero
@@ -28,6 +33,7 @@
   const MAGIC = Uint8Array.of(0x4e, 0x58, 0x53, 0x33); // "NXS3"
   const VERSION = 0x03;
   const FLAG_SIGNED = 0x01;
+  const FLAG_FIDO2 = 0x02;
   const KDF_ARGON2ID = 0x01;
   const HEADER_LEN = 56;
   const PK_LEN = 32;
@@ -37,6 +43,12 @@
   const NONCE_LEN = 24;
   const KEY_LEN = 32;
   const SIG_CONTEXT = new TextEncoder().encode('KRYPTOGRAM-NXS3-SIG\x00');
+  // Estensione FIDO2 (docs/spec-nxs3-fido2.md)
+  const FIDO2 = Object.freeze({
+    MAX_SLOTS: 8, RP_ID_MAX: 253, CRED_ID_MAX: 1023, PRF_INPUT_LEN: 32, WRAP_NONCE_LEN: 24,
+    WRAPPED_DEK_LEN: KEY_LEN + TAG_LEN, PRF_OUT_LEN: 32,
+  });
+  const FIDO2_SLOT_INFO = new TextEncoder().encode('KRYPTOGRAM-NXS3-FIDO2-SLOT\x00');
 
   const LIMITS = Object.freeze({
     p: [1, 16],
@@ -97,7 +109,7 @@
       await s.ready;
       const need = [
         'crypto_aead_xchacha20poly1305_ietf_encrypt', 'crypto_aead_xchacha20poly1305_ietf_decrypt',
-        'crypto_sign_detached', 'crypto_sign_verify_detached', 'crypto_sign_seed_keypair',
+        'crypto_sign_verify_detached',
         'randombytes_buf', 'memcmp', 'memzero', 'crypto_hash_sha256',
       ];
       for (const fn of need) {
@@ -212,6 +224,46 @@
     return toHex(h).match(/.{4}/g).join(':');
   }
 
+  /* ------------------------------------------------------------------ HMAC / HKDF (RFC 2104, RFC 5869) */
+  /** HMAC-SHA256 costruito su SHA-256 di libsodium (qualsiasi lunghezza di chiave; sincrono, nessuna WebCrypto). */
+  function hmacSha256(key, data) {
+    need();
+    const BLOCK = 64;
+    let k = key;
+    if (k.length > BLOCK) k = sodium.crypto_hash_sha256(k);
+    const ipad = new Uint8Array(BLOCK).fill(0x36);
+    const opad = new Uint8Array(BLOCK).fill(0x5c);
+    for (let i = 0; i < k.length; i++) { ipad[i] ^= k[i]; opad[i] ^= k[i]; }
+    const inner = sodium.crypto_hash_sha256(concat(ipad, data));
+    return sodium.crypto_hash_sha256(concat(opad, inner));
+  }
+
+  /** HKDF-SHA256 (RFC 5869): extract + expand. salt vuoto = 32 zeri. */
+  function hkdfSha256(ikm, salt, info, length) {
+    need();
+    if (!Number.isInteger(length) || length < 1 || length > 255 * 32) fail('E_ARG', 'HKDF: lunghezza non valida');
+    const prk = hmacSha256(salt && salt.length ? salt : new Uint8Array(32), ikm);
+    const out = new Uint8Array(length);
+    let t = new Uint8Array(0);
+    for (let i = 1, o = 0; o < length; i++) {
+      t = hmacSha256(prk, concat(t, info, Uint8Array.of(i)));
+      out.set(t.subarray(0, Math.min(32, length - o)), o);
+      o += 32;
+    }
+    sodium.memzero(prk);
+    return out;
+  }
+
+  /** slot_key = HKDF-SHA256(pw_key || prf_out, salt dell'header, "KRYPTOGRAM-NXS3-FIDO2-SLOT\0" || rp_id || cred_id, 32). */
+  function slotKey(pwKey, prfOut, salt, rpIdBytes, credId) {
+    const ikm = concat(pwKey, prfOut);
+    try {
+      return hkdfSha256(ikm, salt, concat(FIDO2_SLOT_INFO, rpIdBytes, credId), KEY_LEN);
+    } finally {
+      sodium.memzero(ikm);
+    }
+  }
+
   /* ------------------------------------------------------------------ parametri KDF */
   function checkKdf(kdf) {
     if (!kdf || typeof kdf !== 'object') fail('E_KDF', 'Parametri KDF mancanti');
@@ -225,8 +277,23 @@
     return { m, t, p };
   }
 
+  let kdfProvider = null;
+  /**
+   * Sostituisce la KDF (es. con un client verso un Web Worker). fn(passphrase:Uint8Array, salt:Uint8Array,
+   * {m,t,p}) -> Promise<Uint8Array(32)>. null = ripristina hash-wasm sul thread corrente.
+   */
+  function setKdfProvider(fn) {
+    if (fn !== null && typeof fn !== 'function') fail('E_ARG', 'KDF provider non valido');
+    kdfProvider = fn;
+  }
+
   async function deriveKey(passphrase, salt, kdf) {
     need();
+    if (kdfProvider) {
+      const k = await kdfProvider(passphrase, salt, { m: kdf.m, t: kdf.t, p: kdf.p });
+      if (!(k instanceof Uint8Array) || k.length !== KEY_LEN) fail('E_KDF', 'KDF: output non valido');
+      return k;
+    }
     const key = await hashwasm.argon2id({
       password: passphrase,
       salt,
@@ -262,20 +329,6 @@
     return obj;
   }
 
-  /* ------------------------------------------------------------------ chiavi di firma */
-  /** Genera un seed Ed25519 casuale (32 byte) e la chiave pubblica corrispondente. */
-  function generateSigningKey() {
-    need();
-    const seed = sodium.randombytes_buf(32);
-    return signingKeyFromSeed(seed);
-  }
-  function signingKeyFromSeed(seed) {
-    need();
-    if (!(seed instanceof Uint8Array) || seed.length !== 32) fail('E_ARG', 'Il seed Ed25519 deve essere di 32 byte');
-    const kp = sodium.crypto_sign_seed_keypair(seed);
-    return { seed: Uint8Array.from(seed), publicKey: kp.publicKey, privateKey: kp.privateKey };
-  }
-
   /* ------------------------------------------------------------------ cifratura */
   /**
    * @param {Uint8Array} payload
@@ -283,7 +336,7 @@
    * @param {object} [opts]
    *   profile: 'desktop'|'mobile' (default 'desktop')  oppure  kdf: {m,t,p}
    *   minPad: potenza di 2 >= 256 (default 4096)
-   *   signingSeed: Uint8Array(32) per firmare (opzionale)
+   *   (nessuna firma: il Web Terminal verifica soltanto; le firme si creano con la CLI. Opzioni di firma -> E_ARG)
    *   meta: {ts?, p?, orig?}   orig: stringa   timestamp: secondi Unix (null = ometti)
    *   _salt, _nonce: SOLO per test/vettori deterministici
    * @returns {Promise<{envelope:Uint8Array, b64url:string, info:object}>}
@@ -291,6 +344,9 @@
   async function encrypt(payload, passphrase, opts) {
     need();
     opts = opts || {};
+    for (const k of ['signingSeed', 'signingKey', 'sign', 'privateKey']) {
+      if (opts[k] !== undefined && opts[k] !== null && opts[k] !== false) fail('E_ARG', 'Il Web Terminal non firma: le firme si creano solo con la CLI');
+    }
     if (!(payload instanceof Uint8Array)) fail('E_ARG', 'payload deve essere Uint8Array');
     if (payload.length > MAX_PAYLOAD) fail('E_ARG', 'payload troppo grande');
     const pass = toBytes(passphrase, 'passphrase');
@@ -342,17 +398,12 @@
     const nonce = opts._nonce ? Uint8Array.from(opts._nonce) : sodium.randombytes_buf(NONCE_LEN);
     if (salt.length !== SALT_LEN || nonce.length !== NONCE_LEN) fail('E_ARG', 'salt/nonce di lunghezza errata');
 
-    // firma opzionale
-    let kp = null;
-    if (opts.signingSeed) kp = signingKeyFromSeed(opts.signingSeed);
-    const signed = !!kp;
-
-    // header
-    const prefixLen = HEADER_LEN + (signed ? PK_LEN : 0);
+    // header (mai firmata: nessun flag SIGNED, nessuna signer_pk)
+    const prefixLen = HEADER_LEN;
     const prefix = new Uint8Array(prefixLen);
     prefix.set(MAGIC, 0);
     prefix[4] = VERSION;
-    prefix[5] = signed ? FLAG_SIGNED : 0;
+    prefix[5] = 0;
     prefix[6] = KDF_ARGON2ID;
     prefix[7] = kdf.p;
     const hv = new DataView(prefix.buffer);
@@ -360,7 +411,6 @@
     hv.setUint32(12, kdf.t, false);
     prefix.set(salt, 16);
     prefix.set(nonce, 32);
-    if (signed) prefix.set(kp.publicKey, HEADER_LEN);
 
     const key = await deriveKey(pass, salt, kdf);
     let ct;
@@ -370,21 +420,14 @@
       sodium.memzero(key);
     }
 
-    let envelope;
-    if (signed) {
-      const sig = sodium.crypto_sign_detached(concat(SIG_CONTEXT, prefix, ct), kp.privateKey);
-      envelope = concat(prefix, ct, sig);
-      sodium.memzero(kp.privateKey);
-    } else {
-      envelope = concat(prefix, ct);
-    }
+    const envelope = concat(prefix, ct);
 
     return {
       envelope,
       b64url: toB64url(envelope),
       info: {
-        signed,
-        signerPk: signed ? kp.publicKey : null,
+        signed: false,
+        signerPk: null,
         kdf: { m: kdf.m, t: kdf.t, p: kdf.p },
         profile: profileName,
         salt, nonce,
@@ -400,27 +443,75 @@
   }
 
   /* ------------------------------------------------------------------ parsing */
-  /** Parsing rigoroso della busta; NON esegue KDF. */
+  /**
+   * Blocco slot FIDO2 con limiti rigidi (nessuna KDF). `limit` = fine massima del blocco (il ciphertext deve
+   * conservare almeno il tag Poly1305). Ogni lettura oltre `limit` e' un errore.
+   */
+  function parseFido2Slots(envelope, offset, limit) {
+    let pos = offset;
+    const take = (n) => {
+      if (!(n >= 0) || pos + n > limit) fail('E_FORMAT', 'Blocco slot FIDO2 troncato o fuori limite');
+      const chunk = envelope.slice(pos, pos + n);
+      pos += n;
+      return chunk;
+    };
+    const nSlots = take(1)[0];
+    if (nSlots < 1 || nSlots > FIDO2.MAX_SLOTS) fail('E_FORMAT', 'Numero di slot FIDO2 non valido (1..' + FIDO2.MAX_SLOTS + ')');
+    const slots = [];
+    const seen = new Set();
+    for (let i = 0; i < nSlots; i++) {
+      const rpLen = take(1)[0];
+      if (rpLen < 1 || rpLen > FIDO2.RP_ID_MAX) fail('E_FORMAT', 'Lunghezza rp_id FIDO2 non valida');
+      const rpIdBytes = take(rpLen);
+      for (let j = 0; j < rpIdBytes.length; j++) if (rpIdBytes[j] > 0x7f) fail('E_FORMAT', 'rp_id FIDO2 non ASCII');
+      const lenBytes = take(2);
+      const credLen = (lenBytes[0] << 8) | lenBytes[1];
+      if (credLen < 1 || credLen > FIDO2.CRED_ID_MAX) fail('E_FORMAT', 'Lunghezza cred_id FIDO2 non valida');
+      const credId = take(credLen);
+      const prfInput = take(FIDO2.PRF_INPUT_LEN);
+      const wrapNonce = take(FIDO2.WRAP_NONCE_LEN);
+      const wrappedDek = take(FIDO2.WRAPPED_DEK_LEN);
+      const rpId = String.fromCharCode.apply(null, rpIdBytes);
+      const dupKey = rpId + '\u0000' + toHex(credId);
+      if (seen.has(dupKey)) fail('E_FORMAT', 'Slot FIDO2 duplicato');
+      seen.add(dupKey);
+      slots.push({ rpId, rpIdBytes, credId, prfInput, wrapNonce, wrappedDek });
+    }
+    return { slots, end: pos };
+  }
+
+  /** Parsing rigoroso della busta; NON esegue KDF (ne' PRF). */
   function parse(envelope) {
     if (!(envelope instanceof Uint8Array)) fail('E_ARG', 'envelope deve essere Uint8Array');
     if (envelope.length < HEADER_LEN) fail('E_FORMAT', 'Busta troppo corta');
     for (let i = 0; i < 4; i++) if (envelope[i] !== MAGIC[i]) fail('E_FORMAT', 'Magic non riconosciuto (atteso NXS3)');
     if (envelope[4] !== VERSION) fail('E_FORMAT', 'Versione non supportata');
     const flags = envelope[5];
-    if ((flags & ~FLAG_SIGNED) !== 0) fail('E_FORMAT', 'Flag riservati non zero');
+    if ((flags & ~(FLAG_SIGNED | FLAG_FIDO2)) !== 0) fail('E_FORMAT', 'Flag riservati non zero');
     if (envelope[6] !== KDF_ARGON2ID) fail('E_FORMAT', 'kdf_id non supportato');
     const dv = new DataView(envelope.buffer, envelope.byteOffset, envelope.byteLength);
     const kdf = checkKdf({ p: envelope[7], m: dv.getUint32(8, false), t: dv.getUint32(12, false) });
     const signed = (flags & FLAG_SIGNED) !== 0;
-    const prefixLen = HEADER_LEN + (signed ? PK_LEN : 0);
-    const minLen = prefixLen + TAG_LEN + (signed ? SIG_LEN : 0);
-    if (envelope.length < minLen) fail('E_FORMAT', 'Busta troppo corta');
-    const ctEnd = envelope.length - (signed ? SIG_LEN : 0);
+    const fido2 = (flags & FLAG_FIDO2) !== 0;
+    const pkEnd = HEADER_LEN + (signed ? PK_LEN : 0);
+    const tail = signed ? SIG_LEN : 0;
+    if (envelope.length < pkEnd + TAG_LEN + tail) fail('E_FORMAT', 'Busta troppo corta');
+    let prefixLen = pkEnd;
+    let slots = [];
+    if (fido2) {
+      const r = parseFido2Slots(envelope, pkEnd, envelope.length - tail - TAG_LEN);
+      slots = r.slots;
+      prefixLen = r.end;
+    }
+    const ctEnd = envelope.length - tail;
     return {
       signed,
+      fido2,
+      slots,
       kdf,
       salt: envelope.slice(16, 32),
       nonce: envelope.slice(32, 56),
+      header: envelope.slice(0, HEADER_LEN),
       prefix: envelope.slice(0, prefixLen),
       signerPk: signed ? envelope.slice(HEADER_LEN, HEADER_LEN + PK_LEN) : null,
       ciphertext: envelope.slice(prefixLen, ctEnd),
@@ -428,11 +519,39 @@
     };
   }
 
+  const AUTH_FAIL_MSG = 'Autenticazione fallita: passphrase errata, chiavetta errata o busta manomessa';
+
+  /**
+   * Apre la DEK con la funzione PRF del chiamante. Ogni errore di unwrap e' un E_AUTH generico (non rivela quale
+   * fattore sia sbagliato); gli errori sollevati dalla funzione PRF (annullamento, nessuna chiavetta, ...) passano invariati.
+   */
+  async function unwrapDek(e, pwKey, prf) {
+    const offered = e.slots.map((sl) => ({ rpId: sl.rpId, credId: sl.credId.slice(), prfInput: sl.prfInput.slice() }));
+    const res = await prf(offered);
+    if (!res || !(res.credId instanceof Uint8Array) || !(res.prfOut instanceof Uint8Array) || res.prfOut.length !== FIDO2.PRF_OUT_LEN) {
+      fail('E_AUTH', AUTH_FAIL_MSG);
+    }
+    const slot = e.slots.find((sl) => sl.credId.length === res.credId.length && sodium.memcmp(sl.credId, res.credId) &&
+      (res.rpId === undefined || res.rpId === sl.rpId));
+    if (!slot) fail('E_AUTH', AUTH_FAIL_MSG);
+    const sk = slotKey(pwKey, res.prfOut, e.salt, slot.rpIdBytes, slot.credId);
+    try {
+      const dek = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, slot.wrappedDek, e.header, slot.wrapNonce, sk);
+      return { dek, credId: slot.credId.slice(), rpId: slot.rpId };
+    } catch (err) {
+      return fail('E_AUTH', AUTH_FAIL_MSG);
+    } finally {
+      sodium.memzero(sk);
+    }
+  }
+
   /**
    * @param {Uint8Array} envelope
    * @param {string|Uint8Array} passphrase
-   * @param {{expectedSigner?: Uint8Array, requireSignature?: boolean}} [opts]
-   * @returns {Promise<{payload:Uint8Array, meta:object, signed:boolean, signerPk:(Uint8Array|null)}>}
+   * @param {{expectedSigner?: Uint8Array, requireSignature?: boolean,
+   *          prf?: (slots: {rpId:string, credId:Uint8Array, prfInput:Uint8Array}[]) => Promise<{credId:Uint8Array, prfOut:Uint8Array, rpId?:string}>}} [opts]
+   *   prf: obbligatoria per le buste FIDO2 (flag bit 1); chiamata DOPO parsing, firma, policy e KDF.
+   * @returns {Promise<{payload:Uint8Array, meta:object, signed:boolean, signerPk:(Uint8Array|null), fido2:boolean, credId:(Uint8Array|null), kdf:object}>}
    */
   async function decrypt(envelope, passphrase, opts) {
     need();
@@ -462,15 +581,29 @@
       fail('E_POLICY', 'Firma richiesta ma busta non firmata');
     }
 
-    // (d) KDF + AEAD
-    const key = await deriveKey(pass, e.salt, e.kdf);
+    if (e.fido2 && typeof opts.prf !== 'function') {
+      fail('E_FIDO2_REQUIRED', 'Questa busta richiede la YubiKey (secondo fattore FIDO2)');
+    }
+
+    // (d) KDF + (FIDO2: unwrap della DEK) + AEAD
+    const pwKey = await deriveKey(pass, e.salt, e.kdf);
+    let key = pwKey;
+    let credUsed = null;
     let plain;
     try {
-      plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, e.ciphertext, e.prefix, e.nonce, key);
-    } catch (err) {
-      fail('E_AUTH', 'Autenticazione fallita: passphrase errata o busta manomessa');
+      if (e.fido2) {
+        const un = await unwrapDek(e, pwKey, opts.prf);
+        key = un.dek;
+        credUsed = un.credId;
+      }
+      try {
+        plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, e.ciphertext, e.prefix, e.nonce, key);
+      } catch (err) {
+        fail('E_AUTH', e.fido2 ? AUTH_FAIL_MSG : 'Autenticazione fallita: passphrase errata o busta manomessa');
+      }
     } finally {
-      sodium.memzero(key);
+      sodium.memzero(pwKey);
+      if (key !== pwKey) sodium.memzero(key);
     }
 
     // plaintext interno
@@ -498,15 +631,18 @@
       signed: e.signed,
       signerPk: e.signerPk,
       kdf: e.kdf,
+      fido2: e.fido2,
+      credId: credUsed,
     };
   }
 
   return {
-    ready, encrypt, decrypt, parse,
-    generateSigningKey, signingKeyFromSeed, fingerprint,
+    ready, encrypt, decrypt, parse, setKdfProvider, hkdfSha256, hmacSha256,
+    fingerprint,
     toB64url, fromB64url, toHex, fromHex,
     profiles: PROFILES, limits: LIMITS,
-    constants: Object.freeze({ HEADER_LEN, PK_LEN, SIG_LEN, TAG_LEN, DEFAULT_MIN_PAD, MIN_PAD_FLOOR }),
+    constants: Object.freeze({ HEADER_LEN, PK_LEN, SIG_LEN, TAG_LEN, DEFAULT_MIN_PAD, MIN_PAD_FLOOR, FLAG_SIGNED, FLAG_FIDO2 }),
+    fido2Limits: FIDO2,
     NXS3Error,
   };
 });

@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const NXS3 = require('../nxs3.js');
+const Sign = require('./helpers/signing.js');
 
 const KDF = { m: 8192, t: 1, p: 1 };
 const PASS = 'correct horse battery staple';
@@ -41,10 +42,10 @@ test('base64url: niente padding in output, padding accettato in input', () => {
 });
 
 test('roundtrip non firmato e firmato', async () => {
-  const key = NXS3.generateSigningKey();
+  const key = await Sign.generateKey();
   for (const [name, p] of Object.entries(payloads)) {
     for (const signed of [false, true]) {
-      const r = await NXS3.encrypt(p, PASS, { kdf: KDF, signingSeed: signed ? key.seed : undefined, orig: 'Orig ' + name });
+      const r = await Sign.encrypt(NXS3, p, PASS, { kdf: KDF, signingSeed: signed ? key.seed : undefined, orig: 'Orig ' + name });
       const d = await NXS3.decrypt(r.envelope, PASS);
       assert.deepEqual(d.payload, p, name);
       assert.equal(d.signed, signed);
@@ -105,8 +106,8 @@ test('tamper: ogni byte dell\'header (0..55) causa rifiuto', async () => {
 });
 
 test('tamper (firmato): ogni byte di header, pk, ciphertext e firma causa rifiuto', async () => {
-  const key = NXS3.generateSigningKey();
-  const r = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
+  const key = await Sign.generateKey();
+  const r = await Sign.encrypt(NXS3, payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
   const e0 = r.envelope;
   const positions = new Set();
   for (let i = 0; i < 88; i++) positions.add(i);
@@ -134,8 +135,8 @@ test('tamper: flip del ciphertext e troncamento', async () => {
 function concatBytes(a, b) { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; }
 
 test('strip firma: flag azzerato + byte rimossi -> rifiutato', async () => {
-  const key = NXS3.generateSigningKey();
-  const r = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
+  const key = await Sign.generateKey();
+  const r = await Sign.encrypt(NXS3, payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
   const e = r.envelope;
   // rimuove pk (56..88) e firma finale, azzera il flag
   const stripped = concatBytes(e.slice(0, 56), e.slice(88, e.length - 64));
@@ -148,8 +149,8 @@ test('strip firma: flag azzerato + byte rimossi -> rifiutato', async () => {
 });
 
 test('firma casuale rifiutata, anche senza policy', async () => {
-  const key = NXS3.generateSigningKey();
-  const r = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
+  const key = await Sign.generateKey();
+  const r = await Sign.encrypt(NXS3, payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
   const e = Uint8Array.from(r.envelope);
   const rnd = require('node:crypto').randomBytes(64);
   e.set(rnd, e.length - 64);
@@ -157,18 +158,18 @@ test('firma casuale rifiutata, anche senza policy', async () => {
 });
 
 test('firma valida di un altro firmatario con pk sostituita: rifiutata', async () => {
-  const k1 = NXS3.generateSigningKey();
-  const k2 = NXS3.generateSigningKey();
-  const r = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: k1.seed });
+  const k1 = await Sign.generateKey();
+  const k2 = await Sign.generateKey();
+  const r = await Sign.encrypt(NXS3, payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: k1.seed });
   const e = Uint8Array.from(r.envelope);
   e.set(k2.publicKey, 56);
   await rejects(() => NXS3.decrypt(e, PASS), 'E_SIGNATURE');
 });
 
 test('policy: expectedSigner / requireSignature', async () => {
-  const k1 = NXS3.generateSigningKey();
-  const k2 = NXS3.generateSigningKey();
-  const signed = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, signingSeed: k1.seed });
+  const k1 = await Sign.generateKey();
+  const k2 = await Sign.generateKey();
+  const signed = await Sign.encrypt(NXS3, payloads.ascii, PASS, { kdf: KDF, signingSeed: k1.seed });
   const unsigned = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF });
 
   let d = await NXS3.decrypt(signed.envelope, PASS, { expectedSigner: k1.publicKey });
@@ -186,13 +187,13 @@ test('policy: expectedSigner / requireSignature', async () => {
 });
 
 test('la firma e\' verificata prima della KDF (passphrase errata + firma errata => E_SIGNATURE)', async () => {
-  const key = NXS3.generateSigningKey();
-  const r = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
+  const key = await Sign.generateKey();
+  const r = await Sign.encrypt(NXS3, payloads.ascii, PASS, { kdf: KDF, minPad: 256, signingSeed: key.seed });
   const e = Uint8Array.from(r.envelope);
   e[e.length - 1] ^= 1;
   await rejects(() => NXS3.decrypt(e, 'wrong'), 'E_SIGNATURE');
   // policy violata prima della KDF: errore di policy con passphrase errata
-  const k2 = NXS3.generateSigningKey();
+  const k2 = await Sign.generateKey();
   await rejects(() => NXS3.decrypt(r.envelope, 'wrong', { expectedSigner: k2.publicKey }), 'E_POLICY');
 });
 

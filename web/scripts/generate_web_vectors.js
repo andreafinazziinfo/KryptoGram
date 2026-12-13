@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const NXS3 = require('../nxs3.js');
+const Sign = require('../test/helpers/signing.js'); // solo test: il Web Terminal non firma
 
 const enc = (s) => new TextEncoder().encode(s);
 const hex = (b) => NXS3.toHex(b);
@@ -26,7 +27,7 @@ const CASES = [
   const out = [];
   CASES.forEach((c, i) => { c.salt = seq(16, 0x10 + i); c.nonce = seq(24, 0x40 + i); c.seed = c.signed ? seq(32, 0x80 + i) : null; });
   for (const c of CASES) {
-    const r = await NXS3.encrypt(c.payload, c.passphrase, {
+    const r = await Sign.encrypt(NXS3, c.payload, c.passphrase, {
       kdf, minPad: c.min_pad, meta: c.meta, _salt: c.salt, _nonce: c.nonce, signingSeed: c.seed || undefined,
     });
     out.push({

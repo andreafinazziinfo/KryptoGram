@@ -160,6 +160,25 @@ Apri [index.html](./index.html) nel browser: cifra/decifra NXS3 interamente lato
 nessuna chiamata di rete). Alcuni browser limitano WebAssembly da `file://`: in tal caso servi la cartella con
 `python -m http.server` e apri `http://localhost:8000`. Il formato è identico a quello della CLI.
 
+- **Solo verifica delle firme**: la Web Terminal non crea mai firme (si creano con `kryptogram encrypt --sign-key`).
+  Le firme Ed25519 sono segnalate in ambra come non più sufficienti da sole (avviso NSA, dicembre 2026).
+- **YubiKey nel browser**: decifra le buste con secondo fattore tramite WebAuthn PRF (USB-C sul PC, NFC sul telefono).
+  Serve `https` oppure `http://localhost`, e la chiavetta va registrata per quel sito con il pulsante
+  «Registra YubiKey per questo sito», che esporta un descrittore JSON.
+- **Argon2id in un Web Worker**: la pagina resta reattiva durante la derivazione della chiave.
+
+### Credenziali registrate dal browser
+
+```bash
+kryptogram fido2 import kryptogram-fido2-yubikey-web.json [--name NOME]   # aggiunge la credenziale del sito
+kryptogram encrypt --in nota.txt --out nota.nxs3 --fido2                  # la busta avrà uno slot anche per il browser
+kryptogram fido2 export --name yubikey-web --out backup.json              # stesso descrittore, come backup
+kryptogram fido2 list                                                     # mostra anche l'rp_id di ogni credenziale
+```
+
+Nel browser una credenziale vale solo per il sito su cui è stata registrata (`localhost` e un host https sono
+due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fido2.md` e `web/README.md`.
+
 ## Formato e sicurezza
 
 - Specifica normativa: [docs/spec-nxs3.md](./docs/spec-nxs3.md); vettori di test in `tests/vectors/`.
