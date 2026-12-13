@@ -7,14 +7,14 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 
 - PR #1–#9 unite in `main` (audit, NXS3, YubiKey, rinomina, web, release, KRG4, recupero, Web Terminal KRG4).
 - PR #10 (`feature/fase-c`): Fase C completa, destinatari a chiave pubblica ML-KEM-1024 + P-384 e AI cieca.
-- PR #11 (`feature/mcp-server`, sopra la #10): server MCP per Proxmox, solo cifratura e verifica.
+- PR #18 (`feature/mcp-server`, sopra la #10): server MCP per Proxmox, solo cifratura e verifica.
 
 Il piano del miglioramento in cloud è completato. Resta quasi tutto lato locale (prove su PC, telefono, YubiKey e
 Proxmox), più le voci qui sotto.
 
 ## Cosa resta (cloud)
 
-1. Unire la #10 e poi la #11 dopo che la CI è verde (la #11 va ribasata su `main` dopo la #10).
+1. Unire la #10 e poi la #18 dopo che la CI è verde (la #18 va spostata su `main` dopo la #10).
 2. Facoltativo: `cli.py` può usare `tools.migrate_to_v4_stream` per scrivere direttamente sul file di destinazione.
 3. Facoltativo: la CLI potrebbe verificare la firma di una busta per destinatari prima di sbloccare l'identità
    (richiede una prima passata sul file).
