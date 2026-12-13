@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-let JSDOM, VirtualConsole, ResourceLoader;
-try { ({ JSDOM, VirtualConsole, ResourceLoader } = require('jsdom')); } catch (e) { /* jsdom opzionale */ }
+let JSDOM, VirtualConsole, requestInterceptor;
+try { ({ JSDOM, VirtualConsole, requestInterceptor } = require('jsdom')); } catch (e) { /* jsdom opzionale */ }
 const SKIP = JSDOM ? false : 'jsdom non installato';
 
 const NXS3 = require('../nxs3.js');
@@ -32,16 +32,24 @@ const waitFor = async (fn, ms = 20000) => {
   }
 };
 
-/** Serve https://<host>/<path> dai file del repository (nessuna rete). */
+const MIME = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.json': 'application/json' };
+
+/**
+ * Serve https://<host>/<path> dai file del repository (nessuna rete).
+ * jsdom >= 27 non ha piu' ResourceLoader: si usa un interceptor undici (requestInterceptor) che risponde
+ * con una Response sintetica, cosi' la richiesta non raggiunge mai il dispatcher (rete).
+ */
 function makeLoader() {
-  return new (class extends ResourceLoader {
-    fetch(url) {
-      const u = new URL(url);
+  return {
+    interceptors: [requestInterceptor((request) => {
+      const u = new URL(request.url);
       const file = path.join(root, decodeURIComponent(u.pathname));
-      if (!file.startsWith(root) || !fs.existsSync(file)) return Promise.reject(new Error('404 ' + url));
-      return Promise.resolve(fs.readFileSync(file));
-    }
-  })();
+      if (!file.startsWith(root) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+        return new Response('not found', { status: 404 });
+      }
+      return new Response(fs.readFileSync(file), { headers: { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' } });
+    })],
+  };
 }
 
 /**
