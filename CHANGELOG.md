@@ -4,6 +4,13 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Server MCP «AI cieca»
+- `kryptogram/mcp_server.py` (extra `mcp`, comando `kryptogram-mcp`): server MCP su stdio per il mini PC Proxmox con
+  soli strumenti `encrypt_file`, `list_files`, `scan`, `verify_file`, `public_identity`; nessuna decifratura.
+- Configurazione TOML/JSON con chiavi pubbliche e allowlist di cartelle; avvio rifiutato con config non valida o con
+  un `.krgid`. Percorsi risolti (symlink compresi) dentro l'allowlist, file aperti con `O_NOFOLLOW`, rifiuto di
+  `.krgid`, quote, dispositivi e FIFO; destinazioni solo `.krg`; log senza percorsi né contenuti. `docs/mcp.md`.
+
 ### Fase C: destinatari a chiave pubblica e «AI cieca» (anteprima)
 - KRG4 con destinatari (`docs/spec-krg4-recipients.md`): KEM ibrido **ML-KEM-1024 + ECDH P-384** (`kryptogram/kem.py`,
   confrontato byte per byte con `@noble/post-quantum`), DEK avvolta per ogni destinatario (da 1 a 16, nessun

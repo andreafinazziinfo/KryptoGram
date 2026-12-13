@@ -1,0 +1,314 @@
+"""Test del server MCP «AI cieca» (kryptogram.mcp_server): la logica gira senza il pacchetto ``mcp``."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kryptogram import kem, pq
+from kryptogram import mcp_server as ms
+from kryptogram import v4 as kv4
+from kryptogram.crypto import KDFParams
+
+os.environ.setdefault("KRYPTOGRAM_TEST_FAST_KDF", "1")
+FAST = KDFParams(8192, 1, 1)
+
+
+@pytest.fixture(scope="module")
+def keys() -> list[tuple[kem.RecipientSecretKey, kem.RecipientPublicKey]]:
+    return [kem.generate(), kem.generate()]
+
+
+@pytest.fixture
+def env(tmp_path: Path, keys: Any) -> dict[str, Any]:
+    root = tmp_path / "dati"
+    root.mkdir()
+    outside = tmp_path / "fuori"
+    outside.mkdir()
+    (tmp_path / "main.krgpub").write_bytes(keys[0][1].to_bytes())
+    (tmp_path / "rec.krgpub").write_bytes(keys[1][1].to_bytes())
+    cfg = {"recipient": "main.krgpub", "recovery": "rec.krgpub", "allowed_roots": [str(root)], "max_file_size_mib": 1}
+    cfg_path = tmp_path / "mcp.json"
+    cfg_path.write_text(json.dumps(cfg))
+    policy = ms.BlindPolicy(ms.load_config(cfg_path))
+    return {"root": root.resolve(), "outside": outside, "tmp": tmp_path, "policy": policy, "cfg": cfg,
+            "cfg_path": cfg_path, "keys": keys}
+
+
+def open_env(envelope: bytes, sk: kem.RecipientSecretKey) -> bytes:
+    out = io.BytesIO()
+    kv4.decrypt_stream(io.BytesIO(envelope), out, None, identities=[sk])
+    return out.getvalue()
+
+
+def test_encrypt_opens_with_identity_and_keeps_original(env: dict[str, Any]) -> None:
+    src = env["root"] / "nota.txt"
+    src.write_bytes(b"segreto da cifrare")
+    res = env["policy"].encrypt_file(str(src))
+    out = Path(res["out_path"])
+    assert out == env["root"] / "nota.txt.krg" and res["original_kept"] and res["recipients"] == 2
+    assert src.read_bytes() == b"segreto da cifrare"
+    env_bytes = out.read_bytes()
+    info = kv4.inspect_header(env_bytes[:65536])
+    assert info.kdf_id == kv4.KDF_ID_NONE and info.recipients_count == 2 and not info.has_pass_slot
+    for sk, _pk in env["keys"]:  # destinatario e recupero aprono entrambi
+        assert open_env(env_bytes, sk) == b"segreto da cifrare"
+    assert b"segreto da cifrare" not in env_bytes
+
+
+def test_relative_path_and_out_dir_and_anonymize(env: dict[str, Any]) -> None:
+    (env["root"] / "sub").mkdir()
+    (env["root"] / "a.bin").write_bytes(b"x" * 10)
+    res = env["policy"].encrypt_file("a.bin", out_path="sub", anonymize=True)
+    out = Path(res["out_path"])
+    assert out.parent == env["root"] / "sub" and out.suffix == ".krg" and "a.bin" not in out.name
+    sk = env["keys"][0][0]
+    result = kv4.decrypt_stream(io.BytesIO(out.read_bytes()), io.BytesIO(), None, identities=[sk])
+    assert not result.meta.get("name")
+    with pytest.raises(ms.McpError):
+        env["policy"].encrypt_file("a.bin", out_path="sub/nome.krg", anonymize=True)
+
+
+def test_no_overwrite_without_flag(env: dict[str, Any]) -> None:
+    src = env["root"] / "f.txt"
+    src.write_bytes(b"uno")
+    first = env["policy"].encrypt_file(str(src))
+    before = Path(first["out_path"]).read_bytes()
+    with pytest.raises(ms.McpError, match="esiste gia"):
+        env["policy"].encrypt_file(str(src))
+    assert Path(first["out_path"]).read_bytes() == before
+    again = env["policy"].encrypt_file(str(src), overwrite=True)
+    assert Path(again["out_path"]).read_bytes() != before
+    assert not list(env["root"].glob("*.partial")) and src.read_bytes() == b"uno"
+
+
+def test_outside_allowlist_rejected(env: dict[str, Any]) -> None:
+    secret = env["outside"] / "x.txt"
+    secret.write_bytes(b"x")
+    for bad in (str(secret), "/etc/passwd", str(env["root"] / ".." / "fuori" / "x.txt"), "../fuori/x.txt"):
+        with pytest.raises(ms.McpError) as err:
+            env["policy"].encrypt_file(bad)
+        assert str(env["outside"]) not in str(err.value) and "/etc" not in str(err.value)
+    (env["root"] / "ok.txt").write_bytes(b"1")
+    with pytest.raises(ms.McpError):
+        env["policy"].encrypt_file(str(env["root"] / "ok.txt"), out_path=str(env["outside"]))
+    with pytest.raises(ms.McpError):
+        env["policy"].list_files(str(env["outside"]))
+    with pytest.raises(ms.McpError):
+        env["policy"].verify_file(str(secret))
+    assert not list(env["outside"].glob("*.krg"))
+
+
+def test_symlink_escape_rejected(env: dict[str, Any]) -> None:
+    target = env["outside"] / "t.txt"
+    target.write_bytes(b"x")
+    (env["root"] / "link.txt").symlink_to(target)
+    (env["root"] / "dirlink").symlink_to(env["outside"])
+    for bad in ("link.txt", "dirlink/t.txt"):
+        with pytest.raises(ms.McpError):
+            env["policy"].encrypt_file(bad)
+    with pytest.raises(ms.McpError):
+        env["policy"].list_files("dirlink")
+    (env["root"] / "ok.txt").write_bytes(b"1")
+    with pytest.raises(ms.McpError):
+        env["policy"].encrypt_file("ok.txt", out_path="dirlink")
+    (env["root"] / "ok.txt.krg").symlink_to(env["outside"] / "nuovo.krg")  # destinazione = symlink in uscita
+    with pytest.raises(ms.McpError):
+        env["policy"].encrypt_file("ok.txt", overwrite=True)
+    assert not (env["outside"] / "nuovo.krg").exists()
+    # un symlink che resta nell'allowlist e' ammesso
+    (env["root"] / "vero.txt").write_bytes(b"1")
+    (env["root"] / "interno.txt").symlink_to(env["root"] / "vero.txt")
+    assert env["policy"].encrypt_file("interno.txt")["bytes_in"] == 1
+    entries = env["policy"].list_files(".")["files"]
+    assert all(e["path"] != "link.txt" for e in entries)  # i symlink non si elencano
+
+
+def test_krgid_quotes_devices_rejected(env: dict[str, Any]) -> None:
+    root = env["root"]
+    (root / "io.krgid").write_bytes(b"KRG4....")
+    (root / "quote-recupero.txt").write_text("ms1testxxxxxx")
+    (root / "altro.txt").write_text("MS1QUOTA")
+    names = ["io.krgid", "IO.KRGID", "quote-recupero.txt", "altro.txt", "."]
+    if hasattr(os, "mkfifo"):  # le FIFO esistono solo su POSIX
+        os.mkfifo(root / "pipe")
+        names.append("pipe")
+    for name in names:
+        with pytest.raises(ms.McpError):
+            env["policy"].encrypt_file(name)
+    with pytest.raises(ms.McpError):
+        env["policy"].verify_file("io.krgid")
+    with pytest.raises(ms.McpError):
+        env["policy"].encrypt_file("altro.txt", out_path="x.krgid")
+    listed = [e["path"] for e in env["policy"].list_files(".")["files"]]
+    assert "io.krgid" not in listed and "quote-recupero.txt" not in listed
+    scanned = [e["path"] for e in env["policy"].scan(".")["entries"]]
+    assert "io.krgid" not in scanned
+
+
+def test_size_limit_and_nul(env: dict[str, Any]) -> None:
+    (env["root"] / "grosso.bin").write_bytes(bytes(1024 * 1024 + 1))
+    with pytest.raises(ms.McpError, match="troppo grande"):
+        env["policy"].encrypt_file("grosso.bin")
+    for bad in ("", "a\0b", None, 5):
+        with pytest.raises(ms.McpError):
+            env["policy"].encrypt_file(bad)  # type: ignore[arg-type]
+
+
+def test_list_scan_and_verify(env: dict[str, Any]) -> None:
+    (env["root"] / "p.txt").write_bytes(b"ciao")
+    env["policy"].encrypt_file("p.txt")
+    (env["root"] / "sub").mkdir()
+    listing = env["policy"].list_files(".")
+    kinds = {e["path"]: e["kind"] for e in listing["files"]}
+    assert kinds["p.txt.krg"] == tools_kind() and set(listing) == {"files", "truncated"}
+    assert "sub/" not in kinds
+    scan = env["policy"].scan(".")["entries"]
+    krg = next(e for e in scan if e["path"] == "p.txt.krg")
+    assert krg["recipients_count"] == 2 and krg["path"] == "p.txt.krg"
+    ver = env["policy"].verify_file("p.txt.krg")
+    assert ver["structure_ok"] and ver["signature"] == "assente"
+    raw = bytearray((env["root"] / "p.txt.krg").read_bytes())
+    (env["root"] / "tronca.krg").write_bytes(bytes(raw[:100]))
+    assert not env["policy"].verify_file("tronca.krg")["structure_ok"]
+    assert env["policy"].verify_file("p.txt")["signature"] == "non applicabile"
+
+
+def tools_kind() -> str:
+    from kryptogram import tools
+
+    return tools.KIND_KRG4
+
+
+def signed_envelope(env: dict[str, Any], sk: pq.CompositeSecretKey) -> bytes:
+    out = io.BytesIO()
+    kv4.encrypt_stream(io.BytesIO(b"firmato"), 7, out, None, recipients=[env["keys"][0][1]], signing_key=sk)
+    return out.getvalue()
+
+
+def test_verify_signature(env: dict[str, Any], tmp_path: Path) -> None:
+    pytest.importorskip("cryptography")
+    try:
+        sk, pk = pq.generate_keypair()
+    except RuntimeError:
+        pytest.skip("backend post-quantum non disponibile")
+    other_pk = pq.generate_keypair()[1]
+    data = signed_envelope(env, sk)
+    (env["root"] / "s.krg").write_bytes(data)
+    pol = env["policy"]
+    res = pol.verify_file("s.krg")
+    assert res["signed"] and res["signature"].startswith("valida (firmatario non verificato")
+    for key, expect in ((pk, True), (other_pk, False)):
+        kf = tmp_path / "sig.pub"
+        kf.write_text(key.to_bytes().hex())
+        cfg = dict(env["cfg"], signer_public_key=str(kf))
+        cp = tmp_path / "c2.json"
+        cp.write_text(json.dumps(cfg))
+        res = ms.BlindPolicy(ms.load_config(cp)).verify_file("s.krg")
+        assert res["signer_matches_configured"] is expect
+    bad = bytearray(data)
+    bad[len(bad) // 2] ^= 1
+    (env["root"] / "m.krg").write_bytes(bytes(bad))
+    assert pol.verify_file("m.krg")["signature"] == "NON VALIDA"
+
+
+def test_public_identity(env: dict[str, Any]) -> None:
+    res = env["policy"].public_identity()
+    assert res["recipient"]["rid"] == env["keys"][0][1].rid.hex()
+    assert res["recovery"]["rid"] == env["keys"][1][1].rid.hex()
+    blob = json.dumps(res)
+    assert env["keys"][0][1].to_bytes().hex() not in blob
+
+
+def test_config_invalid(env: dict[str, Any], keys: Any) -> None:
+    tmp, cfg = env["tmp"], env["cfg"]
+
+    def write(**changes: Any) -> Path:
+        c = dict(cfg, **changes)
+        c = {k: v for k, v in c.items() if v is not None}
+        p = tmp / "x.json"
+        p.write_text(json.dumps(c))
+        return p
+
+    with pytest.raises(ms.ConfigError):
+        ms.load_config(tmp / "nonesiste.json")
+    (tmp / "rotto.json").write_text("{")
+    with pytest.raises(ms.ConfigError):
+        ms.load_config(tmp / "rotto.json")
+    (tmp / "bad.krgpub").write_bytes(b"non una chiave")
+    (tmp / "nome.krgid").write_bytes(keys[0][1].to_bytes())
+    (tmp / "quote.krgpub").write_bytes(keys[0][1].to_bytes())
+    for bad in (write(recipient="bad.krgpub"), write(recipient="nome.krgid"), write(recipient="manca.krgpub"),
+                write(recipient=None), write(recovery="nome.krgid"), write(recovery="main.krgpub"),
+                write(allowed_roots=[]), write(allowed_roots=[str(tmp / "nonesiste")]), write(allowed_roots=["/"]),
+                write(max_file_size_mib=0), write(max_file_size_mib="9"), write(extra=1)):
+        with pytest.raises(ms.ConfigError):
+            ms.load_config(bad)
+
+
+def test_config_toml_and_main_exit_codes(env: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+    tmp = env["tmp"]
+    toml = tmp / "c.toml"
+    # Stringhe letterali TOML ('...'): i percorsi Windows con "\\" restano validi.
+    toml.write_text(f"recipient = 'main.krgpub'\nallowed_roots = ['{env['root']}']\n")
+    if ms.tomllib is not None:
+        assert ms.load_config(toml).recovery is None
+    assert ms.main(["--config", str(tmp / "no.json")]) == 2
+    assert ms.main([]) == 2 or os.environ.get(ms.ENV_CONFIG)
+    err = capsys.readouterr().err
+    assert "Errore" in err
+    assert ms.main(["--config", str(env["cfg_path"]), "--check"]) == 0
+    assert env["keys"][0][1].rid.hex() in capsys.readouterr().out
+
+
+def test_no_decrypt_surface() -> None:
+    assert ms.TOOL_NAMES == ("encrypt_file", "list_files", "scan", "verify_file", "public_identity")
+    assert not any("decrypt" in n or "open" in n or "view" in n for n in ms.TOOL_NAMES)
+    assert not [n for n in dir(ms.BlindPolicy) if "decrypt" in n.lower()]
+    src = Path(ms.__file__).read_text()
+    for forbidden in ("decrypt_stream", "decrypt_file", "load_identity", "unpack_krg4", "decapsulate", "getpass"):
+        assert forbidden not in src
+
+
+def test_wrapper_lists_only_allowed_tools(env: dict[str, Any]) -> None:
+    pytest.importorskip("mcp")
+    server = ms.build_server(env["policy"])
+    names = {t.name for t in asyncio.run(server.list_tools())}
+    assert names == set(ms.TOOL_NAMES)
+
+
+def test_wrapper_call_encrypts_and_errors_are_italian(env: dict[str, Any]) -> None:
+    pytest.importorskip("mcp")
+    server = ms.build_server(env["policy"])
+    (env["root"] / "w.txt").write_bytes(b"via mcp")
+
+    async def go() -> Any:
+        ok = await server.call_tool("encrypt_file", {"path": str(env["root"] / "w.txt")})
+        try:
+            bad = await server.call_tool("encrypt_file", {"path": "/etc/passwd"})
+        except Exception as exc:  # il SDK puo' sollevare o restituire isError
+            bad = exc
+        return ok, bad
+
+    ok, bad = asyncio.run(go())
+    assert (env["root"] / "w.txt.krg").exists()
+    assert "percorso non consentito" in str(getattr(bad, "content", bad)) or "percorso non consentito" in str(bad)
+    assert ok is not None
+
+
+
+def test_output_must_be_krg_so_overwrite_cannot_clobber_other_files(env: dict[str, Any]) -> None:
+    """Con overwrite=true l'AI non deve poter sovrascrivere un file qualsiasi: la destinazione deve essere .krg."""
+    src = env["root"] / "a.txt"
+    src.write_bytes(b"ciao")
+    victim = env["root"] / "importante.txt"
+    victim.write_bytes(b"dati")
+    with pytest.raises(ms.McpError, match=r"\.krg"):
+        env["policy"].encrypt_file(str(src), out_path=str(victim), overwrite=True)
+    assert victim.read_bytes() == b"dati"

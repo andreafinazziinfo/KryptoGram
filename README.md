@@ -205,6 +205,14 @@ kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-f
   memoria sono azzerate dopo l'uso (best effort). Conserva comunque una copia di `pc.krgid` e le quote in luoghi diversi.
 - L'AI (o qualunque programma senza identità né quote) può solo cifrare: non ha nulla con cui decifrare.
 
+### Server MCP per l'AI (mini PC Proxmox)
+
+`python -m kryptogram.mcp_server --config mcp.toml` (extra `pip install ".[mcp]"`) espone a un'AI solo cinque strumenti:
+`encrypt_file` (sempre KRG4 verso le tue chiavi pubbliche, senza segreti), `list_files`, `scan`, `verify_file` e
+`public_identity`. Nessuno strumento decifra; i percorsi devono stare nelle cartelle autorizzate, i file `.krgid` e le
+quote sono rifiutati e le destinazioni possono essere solo file `.krg`. Installazione e modello di minaccia:
+[docs/mcp.md](./docs/mcp.md).
+
 ## Recupero con quote Shamir
 
 `kryptogram recovery` divide un segreto in **K di N** quote con lo standard **codex32 (BIP-93)**: con meno di K quote
