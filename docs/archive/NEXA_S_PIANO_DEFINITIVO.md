@@ -1,3 +1,5 @@
+> Documento storico: contiene affermazioni superate, vedi README e spec-nxs3.
+
 # NEXA-S — Piano Completo Definitivo (Roadmap 2026-2027)
 
 ## Executive Summary

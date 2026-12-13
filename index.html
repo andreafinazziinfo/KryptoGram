@@ -4,10 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>KryptoGram // Sovereign Cryptographic Terminal &amp; Phonetic Studio</title>
-  <meta name="description" content="Terminale interattivo per KryptoGram (dal greco Kryptós + Grámma): alfabeto simbolico a permutazione dinamica, busta post-quantum NXS2 e connettore CycleLab.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,300;0,400;0,600;0,700;1,400&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!--
+    CSP rigorosa: nessuna risorsa esterna, nessuno script/stile inline, nessuna connessione di rete.
+    'wasm-unsafe-eval' serve solo a compilare i moduli WebAssembly di libsodium e hash-wasm (Argon2id);
+    NON abilita eval() / new Function(). style-src 'self' senza 'unsafe-inline': gli stili sono in style.css.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Terminale interattivo per KryptoGram (dal greco Kryptós + Grámma): alfabeto simbolico (offuscamento visivo), busta NXS3 (Argon2id + XChaCha20-Poly1305, firma Ed25519 opzionale) e connettore CycleLab.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="cyber-theme">
@@ -25,10 +28,10 @@
         </div>
         <div>
           <div class="brand-title">
-            <h1>KryptoGram <span class="version-tag">v1.0</span> <span class="badge badge-cyan" style="font-size:0.65rem; padding: 2px 6px; margin-left: 4px; vertical-align: middle;">POST-QUANTUM READY</span></h1>
+            <h1>KryptoGram <span class="version-tag">v1.1</span> <span class="badge badge-cyan badge-mini">NXS3</span></h1>
             <span class="status-indicator online"><span class="status-dot"></span> ENCLAVE OPERATIVO</span>
           </div>
-          <p class="brand-subtitle">Kryptós (Nascosto) + Grámma (Scrittura) &bull; 26! Keyed Conlang &bull; NXS2 Post-Quantum Envelope &bull; CycleLab Bridge</p>
+          <p class="brand-subtitle">Kryptós (Nascosto) + Grámma (Scrittura) &bull; Alfabeto con chiave (offuscamento visivo) &bull; Busta NXS3 (Argon2id + XChaCha20-Poly1305) &bull; CycleLab Bridge</p>
         </div>
       </div>
 
@@ -120,18 +123,18 @@
             <span class="toggle-label" title="Racchiude frasi ed entità nei delimitatori ⟦...⟧">Delimitatori ⟦ ⟧</span>
           </div>
           <!-- Selettore Permutazione Dinamica Keyed -->
-          <div class="alphabet-mode-box" style="margin-top: 10px; width: 100%;">
-            <label for="alphabetModeSelect" class="control-label" style="font-size: 0.75rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Dialetto Alfabeto:</label>
-            <select id="alphabetModeSelect" class="cyber-select" style="font-size: 0.8rem; padding: 6px 10px;">
+          <div class="alphabet-mode-box">
+            <label for="alphabetModeSelect" class="control-label alphabet-label">Dialetto Alfabeto:</label>
+            <select id="alphabetModeSelect" class="cyber-select alphabet-select">
               <option value="canonical" selected>✦ Canonico Standard (Pubblico)</option>
-              <option value="dynamic">🔒 Permutazione Dinamica (26! Dialetti)</option>
+              <option value="dynamic">🔑 Alfabeto con chiave (offuscamento)</option>
             </select>
           </div>
-          <div id="alphabetKeyWrapper" style="display: none; margin-top: 8px; width: 100%;">
-            <input type="password" id="alphabetKeyInput" class="cyber-input" style="font-size: 0.8rem; padding: 6px 10px;" placeholder="Chiave segreta alfabeto..." title="Chiave segreta per generare la permutazione dinamica (26! combinazioni = 88 bit)">
-            <span style="font-size: 0.7rem; color: var(--accent-amber); display: block; margin-top: 3px;">26! combinazioni (~88 bit)</span>
+          <div id="alphabetKeyWrapper">
+            <input type="password" id="alphabetKeyInput" class="cyber-input alphabet-key-input" placeholder="Chiave alfabeto..." title="Chiave che determina la permutazione dei glifi. Offuscamento visivo, NON cifratura.">
+            <span class="alphabet-key-note">Solo offuscamento visivo (sostituzione monoalfabetica): NON è cifratura. Per la riservatezza usa il Vault.</span>
           </div>
-          <button class="btn btn-primary pulse-btn" id="transliterateBtn" style="margin-top: 10px;">
+          <button class="btn btn-primary pulse-btn" id="transliterateBtn">
             <span>Traslittera Ora</span>
           </button>
         </div>
@@ -280,35 +283,32 @@
         <div class="glass-card vault-control-card">
           <div class="panel-header">
             <div class="panel-title-wrap">
-              <span class="badge badge-cyan">AEAD &amp; PQC ENGINE</span>
+              <span class="badge badge-cyan">AEAD ENGINE</span>
               <h2>Busta Crittografica KryptoGram</h2>
             </div>
-            <span class="crypto-chip">NXS2 (Post-Quantum Ready) &bull; Argon2id / PBKDF2 &bull; AEAD</span>
+            <span class="crypto-chip">NXS3 &bull; Argon2id &bull; XChaCha20-Poly1305 &bull; Ed25519 opzionale</span>
           </div>
 
           <div class="vault-form">
-            <!-- Scelta Formato Busta -->
+            <!-- Profilo KDF -->
             <div class="form-row">
               <div class="form-group col-6">
-                <label for="vaultFormatSelect">Formato Busta Crittografica</label>
-                <select id="vaultFormatSelect" class="cyber-select">
-                  <option value="nxs2" selected>NXS2 (Post-Quantum &amp; Asymmetric Hybrid)</option>
-                  <option value="nexa1">NEXA1 (Symmetric Legacy AES-GCM)</option>
+                <label for="vaultKdfProfileSelect">Profilo KDF (Argon2id)</label>
+                <select id="vaultKdfProfileSelect" class="cyber-select">
+                  <option value="desktop" selected>desktop: 256 MiB, t=3, p=4 (massima resistenza)</option>
+                  <option value="mobile">mobile: 64 MiB, t=3, p=2 (più rapido)</option>
                 </select>
               </div>
               <div class="form-group col-6">
-                <label for="vaultKdfProfileSelect">Profilo KDF (Argon2id / PBKDF2)</label>
-                <select id="vaultKdfProfileSelect" class="cyber-select">
-                  <option value="desktop" selected>DESKTOP_VAULT (256 MB RAM - Max Hardening)</option>
-                  <option value="mobile">MOBILE_TERMINAL (64 MB RAM - Fast &lt;200ms)</option>
-                </select>
+                <label>Formato busta</label>
+                <span class="mono-small">NXS3 (solo passphrase simmetrica; nessuna componente post-quantum)</span>
               </div>
             </div>
 
             <div class="form-group">
               <label for="vaultPassphrase">Passphrase di Cifratura</label>
               <div class="password-input-wrap">
-                <input type="password" id="vaultPassphrase" class="cyber-input" placeholder="Inserisci passphrase sicura (min 8 caratteri)..." autocomplete="new-password">
+                <input type="password" id="vaultPassphrase" class="cyber-input" placeholder="Inserisci una passphrase lunga (min 8 caratteri)..." autocomplete="new-password">
                 <button type="button" class="eye-btn" id="togglePassEye" title="Mostra/Nascondi Passphrase">👁️</button>
               </div>
               <div class="pass-strength-meter">
@@ -317,45 +317,58 @@
               <span class="strength-hint" id="passStrengthHint">Forza: Richiesta passphrase</span>
             </div>
 
-            <!-- Opzioni Envelope: Lossless e Firma -->
-            <div class="form-row" style="margin-bottom: 12px;">
-              <div class="form-group col-6" style="display:flex; align-items:center; gap:8px;">
-                <input type="checkbox" id="vaultLosslessCheck" checked style="accent-color: var(--accent-cyan); width:18px; height:18px;">
-                <label for="vaultLosslessCheck" style="margin:0; cursor:pointer; font-size:0.85rem;">Ripristino Lossless Ortografia (Q3)</label>
+            <!-- Opzioni busta: testo originale e firma Ed25519 reale -->
+            <div class="form-row form-row-spaced">
+              <div class="form-group col-6 check-row">
+                <input type="checkbox" id="vaultLosslessCheck" checked>
+                <label for="vaultLosslessCheck">Includi testo originale (ripristino lossless ortografia)</label>
               </div>
-              <div class="form-group col-6" style="display:flex; align-items:center; gap:8px;">
-                <input type="checkbox" id="vaultSignCheck" checked style="accent-color: var(--accent-emerald); width:18px; height:18px;">
-                <label for="vaultSignCheck" style="margin:0; cursor:pointer; font-size:0.85rem;">Firma Digitale Ed25519 (Integrità)</label>
+              <div class="form-group col-6 check-row check-emerald">
+                <input type="checkbox" id="vaultSignCheck">
+                <label for="vaultSignCheck">Firma Ed25519 (chiave di sessione)</label>
               </div>
+            </div>
+
+            <div class="sign-panel">
+              <div class="sign-actions">
+                <button type="button" class="btn btn-secondary" id="genSigningKeyBtn">Genera chiave di firma</button>
+                <span class="sign-note" id="signKeyFingerprint">Nessuna chiave di firma in sessione.</span>
+              </div>
+              <label for="signerPkOutput">Chiave pubblica del firmatario (hex)</label>
+              <input type="text" id="signerPkOutput" class="cyber-input mono-small" readonly placeholder="Genera una chiave per ottenere la chiave pubblica da condividere">
+              <label for="expectedSignerInput">Firmatario atteso in decifratura (chiave pubblica hex, 64 caratteri)</label>
+              <input type="text" id="expectedSignerInput" class="cyber-input mono-small" spellcheck="false" autocomplete="off" placeholder="Opzionale: se presente la busta DEVE essere firmata da questa chiave">
+              <div class="check-row">
+                <input type="checkbox" id="requireSigCheck">
+                <label for="requireSigCheck">Richiedi una firma valida (qualsiasi firmatario)</label>
+              </div>
+              <span class="sign-note">La chiave privata resta solo in memoria e si perde alla chiusura della pagina. La firma prova l'integrità e l'identità della chiave, non chi la possiede: verifica l'impronta per altra via.</span>
             </div>
 
             <div class="form-row">
               <div class="form-group col-6">
-                <label for="vaultPaddingSelect">Padding Offuscamento (Traffic Analysis Defense)</label>
+                <label for="vaultPaddingSelect">Padding a bucket (potenza di 2): dimensione minima</label>
                 <select id="vaultPaddingSelect" class="cyber-select">
-                  <option value="4096" selected>4096 Byte (Standard KryptoGram)</option>
-                  <option value="8192">8192 Byte (High Security Matassa)</option>
-                  <option value="1024">1024 Byte (Compact)</option>
-                  <option value="0">0 Byte (Nessun padding)</option>
+                  <option value="4096" selected>4096 byte (standard)</option>
+                  <option value="8192">8192 byte (messaggi più lunghi)</option>
+                  <option value="1024">1024 byte (compatto)</option>
+                  <option value="256">256 byte (minimo ammesso)</option>
                 </select>
               </div>
               <div class="form-group col-6">
-                <label for="vaultEncodingSelect">Formato Output / Esportazione</label>
-                <select id="vaultEncodingSelect" class="cyber-select">
-                  <option value="base64url" selected>Base64url (Safe for Chat &amp; Cloud)</option>
-                  <option value="hex">Hex String (Byte-by-Byte)</option>
-                </select>
+                <label>Codifica di esportazione</label>
+                <span class="mono-small">Base64url senza padding</span>
               </div>
             </div>
 
             <div class="vault-action-buttons">
               <button class="btn btn-primary btn-large glow-btn-cyan" id="encryptActionBtn">
                 <span class="btn-icon">🔒</span>
-                <span>Cifra e Genera Busta (.nxs2 / .krypto)</span>
+                <span>Cifra e Genera Busta (NXS3)</span>
               </button>
               <button class="btn btn-secondary btn-large" id="decryptActionBtn">
                 <span class="btn-icon">🔓</span>
-                <span>Decifra Busta (.nxs2 / .krypto)</span>
+                <span>Decifra Busta (NXS3)</span>
               </button>
             </div>
           </div>
@@ -363,15 +376,15 @@
           <div class="vault-security-summary">
             <div class="sec-item">
               <span class="sec-label">Nonce:</span>
-              <span class="sec-val text-cyan">96-bit CSPRNG per sessione</span>
+              <span class="sec-val text-cyan">192-bit (XChaCha20) da CSPRNG</span>
             </div>
             <div class="sec-item">
               <span class="sec-label">Salt:</span>
-              <span class="sec-val text-emerald">128-bit crittograficamente casuale</span>
+              <span class="sec-val text-emerald">128-bit da CSPRNG</span>
             </div>
             <div class="sec-item">
               <span class="sec-label">Integrity Tag:</span>
-              <span class="sec-val text-purple">128-bit GMAC / Poly1305</span>
+              <span class="sec-val text-purple">128-bit Poly1305</span>
             </div>
           </div>
         </div>
@@ -381,7 +394,7 @@
           <div class="panel-header">
             <div class="panel-title-wrap">
               <span class="badge badge-emerald">ENVELOPE DATA</span>
-              <h2>Payload della Busta (.nxs2)</h2>
+              <h2>Payload della Busta (NXS3)</h2>
             </div>
             <div class="panel-controls">
               <span class="char-count" id="envelopeByteCount">0 byte</span>
@@ -416,28 +429,25 @@
         <div class="panel-header">
           <div class="panel-title-wrap">
             <span class="badge badge-cyan">BYTE-LEVEL ARCHITECTURE</span>
-            <h2>Dissezione Strutturale della Busta KryptoGram (NXS2)</h2>
+            <h2>Dissezione Strutturale della Busta KryptoGram (NXS3)</h2>
           </div>
           <span class="text-muted">Tracciabilità immutabile del flusso binario (Data Lineage &amp; Provenance)</span>
         </div>
 
         <!-- Mappa dei Colori dell'Header -->
         <div class="byte-legend">
-          <span class="legend-chip legend-magic"><span class="legend-color"></span> Magic (NXS2 / NEXA1)</span>
-          <span class="legend-chip" style="--chip-color: #f72585;"><span class="legend-color" style="background:#f72585;"></span> Ver &amp; Flags (2B)</span>
+          <span class="legend-chip legend-magic"><span class="legend-color"></span> Magic NXS3 (4B)</span>
+          <span class="legend-chip legend-ver"><span class="legend-color"></span> Ver, Flags, KDF id/p/m/t (12B)</span>
           <span class="legend-chip legend-salt"><span class="legend-color"></span> Salt KDF (16B)</span>
-          <span class="legend-chip legend-nonce"><span class="legend-color"></span> Nonce IV (24B/12B)</span>
-          <span class="legend-chip legend-len"><span class="legend-color"></span> Payload Length (4B)</span>
-          <span class="legend-chip legend-data"><span class="legend-color"></span> Encrypted + Padding</span>
-          <span class="legend-chip legend-tag"><span class="legend-color"></span> Poly1305 / GMAC Tag (16B)</span>
+          <span class="legend-chip legend-nonce"><span class="legend-color"></span> Nonce XChaCha20 (24B)</span>
+          <span class="legend-chip legend-len"><span class="legend-color"></span> Chiave pubblica firmatario (32B, se firmata)</span>
+          <span class="legend-chip legend-data"><span class="legend-color"></span> Ciphertext (meta + payload + padding); firma Ed25519 (64B) in fondo se firmata</span>
+          <span class="legend-chip legend-tag"><span class="legend-color"></span> Tag Poly1305 (16B, in coda al ciphertext)</span>
         </div>
 
         <div class="hex-viewer-container">
           <div class="hex-dump mono-font" id="hexDumpViewer">
-            00000000  4e 45 58 41 31 7a 8f 12  3b 90 e1 4a 8c 99 21 bb  |NEXA1z..;..J..!.|
-00000010  0a 1f 44 cc 11 22 33 44  55 66 77 88 99 aa bb cc  |..D.."3DUfww....|
-00000020  00 00 00 2a 68 65 6c 6c  6f 20 6e 65 78 61 20 73  |...*hello nexa s|
-... (Cifra un messaggio nel Vault per visualizzare il dump esadecimale reale)
+            (Cifra un messaggio nel Vault per visualizzare il dump esadecimale reale)
           </div>
         </div>
 
@@ -557,7 +567,7 @@
             <div class="pillar-num">02</div>
             <div class="pillar-content">
               <h4>ADR (Decision Records)</h4>
-              <p>Scelta motivata di XChaCha20-Poly1305 (nonce a 192 bit anticollisione) + Argon2id vs AES-GCM tradizionale. Alfabeto simbolico vs semplice cifrario a sostituzione.</p>
+              <p>Scelta motivata di XChaCha20-Poly1305 (nonce a 192 bit) + Argon2id. L'alfabeto simbolico con chiave è una sostituzione monoalfabetica: offuscamento visivo, non cifratura.</p>
               <span class="p-status tag-pass">CONFORME</span>
             </div>
           </div>
@@ -575,7 +585,7 @@
             <div class="pillar-num">04</div>
             <div class="pillar-content">
               <h4>Data Lineage & Provenance</h4>
-              <p>Magic Header esplicito `NEXA1` (5B), Salt (16B), Nonce (12B), Payload Length (4B), Ciphertext, Tag MAC (16B). Tracciabilità esatta dei byte.</p>
+              <p>Layout NXS3 documentato in docs/spec-nxs3.md: magic, versione, flag, parametri Argon2id, salt (16B), nonce (24B), chiave pubblica opzionale, ciphertext con tag Poly1305, firma Ed25519 opzionale. Header autenticato come AAD.</p>
               <span class="p-status tag-pass">DOCUMENTATO</span>
             </div>
           </div>
@@ -649,8 +659,8 @@
 
           <div class="cl-box">
             <div class="cl-icon">📓</div>
-            <h3>2. Diario di Trading Cifrato (Zero-Knowledge)</h3>
-            <p>Permette ai trader di annotare riflessioni psicologiche, anomalie operative e segnali discrezionali. I log vengono archiviati su Redis/Postgres in forma crittografata con passphrase personale, garantendo privacy assoluta.</p>
+            <h3>2. Diario di Trading Cifrato (cifrato lato client)</h3>
+            <p>Permette ai trader di annotare riflessioni psicologiche, anomalie operative e segnali discrezionali. I log vengono archiviati su Redis/Postgres in forma crittografata con passphrase personale, proteggendo il contenuto finché la passphrase resta segreta.</p>
             <span class="cl-tag text-cyan">Trader Privacy</span>
           </div>
 
@@ -669,15 +679,15 @@
           </div>
         </div>
 
-        <div class="cyclelab-action-banner" style="display:flex; flex-direction:column; gap:16px;">
+        <div class="cyclelab-action-banner banner-column">
           <div class="banner-text">
-            <h4>Simulatore Interattivo Enclave CycleLab &bull; Protocollo NXS2</h4>
-            <p>Esegui in tempo reale le operazioni di protezione IP Matassa, firma digitale ordini asimmetrici e generazione HUD tattico mobile.</p>
+            <h4>Simulatore Interattivo Enclave CycleLab &bull; Protocollo NXS3</h4>
+            <p>Esegui in tempo reale le operazioni di protezione IP Matassa, firma Ed25519 degli ordini e generazione HUD tattico mobile.</p>
           </div>
-          <div style="display:flex; flex-wrap:wrap; gap:10px;">
+          <div class="cl-actions">
             <button class="btn btn-primary" id="launchCycleLabDemoBtn">⚡ Carica Regola Quant</button>
             <button class="btn btn-secondary" id="clFreezeMatassaBtn">❄️ Congela IP Matassa (8192B Pad)</button>
-            <button class="btn btn-secondary" id="clSignOrderBtn">✍️ Firma Ordine Trading (Ed25519)</button>
+            <button class="btn btn-secondary" id="clSignOrderBtn">✍️ Firma Ordine (chiave di sessione)</button>
             <button class="btn btn-secondary" id="clMobileHudBtn">📱 Genera HUD Glifi Mobile</button>
           </div>
         </div>
@@ -693,7 +703,7 @@
         <span>KryptoGram // Sovereign Cryptographic Framework</span>
       </div>
       <div class="footer-col text-center">
-        <span>Kryptós + Grámma &bull; XChaCha20-Poly1305 &bull; Argon2id &bull; ML-KEM-768</span>
+        <span>Kryptós + Grámma &bull; NXS3: XChaCha20-Poly1305 &bull; Argon2id &bull; Ed25519 (opz.)</span>
       </div>
       <div class="footer-col text-right">
         <span>Conforme a <strong>1_DESIGN</strong> &bull; Framework Operativo</span>
@@ -701,6 +711,10 @@
     </div>
   </footer>
 
+  <script src="web/vendor/libsodium-sumo.js"></script>
+  <script src="web/vendor/libsodium-wrappers.js"></script>
+  <script src="web/vendor/hashwasm-argon2.umd.min.js"></script>
+  <script src="web/nxs3.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

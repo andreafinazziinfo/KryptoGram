@@ -1,52 +1,63 @@
-# Tutorial NEXA-S – Primi passi pratici
+# Tutorial KryptoGram - Primi passi
+
+> Stato: Alpha (v1.1.0), senza audit indipendente. La cifratura è NXS3 ([spec](./spec-nxs3.md)); i glifi sono solo notazione visiva.
 
 ## 1) Installazione
 
 ```bash
-cd output
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+python -m pip install .          # dalla radice del repository
+kryptogram --help
 ```
 
-## 2) Cifrare un file (con NEXA-S opzionale)
+## 2) Cifrare un file
 
 ```bash
 echo "Appuntamento domani alle 18." > nota.txt
-python nexa_encrypt.py encrypt --in nota.txt --out nota.nexa --new-passphrase --pad 4096 --nexa
+kryptogram encrypt --in nota.txt --out nota.nxs3 --new-passphrase
 ```
 
-- Inserisci due volte la passphrase quando richiesto.
-- `nota.nexa` è Base64url: puoi incollarlo in chat o salvarlo su cloud.
+- Inserisci due volte la passphrase quando richiesto: usa una frase lunga e casuale, è l'unica difesa contro il brute force.
+- `nota.nxs3` è Base64url senza padding: puoi incollarlo in chat o salvarlo su cloud (la busta è autenticata e cifrata).
+- Opzionale `--nexa`: traslittera in glifi prima di cifrare. È solo notazione visiva e non aggiunge sicurezza.
 
 ## 3) Decifrare
 
 ```bash
-python nexa_encrypt.py decrypt --in nota.nexa --out nota_decifrata.txt --nexa
+kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt
 cat nota_decifrata.txt
 ```
 
-## 4) Usare la GUI (opzionale)
+Se il file è stato modificato anche di un solo bit, la decifratura fallisce (cifratura autenticata).
+
+## 4) Firmare e verificare (opzionale)
 
 ```bash
-python gui_nexa.py
+kryptogram keygen --out chiave_firma
+kryptogram encrypt --in nota.txt --out nota.nxs3 --sign-key chiave_firma.sk
+kryptogram decrypt --in nota.nxs3 --out nota_decifrata.txt --verify-key chiave_firma.pk
 ```
 
-- Seleziona file in input/output, inserisci passphrase, spunta “Usa traslitterazione NEXA-S” se vuoi.
-- Clicca “Cifra” o “Decifra”.
+Una firma presente ma non valida è sempre un errore; `--require-signature` rifiuta le buste non firmate. Conserva la chiave privata di firma al sicuro. Controlla i nomi esatti delle opzioni con `kryptogram <comando> --help`.
 
-## 5) Provare l’estensione VS Code
-
-1. Copia la cartella `vscode_nexa_s` in `~/.vscode/extensions/nexa-s`.
-2. Riavvia VS Code.
-3. Apri un file `.nexa` per vedere l’evidenziazione sintassi.
-
-## 6) Integrare age (opzionale, avanzato)
+## 5) GUI (opzionale)
 
 ```bash
-age-keygen -o key.txt
-age --encrypt --recipient $(age-keygen -o key.txt 2>/dev/null | grep "# public key:" | awk '{print $4}') --in nota.txt --out nota.age
-age --decrypt --identity key.txt --in nota.age --out nota2.txt
+nexa-gui
 ```
 
-Oppure usa `nexa_age.py` come wrapper semplice.
+Seleziona file di input/output, inserisci la passphrase e clicca "Cifra" o "Decifra". Richiede Tkinter.
+
+## 6) Estensione VS Code
+
+Vedi [vscode_nexa_s/README.md](../vscode_nexa_s/README.md): usa la CLI `kryptogram` installata (mai script del workspace). Il comando "Traslittera" è offuscamento visivo, non cifratura.
+
+## 7) Migrare file vecchi (NXS2 / Web Terminal 1.0)
+
+```bash
+kryptogram decrypt --in vecchio.nexa --out vecchio.txt     # legge NXS2/NEXA1
+kryptogram encrypt --in vecchio.txt --out nuovo.nxs3
+```
+
+Poi elimina in modo sicuro i file in chiaro e le vecchie buste. Le buste prodotte dal vecchio Web Terminal (AES-GCM/PBKDF2) non sono compatibili.

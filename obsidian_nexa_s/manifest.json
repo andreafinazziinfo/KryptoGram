@@ -1,9 +1,9 @@
 {
   "id": "nexa-s-vault",
-  "name": "NEXA-S // Encrypted Notes & Glyphs",
-  "version": "2.0.0",
+  "name": "NEXA-S Glyphs",
+  "version": "2.1.0",
   "minAppVersion": "0.15.0",
-  "description": "Proteggi le tue note in Obsidian con l'alfabeto fonetico simbolico NEXA-S e la cifratura autenticata AEAD a zero-knowledge.",
+  "description": "Visualizza blocchi di glifi fonetici NEXA-S (offuscamento visivo) e buste NXS3 in nota. Non esegue crittografia: cifra/decifra con la CLI kryptogram.",
   "author": "Andrea Finazzi",
   "isDesktopOnly": false
 }

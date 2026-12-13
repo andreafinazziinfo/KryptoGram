@@ -1,8 +1,9 @@
 """Integration test suite per gli scenari d'uso specifici di CycleLab Terminal."""
 
 import json
-from nexa_crypto_v2 import pack_nxs2_envelope, unpack_nxs2_envelope, KDFProfile
-from nexa_lib import italian_to_nexa, nexa_to_italian
+
+from nexa_crypto_v2 import KDFParams, pack_nxs3_envelope, unpack_envelope
+from nexa_lib import italian_to_nexa
 
 
 def test_cyclelab_matassa_frozen_ip_packaging():
@@ -16,17 +17,12 @@ def test_cyclelab_matassa_frozen_ip_packaging():
     raw_payload = json.dumps(matassa_model_weights).encode("utf-8")
     passphrase = "MatassaFrozenSecretKey2026!"
 
-    # Packaging in busta NXS2 con padding a 8192 byte
-    envelope = pack_nxs2_envelope(
-        raw_payload,
-        passphrase,
-        target_pad=8192,
-        profile=KDFProfile.DESKTOP_VAULT,
-    )
+    # Packaging in busta NXS3 con padding minimo a 8192 byte (KDF ridotta: solo test)
+    envelope = pack_nxs3_envelope(raw_payload, passphrase, kdf_params=KDFParams(8192, 1, 1), min_pad=8192)
     assert len(envelope) >= 8192
 
     # Decifratura a runtime da parte del quant engine
-    decrypted, meta = unpack_nxs2_envelope(envelope, passphrase)
+    decrypted = unpack_envelope(envelope, passphrase).payload
     restored_weights = json.loads(decrypted.decode("utf-8"))
 
     assert restored_weights["dominant_cycle_days"] == 42.5

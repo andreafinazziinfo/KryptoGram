@@ -79,3 +79,9 @@
   transform: translateY(-1px);
   box-shadow: 0 0 12px rgba(0, 243, 255, 0.4);
 }
+
+.nexa-enc-help {
+  margin: 8px 0;
+  font-size: 0.85em;
+  opacity: 0.8;
+}

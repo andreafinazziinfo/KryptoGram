@@ -1,0 +1,253 @@
+"""Test della CLI (subprocess): roundtrip, errori puliti, --force, firma, --no-lossless, chiave alfabeto."""
+
+from __future__ import annotations
+
+import base64
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nexa_lib import italian_to_nexa, nexa_to_italian
+
+ROOT = Path(__file__).resolve().parent.parent
+CLI = str(ROOT / "nexa_cli_v2.py")
+PW = "passphrase-cli-test"
+TEXT = "Andrea conferma l'appuntamento per domani alle 18:30."
+
+
+def run(
+    *args: str, stdin: str | None = f"{PW}\n", env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    full_env = {**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1", "PYTHONIOENCODING": "utf-8"}
+    full_env.pop("KRYPTOGRAM_ALPHABET_KEY", None)
+    full_env.update(env or {})
+    return subprocess.run([sys.executable, CLI, *args], input=stdin, capture_output=True, text=True,
+                          encoding="utf-8", env=full_env, cwd=ROOT, check=False)
+
+
+@pytest.fixture
+def plain(tmp_path: Path) -> Path:
+    p = tmp_path / "in.txt"
+    p.write_text(TEXT, encoding="utf-8")
+    return p
+
+
+def enc(plain: Path, out: Path, *extra: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+    return run("encrypt", "--in", str(plain), "--out", str(out), *extra, **kw)
+
+
+def dec(env_file: Path, out: Path, *extra: str, **kw: Any) -> subprocess.CompletedProcess[str]:
+    return run("decrypt", "--in", str(env_file), "--out", str(out), *extra, **kw)
+
+
+def test_roundtrip_base64url_without_padding(tmp_path: Path, plain: Path) -> None:
+    e, o = tmp_path / "e.kg", tmp_path / "o.txt"
+    assert enc(plain, e).returncode == 0
+    text = e.read_text(encoding="ascii")
+    assert "=" not in text and "+" not in text and "/" not in text
+    assert base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).startswith(b"NXS3")
+    r = dec(e, o)
+    assert r.returncode == 0, r.stderr
+    assert o.read_text(encoding="utf-8") == TEXT
+
+
+def test_roundtrip_raw_binary_and_padded_b64(tmp_path: Path, plain: Path) -> None:
+    raw, o = tmp_path / "raw.bin", tmp_path / "o.txt"
+    assert enc(plain, raw, "--raw-binary").returncode == 0
+    assert raw.read_bytes().startswith(b"NXS3")
+    assert dec(raw, o).returncode == 0 and o.read_text(encoding="utf-8") == TEXT
+
+    padded = tmp_path / "padded.kg"
+    padded.write_bytes(base64.urlsafe_b64encode(raw.read_bytes()) + b"\n")  # con '=' e newline
+    o2 = tmp_path / "o2.txt"
+    assert dec(padded, o2).returncode == 0 and o2.read_text(encoding="utf-8") == TEXT
+
+
+def test_wrong_passphrase_exits_nonzero_without_traceback(tmp_path: Path, plain: Path) -> None:
+    e = tmp_path / "e.kg"
+    assert enc(plain, e).returncode == 0
+    r = dec(e, tmp_path / "o.txt", stdin="sbagliata\n")
+    assert r.returncode != 0 and "Traceback" not in r.stderr and "Errore" in r.stderr
+    assert not (tmp_path / "o.txt").exists()
+
+
+def test_tampered_file_exits_nonzero_without_traceback(tmp_path: Path, plain: Path) -> None:
+    e = tmp_path / "e.kg"
+    assert enc(plain, e, "--raw-binary").returncode == 0
+    data = bytearray(e.read_bytes())
+    data[len(data) // 2] ^= 1
+    e.write_bytes(bytes(data))
+    r = dec(e, tmp_path / "o.txt")
+    assert r.returncode != 0 and "Traceback" not in r.stderr
+
+
+def test_garbage_input_and_missing_file_clean_errors(tmp_path: Path) -> None:
+    junk = tmp_path / "junk"
+    junk.write_text("questo non e' base64 valido!!", encoding="utf-8")
+    for target in (junk, tmp_path / "manca"):
+        r = dec(target, tmp_path / "o.txt")
+        assert r.returncode != 0 and "Traceback" not in r.stderr
+
+
+def test_empty_passphrase_rejected(tmp_path: Path, plain: Path) -> None:
+    r = enc(plain, tmp_path / "e.kg", stdin="\n")
+    assert r.returncode != 0 and "Traceback" not in r.stderr
+
+
+def test_refuses_overwrite_without_force(tmp_path: Path, plain: Path) -> None:
+    e = tmp_path / "e.kg"
+    e.write_text("PRECEDENTE", encoding="utf-8")
+    r = enc(plain, e)
+    assert r.returncode != 0 and "--force" in r.stderr
+    assert e.read_text(encoding="utf-8") == "PRECEDENTE"
+    assert enc(plain, e, "--force").returncode == 0
+    assert e.read_text(encoding="ascii") != "PRECEDENTE"
+
+    o = tmp_path / "o.txt"
+    o.write_text("vecchio", encoding="utf-8")
+    r = dec(e, o)
+    assert r.returncode != 0 and o.read_text(encoding="utf-8") == "vecchio"
+    assert dec(e, o, "--force").returncode == 0 and o.read_text(encoding="utf-8") == TEXT
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="permessi POSIX")
+def test_outputs_have_0600_permissions(tmp_path: Path, plain: Path) -> None:
+    e, o = tmp_path / "e.kg", tmp_path / "o.txt"
+    enc(plain, e)
+    dec(e, o)
+    for p in (e, o):
+        assert stat.S_IMODE(p.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="permessi POSIX")
+def test_force_tightens_permissions_of_existing_file(tmp_path: Path, plain: Path) -> None:
+    e = tmp_path / "e.kg"
+    e.write_text("x", encoding="utf-8")
+    e.chmod(0o644)
+    assert enc(plain, e, "--force").returncode == 0
+    assert stat.S_IMODE(e.stat().st_mode) == 0o600
+
+
+def test_keygen_sign_verify(tmp_path: Path, plain: Path) -> None:
+    for name in ("alice", "mallory"):
+        r = run("keygen", "--out", str(tmp_path / name), stdin=None)
+        assert r.returncode == 0, r.stderr
+    sk, pk = tmp_path / "alice.sk", tmp_path / "alice.pk"
+    assert len(bytes.fromhex(sk.read_text().strip())) == 32 and len(bytes.fromhex(pk.read_text().strip())) == 32
+    if sys.platform != "win32":
+        assert stat.S_IMODE(sk.stat().st_mode) == 0o600
+    assert run("keygen", "--out", str(tmp_path / "alice"), stdin=None).returncode != 0  # no overwrite
+    assert run("keygen", "--out", str(tmp_path / "alice"), "--force", stdin=None).returncode == 0
+    pk = tmp_path / "alice.pk"  # rigenerata
+
+    e = tmp_path / "e.kg"
+    assert enc(plain, e, "--sign-key", str(tmp_path / "alice.sk")).returncode == 0
+
+    r = dec(e, tmp_path / "o1.txt", "--verify-key", str(pk))
+    assert r.returncode == 0 and "firma Ed25519 valida" in r.stdout and pk.read_text().strip() in r.stdout
+    assert dec(e, tmp_path / "o2.txt", "--require-signature").returncode == 0
+    assert dec(e, tmp_path / "o3.txt").returncode == 0  # senza policy la firma valida e' comunque accettata
+
+    r = dec(e, tmp_path / "o4.txt", "--verify-key", str(tmp_path / "mallory.pk"))
+    assert r.returncode != 0 and "Traceback" not in r.stderr and not (tmp_path / "o4.txt").exists()
+
+
+def test_require_signature_and_verify_key_on_unsigned_fail(tmp_path: Path, plain: Path) -> None:
+    run("keygen", "--out", str(tmp_path / "k"), stdin=None)
+    e = tmp_path / "e.kg"
+    assert enc(plain, e).returncode == 0
+    for flag in (["--require-signature"], ["--verify-key", str(tmp_path / "k.pk")]):
+        r = dec(e, tmp_path / "o.txt", *flag)
+        assert r.returncode != 0 and "Traceback" not in r.stderr
+
+
+def test_bad_key_files_clean_errors(tmp_path: Path, plain: Path) -> None:
+    bad = tmp_path / "bad.sk"
+    bad.write_text("zz-non-hex", encoding="utf-8")
+    for key in (bad, tmp_path / "nonexistent.sk"):
+        r = enc(plain, tmp_path / "e.kg", "--sign-key", str(key))
+        assert r.returncode != 0 and "Traceback" not in r.stderr
+
+
+def test_lossless_default_and_no_lossless(tmp_path: Path, plain: Path) -> None:
+    glyphs = italian_to_nexa(TEXT)
+    e1, o1 = tmp_path / "e1.kg", tmp_path / "o1.txt"
+    assert enc(plain, e1, "--nexa").returncode == 0
+    assert dec(e1, o1).returncode == 0
+    assert o1.read_text(encoding="utf-8") == TEXT  # lossless: testo originale esatto
+
+    e2, o2, o3 = tmp_path / "e2.kg", tmp_path / "o2.txt", tmp_path / "o3.txt"
+    assert enc(plain, e2, "--nexa", "--no-lossless").returncode == 0
+    assert dec(e2, o2).returncode == 0
+    assert o2.read_text(encoding="utf-8") == glyphs  # nessun testo originale nella busta
+    assert dec(e2, o3, "--nexa").returncode == 0
+    assert o3.read_text(encoding="utf-8") == nexa_to_italian(glyphs)
+    assert o3.read_text(encoding="utf-8") != TEXT  # la traslitterazione e' lossy: per questo esiste --lossless
+
+
+def test_alphabet_key_sources_and_warning(tmp_path: Path, plain: Path) -> None:
+    key = "chiave-alfabeto"
+    expected = nexa_to_italian(italian_to_nexa(TEXT, alphabet_key=key), alphabet_key=key)
+    keyfile = tmp_path / "ak.txt"
+    keyfile.write_text(key + "\n", encoding="utf-8")
+
+    # file
+    e = tmp_path / "e.kg"
+    assert enc(plain, e, "--nexa", "--no-lossless", "--alphabet-key-file", str(keyfile)).returncode == 0
+    o = tmp_path / "o.txt"
+    r = dec(e, o, "--nexa", "--alphabet-key-file", str(keyfile))
+    assert r.returncode == 0 and o.read_text(encoding="utf-8") == expected and "Avviso" not in r.stderr
+
+    # variabile d'ambiente
+    o2 = tmp_path / "o2.txt"
+    assert dec(e, o2, "--nexa", "--force", env={"KRYPTOGRAM_ALPHABET_KEY": key}).returncode == 0
+    assert o2.read_text(encoding="utf-8") == expected
+
+    # prompt (da stdin non interattivo: seconda riga)
+    o3 = tmp_path / "o3.txt"
+    r = dec(e, o3, "--nexa", "--alphabet-key-prompt", stdin=f"{PW}\n{key}\n")
+    assert r.returncode == 0 and o3.read_text(encoding="utf-8") == expected
+
+    # flag diretto: funziona ma avvisa su stderr
+    o4 = tmp_path / "o4.txt"
+    r = dec(e, o4, "--nexa", "--alphabet-key", key)
+    assert r.returncode == 0 and o4.read_text(encoding="utf-8") == expected
+    assert "history" in r.stderr
+
+    # chiave sbagliata -> testo diverso (offuscamento, non cifratura)
+    o5 = tmp_path / "o5.txt"
+    assert dec(e, o5, "--nexa", "--alphabet-key", "altra").returncode == 0
+    assert o5.read_text(encoding="utf-8") != expected
+
+
+def test_transliterate_command_and_key_warning() -> None:
+    r = run("transliterate", "--text", "ciao", stdin=None)
+    assert r.returncode == 0 and r.stdout.strip() == italian_to_nexa("ciao")
+    r = run("transliterate", "--text", "ciao", "--alphabet-key", "k", stdin=None)
+    assert r.returncode == 0 and "history" in r.stderr
+
+
+def test_pq_flag_is_unsupported(tmp_path: Path, plain: Path) -> None:
+    r = enc(plain, tmp_path / "e.kg", "--pq")
+    assert r.returncode != 0 and "non supportato" in r.stderr and not (tmp_path / "e.kg").exists()
+    assert "--pq" not in run("encrypt", "--help", stdin=None).stdout
+
+
+def test_pad_validation_and_help_has_no_pq_claims(tmp_path: Path, plain: Path) -> None:
+    r = enc(plain, tmp_path / "e.kg", "--pad", "1000")
+    assert r.returncode != 0 and "Traceback" not in r.stderr
+    helptext = run("--help", stdin=None).stdout.lower()
+    assert "post-quantum" not in helptext and "26!" not in helptext
+
+
+def test_fast_kdf_hook_warns(tmp_path: Path, plain: Path) -> None:
+    r = enc(plain, tmp_path / "e.kg")
+    assert "INSICURA" in r.stderr
+    # senza hook: nessun avviso (si usa il profilo reale; profilo mobile per rapidita')
+    r = enc(plain, tmp_path / "e2.kg", "--profile", "mobile", env={"KRYPTOGRAM_TEST_FAST_KDF": "0"})
+    assert r.returncode == 0 and "INSICURA" not in r.stderr

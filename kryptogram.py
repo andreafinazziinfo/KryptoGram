@@ -1,44 +1,51 @@
 #!/usr/bin/env python3
-"""KryptoGram — Sovereign Cryptography & Keyed Phonetic Conlang.
-(dal greco: Kryptós = Nascosto, Grámma = Scrittura)
+"""KryptoGram - cifratura a passphrase NXS3 e conlang fonetico a glifi.
+(dal greco: Kryptos = Nascosto, Gramma = Scrittura)
 
-Entrypoint principale del pacchetto KryptoGram:
-- Esporta le API crittografiche Post-Quantum NXS2 e i profili KDF Argon2id
-- Esporta il motore di traslitterazione fonetica e permutazione dinamica (26!)
-- Funge da interfaccia CLI unificata
+Entrypoint del pacchetto:
+- API crittografiche NXS3 (Argon2id + XChaCha20-Poly1305, firme Ed25519 opzionali)
+- Motore di traslitterazione fonetica (notazione visiva/offuscamento, NON cifratura)
+- CLI unificata (`kryptogram encrypt|decrypt|keygen|transliterate`)
 """
 
 from __future__ import annotations
-import sys
 
+from nexa_cli_v2 import main
+from nexa_crypto_v2 import (
+    ARGON2_AVAILABLE,
+    BLAKE3_AVAILABLE,
+    MAGIC_NXS2,
+    MAGIC_NXS3,
+    NACL_AVAILABLE,
+    PQ_AVAILABLE,
+    AuthenticationError,
+    DecryptResult,
+    EnvelopeError,
+    KDFParams,
+    KDFProfile,
+    SignatureError,
+    decrypt_xchacha20,
+    derive_key_argon2id,
+    ed25519_keypair_from_seed,
+    encrypt_xchacha20,
+    generate_ed25519_keypair,
+    hash_blake2b,
+    hash_blake3,
+    pack_nxs2_envelope,
+    pack_nxs3_envelope,
+    secure_zero,
+    sign_data,
+    unpack_envelope,
+    unpack_nxs2_envelope,
+    verify_signature,
+)
 from nexa_lib import (
+    DYNAMIC_GLYPH_POOL,
+    derive_dynamic_alphabet,
     italian_to_nexa,
     nexa_to_italian,
     validate_nexa,
-    derive_dynamic_alphabet,
-    DYNAMIC_GLYPH_POOL,
 )
-from nexa_crypto_v2 import (
-    KDFProfile,
-    derive_key_argon2id,
-    encrypt_xchacha20,
-    decrypt_xchacha20,
-    pack_nxs2_envelope,
-    unpack_nxs2_envelope,
-    generate_x25519_keypair,
-    generate_ed25519_keypair,
-    sign_data,
-    verify_signature,
-    hash_blake3,
-    secure_zero,
-    PQ_AVAILABLE,
-    ARGON2_AVAILABLE,
-    NACL_AVAILABLE,
-    CRYPTOGRAPHY_AVAILABLE,
-    BLAKE3_AVAILABLE,
-    MAGIC_NXS2,
-)
-from nexa_cli_v2 import main
 
 __all__ = [
     "italian_to_nexa",
@@ -47,25 +54,33 @@ __all__ = [
     "derive_dynamic_alphabet",
     "DYNAMIC_GLYPH_POOL",
     "KDFProfile",
+    "KDFParams",
+    "DecryptResult",
+    "EnvelopeError",
+    "AuthenticationError",
+    "SignatureError",
     "derive_key_argon2id",
     "encrypt_xchacha20",
     "decrypt_xchacha20",
-    "pack_nxs2_envelope",
-    "unpack_nxs2_envelope",
-    "generate_x25519_keypair",
+    "pack_nxs3_envelope",
+    "unpack_envelope",
+    "pack_nxs2_envelope",  # deprecato (produce NXS3)
+    "unpack_nxs2_envelope",  # deprecato
     "generate_ed25519_keypair",
+    "ed25519_keypair_from_seed",
     "sign_data",
     "verify_signature",
+    "hash_blake2b",
     "hash_blake3",
     "secure_zero",
-    "PQ_AVAILABLE",
+    "PQ_AVAILABLE",  # sempre False: nessun post-quantum
     "ARGON2_AVAILABLE",
     "NACL_AVAILABLE",
-    "CRYPTOGRAPHY_AVAILABLE",
     "BLAKE3_AVAILABLE",
+    "MAGIC_NXS3",
     "MAGIC_NXS2",
     "main",
 ]
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

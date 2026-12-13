@@ -4,12 +4,15 @@
 Implementa la mappatura fonetica bidirezionale tra lingua naturale (italiano)
 e l'alfabeto simbolico NEXA-S, con gestione di digrammi, vocali, numeri
 e delimitatori di blocco.
+
+Nota: la traslitterazione (anche con alfabeto dinamico a chiave) e' una notazione visiva /
+offuscamento, NON offre riservatezza crittografica. Per cifrare usare nexa_crypto_v2 (NXS3).
 """
 
 from __future__ import annotations
+
 import re
 import unicodedata
-from typing import Dict, List, Tuple
 
 # Tavola fonetica ufficiale NEXA-S
 # Vocali
@@ -122,12 +125,14 @@ DYNAMIC_GLYPH_POOL = [
 BASE_ALPHABET_CHARS = list("abcdefghijklmnopqrstuvwxyz")
 
 
-def derive_dynamic_alphabet(seed_key: str) -> Tuple[Dict[str, str], Dict[str, str]]:
+def derive_dynamic_alphabet(seed_key: str) -> tuple[dict[str, str], dict[str, str]]:
     """Deriva un alfabeto fonetico permutato deterministicamente tramite HMAC-SHA256 e Fisher-Yates.
 
-    Genera una permutazione casuale uniforme tra i 26 glifi geometrici.
-    Spazio combinatorio: 26! = 4.0329 * 10^26 alfabeti unici (~88 bit di entropia).
-    Questo garantisce la massima riservatezza anche se il codice sorgente è pubblico su GitHub (Kerckhoffs).
+    Genera una permutazione dei 26 glifi geometrici (sostituzione monoalfabetica).
+    ATTENZIONE: e' offuscamento, NON cifratura. Lo spazio delle chiavi (26!, ~88 bit teorici) non
+    conta: una sostituzione monoalfabetica si rompe con l'analisi delle frequenze su pochi caratteri
+    di testo, e la permutazione e' derivata da una chiave con una semplice HMAC-SHA256 (non e' una
+    KDF lenta, quindi chiavi deboli sono indovinabili). Per la riservatezza usare la cifratura NXS3.
     """
     import hashlib
     import hmac
@@ -140,10 +145,10 @@ def derive_dynamic_alphabet(seed_key: str) -> Tuple[Dict[str, str], Dict[str, st
         j = val % (i + 1)
         glyphs[i], glyphs[j] = glyphs[j], glyphs[i]
 
-    fwd: Dict[str, str] = {BASE_ALPHABET_CHARS[idx]: glyphs[idx] for idx in range(len(BASE_ALPHABET_CHARS))}
+    fwd: dict[str, str] = {BASE_ALPHABET_CHARS[idx]: glyphs[idx] for idx in range(len(BASE_ALPHABET_CHARS))}
     for acc, base in [("à", "a"), ("è", "e"), ("é", "e"), ("ì", "i"), ("ò", "o"), ("ù", "u")]:
         fwd[acc] = fwd[base]
-    rev: Dict[str, str] = {glyphs[idx]: str(BASE_ALPHABET_CHARS[idx]) for idx in range(len(BASE_ALPHABET_CHARS))}
+    rev: dict[str, str] = {glyphs[idx]: str(BASE_ALPHABET_CHARS[idx]) for idx in range(len(BASE_ALPHABET_CHARS))}
     return fwd, rev
 
 
@@ -337,7 +342,7 @@ def nexa_to_italian(nexa_text: str, alphabet_key: str | None = None) -> str:
     return decoded.strip()
 
 
-def validate_nexa(nexa_text: str) -> Tuple[bool, List[str]]:
+def validate_nexa(nexa_text: str) -> tuple[bool, list[str]]:
     """Valida la sintassi di una stringa NEXA-S verificando la corretta chiusura dei blocchi."""
     errors = []
     stack = []

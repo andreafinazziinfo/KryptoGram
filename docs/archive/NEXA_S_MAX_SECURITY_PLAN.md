@@ -1,3 +1,5 @@
+> Documento storico: contiene affermazioni superate, vedi README e spec-nxs3.
+
 # NEXA-S v2.0 — Piano di Integrazione "Maximum Security Free Stack"
 
 ## Obiettivo

@@ -1,20 +1,22 @@
 """Unit test suite per il modulo crittografico KryptoGram."""
 
 import os
+
 import pytest
+
 from nexa_crypto_v2 import (
+    AuthenticationError,
+    KDFProfile,
+    decrypt_xchacha20,
+    derive_dual_part_credential,
     derive_key_argon2id,
     encrypt_xchacha20,
-    decrypt_xchacha20,
-    generate_x25519_keypair,
     generate_ed25519_keypair,
+    generate_system_enclave_code,
+    hash_blake2b,
+    secure_zero,
     sign_data,
     verify_signature,
-    hash_blake3,
-    KDFProfile,
-    secure_zero,
-    generate_system_enclave_code,
-    derive_dual_part_credential,
 )
 
 
@@ -54,7 +56,7 @@ def test_aead_chaos_bit_flip_tampering() -> None:
     # Manometti un bit a caso
     ciphertext[len(ciphertext) // 2] ^= 0x01
 
-    with pytest.raises(Exception):
+    with pytest.raises(AuthenticationError):
         decrypt_xchacha20(bytes(ciphertext), key, nonce, aad=aad)
 
 
@@ -69,18 +71,54 @@ def test_ed25519_signatures() -> None:
     assert verified == payload
 
 
-def test_x25519_keypair() -> None:
-    """Verifica generazione chiavi asimmetriche X25519."""
-    pub, priv = generate_x25519_keypair()
-    assert len(pub) == 32
-    assert len(priv) >= 32
-
-
 def test_secure_zero() -> None:
-    """Verifica la bonifica di sicurezza dei buffer di memoria sensibili."""
+    """secure_zero azzera il bytearray originale (non una copia) e lo lascia ridimensionabile."""
     buf = bytearray(b"ChiaveSegretissimaInMemoriaRAM")
+    alias = buf
     secure_zero(buf)
-    assert all(b == 0 for b in buf)
+    assert alias == bytearray(30) and all(b == 0 for b in buf)
+    buf.extend(b"ok")  # nessun buffer esportato rimasto
+
+
+def test_secure_zero_rejects_immutable() -> None:
+    with pytest.raises(TypeError):
+        secure_zero(b"immutabile")  # type: ignore[arg-type]
+
+
+def test_hash_blake2b_is_deterministic_256bit() -> None:
+    assert hash_blake2b(b"abc") == hash_blake2b(b"abc") and len(hash_blake2b(b"abc")) == 32
+
+
+def test_ed25519_from_seed_is_deterministic() -> None:
+    from nexa_crypto_v2 import ed25519_keypair_from_seed, sign_detached, verify_detached
+
+    seed = bytes(range(32))
+    pk, sk = ed25519_keypair_from_seed(seed)
+    assert (pk, sk) == ed25519_keypair_from_seed(seed) and sk == seed
+    sig = sign_detached(sk, b"msg")
+    assert verify_detached(pk, b"msg", sig) and not verify_detached(pk, b"msG", sig)
+    with pytest.raises(ValueError):
+        verify_signature(pk, b"troppo corto")
+
+
+def test_no_argon2_means_error_not_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import nexa_crypto_v2 as nc
+
+    monkeypatch.setattr(nc, "ARGON2_AVAILABLE", False)
+    with pytest.raises(RuntimeError, match="argon2"):
+        derive_key_argon2id("pw", os.urandom(16))
+    with pytest.raises(RuntimeError, match="argon2"):
+        nc.pack_nxs3_envelope(b"x", "pw")
+
+
+def test_no_nacl_means_error_not_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import nexa_crypto_v2 as nc
+
+    monkeypatch.setattr(nc, "NACL_AVAILABLE", False)
+    with pytest.raises(RuntimeError, match="PyNaCl"):
+        encrypt_xchacha20(b"x", os.urandom(32), os.urandom(24))
+    with pytest.raises(RuntimeError, match="PyNaCl"):
+        generate_ed25519_keypair()
 
 
 def test_kdf_pepper_defense() -> None:

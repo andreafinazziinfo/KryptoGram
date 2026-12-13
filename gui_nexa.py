@@ -1,30 +1,29 @@
 #!/usr/bin/env python3
-"""NEXA-S GUI minimale (Tkinter) per cifrare/decifrare con opzione NEXA-S."""
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+"""NEXA-S GUI minimale (Tkinter): cifra/decifra buste NXS3 tramite la CLI (nexa_cli_v2.py)."""
 import subprocess
 import sys
+import tkinter as tk
 from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
 
-try:
-    from nexa_lib import italian_to_nexa, nexa_to_italian
-except ImportError:
-    pass
+CLI = str(Path(__file__).resolve().parent / "nexa_cli_v2.py")
+
 
 def run_encrypt(in_path, out_path, passphrase, pad, use_nexa):
-    cmd = [sys.executable, "nexa_encrypt.py", "encrypt",
-           "--in", str(in_path), "--out", str(out_path), "--pad", str(pad)]
+    # La scelta del file di output e' gia' confermata dal dialogo di salvataggio: --force.
+    cmd = [sys.executable, CLI, "encrypt", "--in", str(in_path), "--out", str(out_path), "--force"]
+    if pad:
+        cmd += ["--pad", str(pad)]
     if use_nexa:
         cmd.append("--nexa")
-    proc = subprocess.run(cmd, input=f"{passphrase}\n{passphrase}\n", text=True, capture_output=True)
+    proc = subprocess.run(cmd, input=f"{passphrase}\n", text=True, capture_output=True, check=False)  # noqa: S603
     return proc.returncode == 0, proc.stderr
 
 def run_decrypt(in_path, out_path, passphrase, use_nexa):
-    cmd = [sys.executable, "nexa_encrypt.py", "decrypt",
-           "--in", str(in_path), "--out", str(out_path)]
+    cmd = [sys.executable, CLI, "decrypt", "--in", str(in_path), "--out", str(out_path), "--force"]
     if use_nexa:
         cmd.append("--nexa")
-    proc = subprocess.run(cmd, input=f"{passphrase}\n", text=True, capture_output=True)
+    proc = subprocess.run(cmd, input=f"{passphrase}\n", text=True, capture_output=True, check=False)  # noqa: S603
     return proc.returncode == 0, proc.stderr
 
 class App:
@@ -46,9 +45,13 @@ class App:
         ttk.Entry(root, textvariable=self.pass_var, show="*", width=40).grid(row=2, column=1, padx=5, pady=5)
 
         self.nexa_var = tk.BooleanVar()
-        ttk.Checkbutton(root, text="Usa traslitterazione NEXA-S", variable=self.nexa_var).grid(row=3, column=1, sticky="w", padx=5, pady=5)
+        ttk.Checkbutton(root, text="Usa traslitterazione NEXA-S", variable=self.nexa_var).grid(
+            row=3, column=1, sticky="w", padx=5, pady=5
+        )
 
-        ttk.Label(root, text="Padding (0=none):").grid(row=4, column=0, sticky="w", padx=5, pady=5)
+        ttk.Label(root, text="Padding minimo (2^n >= 256, 0=default):").grid(
+            row=4, column=0, sticky="w", padx=5, pady=5
+        )
         self.pad_var = tk.IntVar(value=4096)
         ttk.Entry(root, textvariable=self.pad_var, width=10).grid(row=4, column=1, sticky="w", padx=5, pady=5)
 
@@ -60,13 +63,16 @@ class App:
 
     def browse_in(self):
         p = filedialog.askopenfilename()
-        if p: self.in_var.set(p)
+        if p:
+            self.in_var.set(p)
     def browse_out(self):
         p = filedialog.asksaveasfilename()
-        if p: self.out_var.set(p)
+        if p:
+            self.out_var.set(p)
 
     def do_encrypt(self):
-        inp, outp, pas, pad, nexa = self.in_var.get(), self.out_var.get(), self.pass_var.get(), self.pad_var.get(), self.nexa_var.get()
+        inp, outp, pas = self.in_var.get(), self.out_var.get(), self.pass_var.get()
+        pad, nexa = self.pad_var.get(), self.nexa_var.get()
         if not inp or not outp or not pas:
             messagebox.showerror("Errore", "Compila input, output e passphrase")
             return
@@ -80,7 +86,11 @@ class App:
         ok, err = run_decrypt(inp, outp, pas, nexa)
         self.log.insert("end", f"Decrypt: {'OK' if ok else 'FAIL'}\n{err}\n")
 
-if __name__ == "__main__":
+def main():
     root = tk.Tk()
     App(root)
     root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

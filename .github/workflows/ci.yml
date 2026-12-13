@@ -1,103 +1,116 @@
-name: KryptoGram CI/CD Pipeline
+name: CI
 
 on:
   push:
-    branches: [main, master, develop]
+    branches: [main, master, develop, "audit/**"]
   pull_request:
-    branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MAIN_MODULES: kryptogram.py nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py nexa_encrypt.py cyclelab_bridge.py gui_nexa.py
+
 jobs:
   lint:
-    name: Code Quality (Ruff Linter)
+    name: Lint (ruff)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: "pip"
-
-      - name: Install Linting Tools
-        run: |
-          python -m pip install --upgrade pip
-          pip install ruff
-
-      - name: Run Ruff Linter
-        run: ruff check .
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip ruff
+      - run: ruff check .
 
   type-check:
-    name: Static Type Analysis (Mypy)
+    name: Type check (mypy)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: "pip"
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e .[dev]
+      - run: mypy --config-file mypy.ini $MAIN_MODULES
 
-      - name: Install Dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e .
-          pip install mypy pytest types-setuptools
-
-      - name: Run Mypy Type Checker
-        run: mypy --config-file mypy.ini nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py cyclelab_bridge.py kryptogram.py
-
-  security-scan:
-    name: Cryptographic & Secret Audit
+  security:
+    name: Security (bandit, pip-audit)
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-
-      - name: Install Security Scanners
-        run: |
-          python -m pip install --upgrade pip
-          pip install bandit
-
-      - name: Run Bandit Security Audit
-        run: bandit -r nexa_lib.py nexa_crypto_v2.py nexa_cli_v2.py cyclelab_bridge.py kryptogram.py -ll
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install --upgrade pip bandit pip-audit
+      - run: bandit -ll $MAIN_MODULES
+      - run: pip-audit -r requirements.txt
 
   test-matrix:
-    name: Test Matrix (Python ${{ matrix.python-version }} on ${{ matrix.os }})
-    needs: [lint, type-check, security-scan]
+    name: Test (py${{ matrix.python-version }}, ${{ matrix.os }})
+    needs: [lint]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12"]
-
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: "pip"
+          cache: pip
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e .[dev]
+      - run: pytest -q --cov --cov-report=term
 
-      - name: Install Dependencies & Test Framework
-        run: |
-          python -m pip install --upgrade pip
-          pip install cryptography PyNaCl argon2-cffi pytest pytest-cov
+  web:
+    name: Web Terminal (node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web
 
-      - name: Run Full Test Suite (52 Tests)
-        run: pytest -v
+  interop:
+    name: Interop Python <-> Web (vettori NXS3)
+    needs: [test-matrix, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e .[dev]
+      # I vettori in tests/vectors/nxs3_vectors.json devono essere riproducibili da Python...
+      - run: python tests/vectors/generate_vectors.py --check
+      - run: pytest -q -k vectors
+      # ...e verificati dall'implementazione web.
+      - run: npm ci
+        working-directory: web
+      - run: npm test
+        working-directory: web

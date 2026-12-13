@@ -1,3 +1,5 @@
+> Documento storico: contiene affermazioni superate, vedi README e spec-nxs3.
+
 # PIANO 2 — Difesa Cyber Security, Protezione IP & Anti-Scraping (Framework 9P)
 
 Questo piano definisce la strategia di **difesa attiva e protezione della proprietà intellettuale (IP)** per CycleLab Terminal e il Core Matassa. È progettato analizzando a ritroso esattamente **le tecniche di reverse engineering, scraping e decompilazione che abbiamo appena utilizzato sui competitor**, con l'obiettivo di rendere CycleLab completamente immune a questo tipo di analisi.

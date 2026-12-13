@@ -1,0 +1,70 @@
+# Changelog
+
+Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
+
+## [1.1.0] - Security hardening
+
+Release di correzione a seguito di un audit di sicurezza verificato con PoC. Introduce il formato **NXS3**
+(vedi `docs/spec-nxs3.md`); NXS2 e NEXA1 restano solo in lettura (Python).
+
+Gli ID corrispondono al report di audit (commit `46243a7`).
+
+### Sicurezza (critiche)
+- **C1** `nexa_encrypt.py`: senza `cryptography` ripiegava su uno XOR con keystream SHA-256 ripetuto ogni 32 byte;
+  il padding di zeri esponeva il keystream (plaintext recuperabile senza passphrase). Rimosso ogni codice crittografico
+  casalingo: il modulo e' ora uno shim su NXS3.
+- **C2** Alfabeto "26!" presentato come protezione: e' una sostituzione monoalfabetica rotta dall'analisi delle
+  frequenze (98% recuperato senza chiave). Documentato come offuscamento visivo, non cifratura; chiave d'alfabeto non
+  piu' consigliata in argv (`--alphabet-key-file`, `--alphabet-key-prompt`, `KRYPTOGRAM_ALPHABET_KEY`).
+- **C3** Post-quantum dichiarato ma assente: ML-KEM/Kyber e X25519 non partecipavano alla busta e `pqcrypto-kyber` non
+  esiste su PyPI. Rimossi codice morto, flag `--pq`, dipendenza e dichiarazioni; un KEM ibrido resta in roadmap.
+
+### Sicurezza (alte)
+- **H1** Firma Ed25519 della busta mai verificata (rimovibile o sostituibile con byte casuali). In NXS3 la firma copre
+  header, chiave pubblica e ciphertext ed e' verificata prima della KDF; policy `expected_signer` / `require_signature`;
+  CLI `keygen`, `--sign-key`, `--verify-key`, `--require-signature`. Le buste NXS2 legacy firmate ora sono verificate.
+- **H2** Web Terminal: firma generata con byte casuali, badge "Firma Verificata" e "PQC: ON" falsi. Riscritta su NXS3
+  (libsodium + Argon2id via hash-wasm, librerie vendorizzate con hash), badge solo dopo verifica reale.
+- **H3** Fallback a `cryptography` che troncava il nonce XChaCha20 a 12 byte (buste non interoperabili tra macchine).
+  Ora un solo backend obbligatorio (PyNaCl + argon2-cffi), nessun fallback silenzioso.
+- **H4** Estensione VS Code eseguiva `nexa_cli_v2.py` dal workspace aperto (furto passphrase / esecuzione di codice da
+  repository ostili), scriveva il testo in chiaro nel workspace e, senza CLI, sostituiva la selezione con sola
+  traslitterazione dicendo "glifi protetti". Ora usa solo la CLI configurata/installata senza shell, file temporanei
+  in `os.tmpdir()` (0600) rimossi sempre, errore esplicito se la CLI manca.
+
+### Sicurezza (medie)
+- **M1** Header (flag, salt, nonce) non autenticato: in NXS3 l'intero header e' AAD; flag riservati e parametri KDF
+  fuori limite rifiutati prima di qualsiasi KDF (anti-DoS).
+- **M2** Padding che spariva oltre 4 KB rivelando la lunghezza esatta: ora bucket a potenza di 2 (min 4096 di default).
+- **M3** Fallback silenziosi BLAKE3->BLAKE2b e Argon2->PBKDF2 che cambiavano l'output tra macchine: rimossi; hash
+  interno eliminato (ridondante con Poly1305); parametri Argon2 scritti nell'header.
+- **M4** Python (XChaCha20 + Argon2id) e Web (AES-GCM + PBKDF2) usavano lo stesso magic con formati incompatibili:
+  ora un unico formato NXS3 con specifica e vettori di test condivisi, verificati in CI in entrambe le direzioni.
+- **M5** `DuressVaultManager` teneva payload reale e passphrase in chiaro; `secure_zero` azzerava una copia e chiamava
+  una funzione inesistente. Ora il caveau conserva solo due buste NXS3; `secure_zero` usa `ctypes.memset` e la
+  documentazione dichiara i limiti dell'azzeramento in Python.
+
+### Basse
+- **L1** CLI: chiave d'alfabeto in argv (cronologia/`ps`), `--lossless` non disattivabile, sovrascrittura silenziosa.
+  Ora avviso su `--alphabet-key`, `--no-lossless`, `--force`, output con permessi 0600, errori senza traceback.
+- **L2** Web Terminal: `innerHTML` con testo dell'utente. Ora solo `textContent`/DOM, CSP rigorosa senza
+  `unsafe-inline`, nessuna risorsa esterna (font di sistema).
+
+### Qualita' e trasparenza
+- `pip install .` installava un pacchetto vuoto e il comando `kryptogram` falliva: ora `py-modules` esplicito.
+- Classifier "Production/Stable" -> Alpha; README, whitepaper e documenti senza dichiarazioni non vere.
+- Plugin Obsidian: simulava uno sblocco; ora dichiara di non eseguire crittografia.
+- `.env.example` con valori verosimili e variabili mai lette: solo placeholder e variabili usate.
+- Ruff esteso (E, F, W, B, S, UP, I), mypy piu' severo, bandit e pip-audit in CI.
+
+### Altro
+- Packaging: versione 1.1.0, dipendenze `PyNaCl>=1.5,<2`, `argon2-cffi>=23.1` (rimossa `cryptography`, non piu' usata); extra `dev`; `requirements-dev.txt`; rimosso `requirements_v2.txt`.
+- CI: lint, type-check, security, matrice test (Linux/Windows/macOS x Python 3.10-3.13), web, interop; Dependabot.
+- Aggiunti `SECURITY.md` e `LOCAL_TODO.md`.
+
+### Migrazione
+Ri-cifrare i file NXS2 (e quelli prodotti dal vecchio Web Terminal, non compatibili) con NXS3: decifrare con la CLI 1.1 (solo NXS2/NEXA1 Python) e cifrare di nuovo.
+
+## [1.0.0]
+
+Prima release: formato NXS2, alfabeto fonetico a glifi con permutazione, CLI, GUI Tkinter, Web Terminal, estensione VS Code, plugin Obsidian, bridge CycleLab.

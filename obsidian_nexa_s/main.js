@@ -1,83 +1,53 @@
 /**
- * NEXA-S // Obsidian Plugin (v2.0.0)
- * Permette di scrivere e visualizzare note in glifi fonetici NEXA-S
- * e decifrare blocchi protetti da passphrase direttamente all'interno delle note.
+ * NEXA-S // Obsidian Plugin (v2.1.0)
+ *
+ * IMPORTANTE: questo plugin NON contiene crittografia.
+ * - I blocchi ```nexa vengono solo visualizzati con uno stile dedicato (notazione/offuscamento visivo).
+ * - I blocchi ```nexa-encrypted mostrano una busta NXS3 (Base64url) gia' prodotta altrove
+ *   (CLI `kryptogram` o Web Terminal) e permettono di copiarla. La decifratura NON avviene qui.
  */
 
-const { Plugin, Modal, Setting, Notice } = require('obsidian');
-
-class DecryptModal extends Modal {
-  constructor(app, onSubmit) {
-    super(app);
-    this.onSubmit = onSubmit;
-    this.passphrase = '';
-  }
-
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.createEl('h3', { text: '🔐 Inserisci Passphrase NEXA-S' });
-
-    new Setting(contentEl)
-      .setName('Passphrase')
-      .setDesc('Inserisci la passphrase utilizzata per cifrare questo blocco.')
-      .addText(text => text
-        .setPlaceholder('Passphrase segreta...')
-        .onChange(val => this.passphrase = val));
-
-    new Setting(contentEl)
-      .addButton(btn => btn
-        .setButtonText('Decifra Ora')
-        .setCta()
-        .onClick(() => {
-          this.close();
-          this.onSubmit(this.passphrase);
-        }));
-  }
-
-  onClose() {
-    const { contentEl } = this;
-    contentEl.empty();
-  }
-}
+const { Plugin, Notice } = require('obsidian');
 
 class NexaVaultPlugin extends Plugin {
   async onload() {
-    console.log("NEXA-S Vault Plugin loaded.");
-
-    // Processore per blocchi ```nexa (glifi fonetici)
-    this.registerMarkdownCodeBlockProcessor("nexa", (source, el, ctx) => {
-      const container = el.createEl("div", { cls: "nexa-glyph-block" });
-      container.createEl("div", { cls: "nexa-header-badge", text: "⟦∧⟧ NEXA-S PHONETIC GLYPHS" });
-      const content = container.createEl("div", { cls: "nexa-glyph-content", text: source.trim() });
+    // Blocchi ```nexa: glifi fonetici (solo rendering)
+    this.registerMarkdownCodeBlockProcessor('nexa', (source, el) => {
+      const container = el.createEl('div', { cls: 'nexa-glyph-block' });
+      container.createEl('div', {
+        cls: 'nexa-header-badge',
+        text: 'NEXA-S glifi fonetici (offuscamento visivo, non cifratura)',
+      });
+      container.createEl('div', { cls: 'nexa-glyph-content', text: source.trim() });
     });
 
-    // Processore per blocchi ```nexa-encrypted (payload cifrati)
-    this.registerMarkdownCodeBlockProcessor("nexa-encrypted", (source, el, ctx) => {
-      const card = el.createEl("div", { cls: "nexa-encrypted-card" });
-      card.createEl("div", { cls: "nexa-header-badge nexa-enc-badge", text: "🔒 ENCRYPTED ENVELOPE (NXS2)" });
-      const preview = card.createEl("div", { cls: "nexa-enc-preview", text: source.trim() });
-      
-      const btn = card.createEl("button", { cls: "nexa-decrypt-btn", text: "🔓 Sblocca Contenuto" });
-      btn.onclick = () => {
-        new DecryptModal(this.app, (pass) => {
-          if (!pass) {
-            new Notice("Passphrase non inserita.");
-            return;
-          }
-          new Notice("Tentativo decifratura in corso...");
-          // Fallback UI simulata o integrazione Web Crypto
-          preview.style.maxHeight = "none";
-          preview.style.color = "#00ff9d";
-          preview.textContent = "✓ Contenuto sbloccato. Visualizza o esporta nel Web Terminal per decodifica completa.";
-          btn.style.display = "none";
-        }).open();
+    // Blocchi ```nexa-encrypted: busta NXS3 da decifrare fuori da Obsidian
+    this.registerMarkdownCodeBlockProcessor('nexa-encrypted', (source, el) => {
+      const envelope = source.trim();
+      const card = el.createEl('div', { cls: 'nexa-encrypted-card' });
+      card.createEl('div', {
+        cls: 'nexa-header-badge nexa-enc-badge',
+        text: 'Busta NXS3 (contenuto cifrato altrove)',
+      });
+      card.createEl('div', { cls: 'nexa-enc-preview', text: envelope });
+      card.createEl('div', {
+        cls: 'nexa-enc-help',
+        text: 'Questo plugin non decifra. Copia la busta e usa: kryptogram decrypt --in busta.txt --out nota.txt, oppure il Web Terminal.',
+      });
+
+      const btn = card.createEl('button', { cls: 'nexa-decrypt-btn', text: 'Copia busta' });
+      btn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(envelope);
+          new Notice('Busta copiata negli appunti.');
+        } catch (e) {
+          new Notice('Copia non riuscita: seleziona il testo manualmente.');
+        }
       };
     });
   }
 
-  onunload() {
-    console.log("NEXA-S Vault Plugin unloaded.");
-  }
+  onunload() {}
 }
 
 module.exports = NexaVaultPlugin;

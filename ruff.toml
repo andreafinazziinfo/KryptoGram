@@ -1,6 +1,18 @@
 line-length = 120
 target-version = "py310"
+extend-exclude = ["docs", "web/vendor", "node_modules"]
 
 [lint]
-select = ["F"]
-ignore = ["F401", "F841"]
+select = ["E", "F", "W", "B", "S", "UP", "I"]
+ignore = [
+    "S105",  # falsi positivi su costanti stringa tipo nomi di profilo/magic
+    "S311",  # random non crittografico usato solo per test/UI
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108", "S603", "S607", "B011"]
+"conftest.py" = ["S101"]
+"run_ci.py" = ["S603", "S607"]
+
+[lint.isort]
+known-first-party = ["kryptogram", "nexa_lib", "nexa_crypto_v2", "nexa_cli_v2", "nexa_encrypt", "cyclelab_bridge", "gui_nexa"]

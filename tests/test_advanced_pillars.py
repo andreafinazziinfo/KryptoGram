@@ -9,18 +9,22 @@ Verifica formale conforme al Framework Operativo (1_DESIGN - 9 Pilastri):
 6. Web Defense & CSP Headers
 """
 
-from typing import Any, Dict, List
+from typing import Any
+
 import pytest
+
 from cyclelab_bridge import (
-    ProofOfWorkChallenge,
-    CanaryTripwireManager,
-    MemoryLock,
-    DuressVaultManager,
     AuditTrailChain,
-    WebSecurityHeaders,
+    CanaryTripwireManager,
+    DuressVaultManager,
+    MemoryLock,
+    ProofOfWorkChallenge,
     VaultMode,
+    WebSecurityHeaders,
 )
-from nexa_crypto_v2 import generate_ed25519_keypair
+from nexa_crypto_v2 import KDFParams, generate_ed25519_keypair
+
+FAST = KDFParams(8192, 1, 1)
 
 
 def test_pow_challenge_generation_and_solving() -> None:
@@ -49,7 +53,7 @@ def test_canary_tripwire_manager() -> None:
     assert canary.is_canary(token) is True
     assert canary.is_canary("LEGIT_TOKEN_123") is False
 
-    incidents: List[Dict[str, Any]] = []
+    incidents: list[dict[str, Any]] = []
     canary.register_emergency_callback(lambda meta: incidents.append(meta))
 
     # Attivazione honeypot
@@ -83,6 +87,7 @@ def test_duress_vault_switching_and_panic_alarm() -> None:
         decoy_payload=decoy_data,
         real_passphrase="RealEnclavePassword2026!",
         duress_passphrase="PanicDuressPassword911!",
+        kdf_params=FAST,
     )
 
     # 1. Accesso Reale
@@ -92,7 +97,7 @@ def test_duress_vault_switching_and_panic_alarm() -> None:
     assert vault.panic_triggered is False
 
     # 2. Accesso sotto Coercizione (Duress)
-    panic_alert_called: List[bool] = []
+    panic_alert_called: list[bool] = []
     mode_duress, payload_duress = vault.unlock(
         "PanicDuressPassword911!",
         panic_alert_callback=lambda: panic_alert_called.append(True),
@@ -106,6 +111,69 @@ def test_duress_vault_switching_and_panic_alarm() -> None:
     # 3. Password errata
     with pytest.raises(ValueError):
         vault.unlock("CompletelyWrongPassword!")
+
+
+def test_duress_vault_keeps_no_plaintext_or_passphrases() -> None:
+    """Dopo la costruzione l'oggetto contiene solo buste cifrate: niente passphrase ne' payload in chiaro."""
+    real_pw, duress_pw = "RealEnclavePassword2026!", "PanicDuressPassword911!"
+    vault = DuressVaultManager({"secret": "REAL-SECRET-VALUE"}, {"secret": "DECOY-VALUE"}, real_pw, duress_pw,
+                               kdf_params=FAST)
+    for value in vars(vault).values():
+        assert not isinstance(value, (str, dict))
+        if isinstance(value, bytes):
+            assert value.startswith(b"NXS3")
+            for needle in (real_pw, duress_pw, "REAL-SECRET-VALUE", "DECOY-VALUE"):
+                assert needle.encode() not in value
+    assert vault._real_envelope != vault._decoy_envelope  # type: ignore[attr-defined]
+    assert len(vault._real_envelope) == len(vault._decoy_envelope)  # type: ignore[attr-defined]
+
+
+def test_duress_vault_rejects_identical_passphrases() -> None:
+    with pytest.raises(ValueError):
+        DuressVaultManager({"a": 1}, {"a": 2}, "stessa-passphrase", "stessa-passphrase", kdf_params=FAST)
+
+
+def test_duress_unlock_attempts_both_decryptions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tempo simile: ogni unlock esegue due KDF, sia per la passphrase reale che per quella errata."""
+    import cyclelab_bridge
+
+    vault = DuressVaultManager({"a": 1}, {"a": 2}, "real-passphrase-1", "duress-passphrase-2", kdf_params=FAST)
+    calls: list[int] = []
+    original = cyclelab_bridge.unpack_envelope
+
+    def counting(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cyclelab_bridge, "unpack_envelope", counting)
+    vault.unlock("real-passphrase-1")
+    assert len(calls) == 2
+    with pytest.raises(ValueError):
+        vault.unlock("sbagliata")
+    assert len(calls) == 4
+
+
+def test_matassa_signed_package_requires_matching_identity() -> None:
+    from cyclelab_bridge import CycleLabNexaBridge
+
+    signer = CycleLabNexaBridge("pw-matassa", kdf_params=FAST)
+    signer.generate_trading_identity()
+    package = signer.export_matassa_package({"k": 1}, target_padding=1024)
+
+    assert signer.load_matassa_package_to_ram(package) == {"k": 1}
+    stranger = CycleLabNexaBridge("pw-matassa", kdf_params=FAST)
+    stranger.generate_trading_identity()
+    with pytest.raises(ValueError):
+        stranger.load_matassa_package_to_ram(package)
+    # checksum BLAKE2b-256 del JSON decifrato
+    import json as _json
+
+    from nexa_crypto_v2 import hash_blake2b
+
+    checksum = hash_blake2b(_json.dumps({"k": 1}, separators=(",", ":")).encode()).hex()
+    assert signer.load_matassa_package_to_ram(package, expected_checksum=checksum) == {"k": 1}
+    with pytest.raises(ValueError):
+        signer.load_matassa_package_to_ram(package, expected_checksum="00" * 32)
 
 
 def test_audit_trail_immutable_chain_and_tamper_detection() -> None:

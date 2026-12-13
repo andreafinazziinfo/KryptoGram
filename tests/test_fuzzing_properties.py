@@ -5,16 +5,19 @@ conforme ai requisiti di certificazione del Framework Operativo (Pilastro 6 1_DE
 """
 
 from __future__ import annotations
-import os
+
 import random
 import string
+
 import pytest
-from nexa_lib import italian_to_nexa, nexa_to_italian, validate_nexa
+
 from nexa_crypto_v2 import (
-    pack_nxs2_envelope,
-    unpack_nxs2_envelope,
-    KDFProfile,
+    EnvelopeError,
+    KDFParams,
+    pack_nxs3_envelope,
+    unpack_envelope,
 )
+from nexa_lib import italian_to_nexa, nexa_to_italian, validate_nexa
 
 
 def generate_natural_text(length: int) -> str:
@@ -81,24 +84,23 @@ def test_property_natural_text_always_valid_syntax(iteration: int) -> None:
 # ------------------------------------------------------------------------------
 # Invariante 3: Integrità Roundtrip Lossless su Dati Arbitrari
 # ------------------------------------------------------------------------------
-@pytest.mark.parametrize("profile", [KDFProfile.DESKTOP_VAULT, KDFProfile.MOBILE_TERMINAL])
-def test_property_lossless_roundtrip_invariant(profile: KDFProfile) -> None:
+FAST = KDFParams(8192, 1, 1)
+
+
+@pytest.mark.parametrize("min_pad", [256, 1024, 4096])
+def test_property_lossless_roundtrip_invariant(min_pad: int) -> None:
     """Qualsiasi testo in chiaro cifrato con lossless metadata deve essere ripristinato in modo identico al bit."""
     for _ in range(3):
         sample = generate_natural_text(random.randint(10, 150))
         passphrase = "".join(random.choices(string.ascii_letters + string.digits, k=14))
 
-        envelope = pack_nxs2_envelope(
-            payload_data=sample.encode("utf-8"),
-            passphrase=passphrase,
-            target_pad=1024,
-            lossless_orig_text=sample,
-            profile=profile,
+        envelope = pack_nxs3_envelope(
+            sample.encode("utf-8"), passphrase, kdf_params=FAST, min_pad=min_pad, lossless_orig_text=sample
         )
 
-        dec_bytes, metadata = unpack_nxs2_envelope(envelope, passphrase)
-        assert dec_bytes == sample.encode("utf-8")
-        assert metadata.get("orig") == sample
+        res = unpack_envelope(envelope, passphrase)
+        assert res.payload == sample.encode("utf-8")
+        assert res.metadata.get("orig") == sample
 
 
 # ------------------------------------------------------------------------------
@@ -108,17 +110,15 @@ def test_property_chaos_bit_flips() -> None:
     """Qualsiasi mutazione di un bit nel ciphertext deve causare rifiuto categorico AEAD."""
     original_payload = b"CycleLab Confidential Trading Parameters"
     passphrase = "ChaosVerificationPassphrase2026!"
-    envelope = bytearray(pack_nxs2_envelope(original_payload, passphrase, target_pad=1024))
+    envelope = bytearray(pack_nxs3_envelope(original_payload, passphrase, kdf_params=FAST, min_pad=1024))
 
-    ciphertext_start = 46
     for _ in range(10):
         tampered = bytearray(envelope)
-        flip_pos = random.randint(ciphertext_start, len(tampered) - 1)
-        bit_pos = random.randint(0, 7)
-        tampered[flip_pos] ^= (1 << bit_pos)
+        flip_pos = random.randint(56, len(tampered) - 1)  # ciphertext + tag
+        tampered[flip_pos] ^= 1 << random.randint(0, 7)
 
-        with pytest.raises(Exception):
-            unpack_nxs2_envelope(bytes(tampered), passphrase)
+        with pytest.raises(EnvelopeError):
+            unpack_envelope(bytes(tampered), passphrase)
 
 
 # ------------------------------------------------------------------------------
@@ -128,10 +128,10 @@ def test_property_idempotency_zero_side_effect() -> None:
     """Invocazioni ripetute sulla stessa busta devono restituire esattamente lo stesso output."""
     sample = b"DatiIdempotentiCycleLab"
     passphrase = "IdempotentPassphrase2026!"
-    envelope = pack_nxs2_envelope(sample, passphrase, target_pad=1024)
+    envelope = pack_nxs3_envelope(sample, passphrase, kdf_params=FAST, min_pad=1024)
 
-    first_res, first_meta = unpack_nxs2_envelope(envelope, passphrase)
+    first = unpack_envelope(envelope, passphrase)
     for _ in range(5):
-        res, meta = unpack_nxs2_envelope(envelope, passphrase)
-        assert res == first_res
-        assert meta["h"] == first_meta["h"]
+        res = unpack_envelope(envelope, passphrase)
+        assert res.payload == first.payload
+        assert res.metadata == first.metadata

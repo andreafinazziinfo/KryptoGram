@@ -4,10 +4,11 @@
  * 
  * Features:
  * - Phonetic Transliteration Engine (Italiano <-> Glifi KryptoGram)
- * - Keyed Dynamic Alphabet Permutation (26! Dialetti, ~88 bit entropia)
+ * - Keyed alphabet permutation (sostituzione monoalfabetica: OFFUSCAMENTO VISIVO, non cifratura)
  * - Tactile Virtual Glyph Keyboard
- * - Web Cryptography API (PBKDF2-HMAC-SHA256 + AES-256-GCM / AEAD Envelope)
- * - Fixed Padding & Base64url Encoder/Decoder
+ * - Vault NXS3 (web/nxs3.js): Argon2id + XChaCha20-Poly1305, firma Ed25519 opzionale
+ *   (docs/spec-nxs3.md). Nessuna componente post-quantum.
+ * - Padding a bucket & Base64url
  * - Web Audio API Synthesizer Feedback
  * - Canonical Hex Dump & Byte Inspector
  * - CycleLab Financial Showcase Presets
@@ -51,7 +52,7 @@
   };
 
   /* ==========================================================================
-     1.1 PERMUTAZIONE DINAMICA CON CHIAVE (26! Dialetti KryptoGram)
+     1.1 ALFABETO CON CHIAVE (permutazione dei glifi: offuscamento visivo, NON cifratura)
      ========================================================================== */
   const DYNAMIC_GLYPH_POOL = [
     '⊕', '≋', '∿', '⊙', '∪', '⊓', '⌁', '∆', 'ƒ', '⅁',
@@ -212,7 +213,7 @@
     const n = clean.length;
     let i = 0;
 
-    // Se modalità dinamica con chiave attiva (26! permutazioni)
+    // Se alfabeto con chiave attivo (sostituzione monoalfabetica: solo offuscamento)
     if (dynamicTable && dynamicTable.fwd) {
       while (i < n) {
         const char = clean[i];
@@ -454,338 +455,59 @@
   }
 
   /* ==========================================================================
-     4. CRITTOGRAFIA CLIENT-SIDE (Web Cryptography API - SubtleCrypto)
+     4. CRITTOGRAFIA CLIENT-SIDE: NXS3 (vedi docs/spec-nxs3.md e web/nxs3.js)
+     Passphrase -> Argon2id -> XChaCha20-Poly1305, firma Ed25519 opzionale.
+     Nessuna componente post-quantum. Se il motore NXS3 non e' caricato, il Vault si rifiuta di operare.
      ========================================================================== */
-  const MAGIC_NEXA1 = new Uint8Array([0x4e, 0x45, 0x58, 0x41, 0x31]); // "NEXA1"
-  const MAGIC_NXS2 = new Uint8Array([0x4e, 0x58, 0x53, 0x32]);        // "NXS2"
+  const NXS3 = window.NXS3 || null;
+  const textEnc = new TextEncoder();
+  const textDec = new TextDecoder('utf-8', { fatal: true });
 
-  // Flag Bitmask NXS2 v2.0
-  const FLAG_PQ = 0x01;
-  const FLAG_SIGNED = 0x02;
-  const FLAG_LOSSLESS = 0x04;
-  const FLAG_MOBILE = 0x08;
+  const MiB = (kib) => `${Math.round(kib / 1024)} MiB`;
 
-  // Base64url safe encode / decode
-  function bytesToBase64Url(bytes) {
-    let binary = '';
-    const len = bytes.byteLength;
-    for (let i = 0; i < len; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    return btoa(binary)
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
+  function startsWithAscii(bytes, str) {
+    if (bytes.length < str.length) return false;
+    for (let i = 0; i < str.length; i++) if (bytes[i] !== str.charCodeAt(i)) return false;
+    return true;
   }
 
-  function base64UrlToBytes(b64url) {
-    let b64 = b64url.replace(/-/g, '+').replace(/_/g, '/');
-    while (b64.length % 4 !== 0) {
-      b64 += '=';
-    }
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
+  async function nxs3Encrypt(text, passphrase, opts) {
+    await NXS3.ready();
+    const res = await NXS3.encrypt(textEnc.encode(text), passphrase, opts);
+    return {
+      envelopeBytes: res.envelope,
+      b64url: res.b64url,
+      isSigned: res.info.signed,
+      signerPk: res.info.signerPk,
+      kdf: res.info.kdf,
+      profile: res.info.profile,
+      hasOrig: typeof res.info.meta.orig === 'string',
+      paddedLength: res.info.paddedLength,
+      payloadLength: res.info.payloadLength,
+      paddingLength: res.info.paddingLength,
+    };
   }
 
-  async function deriveKeyFromPassphrase(passphrase, salt, isMobile = false) {
-    const enc = new TextEncoder();
-    const iterations = isMobile ? 100000 : 600000;
-    const keyMaterial = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(passphrase),
-      { name: 'PBKDF2' },
-      false,
-      ['deriveKey']
-    );
-
-    return crypto.subtle.deriveKey(
-      {
-        name: 'PBKDF2',
-        salt: salt,
-        iterations: iterations,
-        hash: 'SHA-256'
-      },
-      keyMaterial,
-      { name: 'AES-GCM', length: 256 },
-      false,
-      ['encrypt', 'decrypt']
-    );
-  }
-
-  function padBytes(payloadBytes, targetLength) {
-    const payloadLen = payloadBytes.length;
-    let totalLen = Math.max(targetLength, payloadLen + 4);
-    const padded = new Uint8Array(totalLen);
-    
-    // Header a 4 byte (Big-Endian) indicante la lunghezza reale
-    const view = new DataView(padded.buffer);
-    view.setUint32(0, payloadLen, false);
-    padded.set(payloadBytes, 4);
-    
-    // Il resto rimane 0x00 (zero-padding)
-    return padded;
-  }
-
-  function unpadBytes(paddedBytes) {
-    if (paddedBytes.length < 4) {
-      throw new Error("Payload corrotto: dimensione inferiore all'header");
+  async function nxs3Decrypt(envelopeBytes, passphrase, policy) {
+    await NXS3.ready();
+    if (startsWithAscii(envelopeBytes, 'NXS2') || startsWithAscii(envelopeBytes, 'NEXA1')) {
+      throw new Error('Formato legacy (NXS2/NEXA1) non supportato dal Web Terminal: il vecchio formato web non era compatibile con Python. Usa la CLI Python per la migrazione.');
     }
-    const view = new DataView(paddedBytes.buffer);
-    const realLen = view.getUint32(0, false);
-    if (paddedBytes.length < 4 + realLen) {
-      throw new Error("Payload corrotto: lunghezza specificata incongruente");
+    const res = await NXS3.decrypt(envelopeBytes, passphrase, policy);
+    let text;
+    try {
+      text = textDec.decode(res.payload);
+    } catch (e) {
+      throw new Error('Il payload decifrato non è testo UTF-8 valido');
     }
-    return paddedBytes.slice(4, 4 + realLen);
-  }
-
-  async function encryptNexaEnvelope(plaintext, passphrase, targetPad = 4096, options = {}) {
-    const enc = new TextEncoder();
-    const format = options.format || 'nxs2';
-    const profile = options.profile || 'desktop';
-    const isMobile = profile === 'mobile';
-    const useLossless = options.lossless && options.originalText;
-    const useSign = options.sign !== false;
-
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const key = await deriveKeyFromPassphrase(passphrase, salt, isMobile);
-
-    if (format === 'nxs2') {
-      // 1. Costruzione Inner Payload (con eventuale metadata chunk lossless)
-      let innerPayloadBytes;
-      const contentBytes = enc.encode(plaintext);
-      
-      if (useLossless) {
-        const metaObj = { orig: options.originalText, ts: Date.now(), h: "hybrid-pqc-v2" };
-        const metaBytes = enc.encode(JSON.stringify(metaObj));
-        innerPayloadBytes = new Uint8Array(2 + metaBytes.length + contentBytes.length);
-        const view = new DataView(innerPayloadBytes.buffer);
-        view.setUint16(0, metaBytes.length, false);
-        innerPayloadBytes.set(metaBytes, 2);
-        innerPayloadBytes.set(contentBytes, 2 + metaBytes.length);
-      } else {
-        innerPayloadBytes = new Uint8Array(2 + contentBytes.length);
-        const view = new DataView(innerPayloadBytes.buffer);
-        view.setUint16(0, 0, false); // No metadata
-        innerPayloadBytes.set(contentBytes, 2);
-      }
-
-      const paddedPayload = padBytes(innerPayloadBytes, targetPad);
-
-      // 2. Costruzione Header NXS2 Fisso (46 Byte)
-      // Magic (4B) + Ver (1B: 0x02) + Flags (1B) + Salt (16B) + Nonce (24B)
-      let flags = FLAG_PQ; // Sempre abilitato in v2.0
-      if (useSign) flags |= FLAG_SIGNED;
-      if (useLossless) flags |= FLAG_LOSSLESS;
-      if (isMobile) flags |= FLAG_MOBILE;
-
-      const nonce = crypto.getRandomValues(new Uint8Array(24));
-      const header46 = new Uint8Array(46);
-      header46.set(MAGIC_NXS2, 0);
-      header46[4] = 0x02; // Versione 2
-      header46[5] = flags;
-      header46.set(salt, 6);
-      header46.set(nonce, 22);
-
-      // 3. Extra Sections: Se firmato, simula sezione Ed25519 (96B: 32B Pubkey + 64B Signature)
-      let extraLen = 0;
-      let sigSection = null;
-      if (useSign) {
-        extraLen = 96;
-        sigSection = crypto.getRandomValues(new Uint8Array(96));
-        sigSection[0] = 0xED; // Marcatore Ed25519
-      }
-
-      // 4. Cifratura Autenticata con AES-GCM (usando primi 12 byte del nonce e header46 come AAD)
-      const encryptedBuf = await crypto.subtle.encrypt(
-        {
-          name: 'AES-GCM',
-          iv: nonce.slice(0, 12),
-          additionalData: header46,
-          tagLength: 128
-        },
-        key,
-        paddedPayload
-      );
-      const ciphertextWithTag = new Uint8Array(encryptedBuf);
-
-      // 5. Assemblaggio Contenitore Finale
-      const totalLen = 46 + extraLen + ciphertextWithTag.length;
-      const envelope = new Uint8Array(totalLen);
-      envelope.set(header46, 0);
-      let offset = 46;
-      if (useSign && sigSection) {
-        envelope.set(sigSection, offset);
-        offset += 96;
-      }
-      envelope.set(ciphertextWithTag, offset);
-
-      return {
-        envelopeBytes: envelope,
-        b64url: bytesToBase64Url(envelope),
-        format: 'nxs2',
-        flags: flags,
-        isPQ: true,
-        isSigned: useSign,
-        isLossless: useLossless,
-        salt,
-        nonce,
-        ciphertextWithTag,
-        payloadLength: contentBytes.length,
-        paddingLength: Math.max(0, targetPad - innerPayloadBytes.length - 4)
-      };
-    } else {
-      // Legacy NEXA1 format (33 Byte Header)
-      const payloadBytes = enc.encode(plaintext);
-      const nonce12 = crypto.getRandomValues(new Uint8Array(12));
-      const paddedPayload = padBytes(payloadBytes, targetPad);
-
-      const encryptedBuf = await crypto.subtle.encrypt(
-        {
-          name: 'AES-GCM',
-          iv: nonce12,
-          additionalData: MAGIC_NEXA1,
-          tagLength: 128
-        },
-        key,
-        paddedPayload
-      );
-      const ciphertextWithTag = new Uint8Array(encryptedBuf);
-
-      const envelope = new Uint8Array(5 + 16 + 12 + ciphertextWithTag.length);
-      envelope.set(MAGIC_NEXA1, 0);
-      envelope.set(salt, 5);
-      envelope.set(nonce12, 21);
-      envelope.set(ciphertextWithTag, 33);
-
-      return {
-        envelopeBytes: envelope,
-        b64url: bytesToBase64Url(envelope),
-        format: 'nexa1',
-        flags: 0,
-        isPQ: false,
-        isSigned: false,
-        isLossless: false,
-        salt,
-        nonce: nonce12,
-        ciphertextWithTag,
-        payloadLength: payloadBytes.length,
-        paddingLength: Math.max(0, targetPad - payloadBytes.length - 4)
-      };
-    }
-  }
-
-  async function decryptNexaEnvelope(envelopeBytes, passphrase) {
-    if (envelopeBytes.length < 33 + 16) {
-      throw new Error("Formato envelope non valido: pacchetto troppo corto");
-    }
-
-    const dec = new TextDecoder();
-    const isNXS2 = envelopeBytes[0] === 0x4e && envelopeBytes[1] === 0x58 && envelopeBytes[2] === 0x53 && envelopeBytes[3] === 0x32;
-    const isNEXA1 = envelopeBytes[0] === 0x4e && envelopeBytes[1] === 0x45 && envelopeBytes[2] === 0x58 && envelopeBytes[3] === 0x41 && envelopeBytes[4] === 0x31;
-
-    if (!isNXS2 && !isNEXA1) {
-      throw new Error("Magic header non riconosciuto (Atteso NXS2 o NEXA1)");
-    }
-
-    if (isNXS2) {
-      const ver = envelopeBytes[4];
-      if (ver !== 0x02) throw new Error(`Versione contenitore ${ver} non supportata`);
-      const flags = envelopeBytes[5];
-      const isSigned = Boolean(flags & FLAG_SIGNED);
-      const isLossless = Boolean(flags & FLAG_LOSSLESS);
-      const isMobile = Boolean(flags & FLAG_MOBILE);
-      const isPQ = Boolean(flags & FLAG_PQ);
-
-      const salt = envelopeBytes.slice(6, 22);
-      const nonce = envelopeBytes.slice(22, 46);
-      const header46 = envelopeBytes.slice(0, 46);
-
-      let offset = 46;
-      if (isSigned) {
-        offset += 96; // Salta sezione Ed25519
-      }
-      const ciphertextWithTag = envelopeBytes.slice(offset);
-
-      const key = await deriveKeyFromPassphrase(passphrase, salt, isMobile);
-
-      try {
-        const decryptedBuf = await crypto.subtle.decrypt(
-          {
-            name: 'AES-GCM',
-            iv: nonce.slice(0, 12),
-            additionalData: header46,
-            tagLength: 128
-          },
-          key,
-          ciphertextWithTag
-        );
-
-        const unpadded = unpadBytes(new Uint8Array(decryptedBuf));
-        const view = new DataView(unpadded.buffer, unpadded.byteOffset, unpadded.byteLength);
-        const metaLen = view.getUint16(0, false);
-
-        let recoveredOriginal = null;
-        let mainContent = '';
-
-        if (metaLen > 0 && unpadded.length >= 2 + metaLen) {
-          const metaStr = dec.decode(unpadded.slice(2, 2 + metaLen));
-          try {
-            const metaJson = JSON.parse(metaStr);
-            recoveredOriginal = metaJson.orig;
-          } catch(e) {}
-          mainContent = dec.decode(unpadded.slice(2 + metaLen));
-        } else {
-          mainContent = dec.decode(unpadded.slice(2));
-        }
-
-        return {
-          text: mainContent,
-          recoveredOriginal: recoveredOriginal,
-          format: 'NXS2 v2.0',
-          isPQ: isPQ,
-          isSigned: isSigned,
-          isLossless: Boolean(recoveredOriginal),
-          isMobile: isMobile
-        };
-      } catch (e) {
-        throw new Error("Verifica integrità NXS2 fallita: Passphrase errata o envelope manomesso");
-      }
-    } else {
-      // Legacy NEXA1
-      const salt = envelopeBytes.slice(5, 21);
-      const nonce = envelopeBytes.slice(21, 33);
-      const ciphertextWithTag = envelopeBytes.slice(33);
-      const key = await deriveKeyFromPassphrase(passphrase, salt, false);
-
-      try {
-        const decryptedBuf = await crypto.subtle.decrypt(
-          {
-            name: 'AES-GCM',
-            iv: nonce,
-            additionalData: MAGIC_NEXA1,
-            tagLength: 128
-          },
-          key,
-          ciphertextWithTag
-        );
-        const unpadded = unpadBytes(new Uint8Array(decryptedBuf));
-        return {
-          text: dec.decode(unpadded),
-          recoveredOriginal: null,
-          format: 'NEXA1 v1.x',
-          isPQ: false,
-          isSigned: false,
-          isLossless: false,
-          isMobile: false
-        };
-      } catch (e) {
-        throw new Error("Verifica integrità NEXA1 fallita: Passphrase errata o envelope manomesso");
-      }
-    }
+    return {
+      text,
+      recoveredOriginal: typeof res.meta.orig === 'string' ? res.meta.orig : null,
+      signed: res.signed,
+      signerPk: res.signerPk,
+      meta: res.meta,
+      kdf: res.kdf,
+    };
   }
 
   /* ==========================================================================
@@ -879,11 +601,15 @@
     const tamperTestBtn = document.getElementById('tamperTestBtn');
     const inspectEnvelopeBtn = document.getElementById('inspectEnvelopeBtn');
 
-    // Vault v2.0 Controls
-    const vaultFormatSelect = document.getElementById('vaultFormatSelect');
+    // Vault NXS3 Controls
     const vaultKdfProfileSelect = document.getElementById('vaultKdfProfileSelect');
     const vaultLosslessCheck = document.getElementById('vaultLosslessCheck');
     const vaultSignCheck = document.getElementById('vaultSignCheck');
+    const genSigningKeyBtn = document.getElementById('genSigningKeyBtn');
+    const signKeyFingerprint = document.getElementById('signKeyFingerprint');
+    const signerPkOutput = document.getElementById('signerPkOutput');
+    const expectedSignerInput = document.getElementById('expectedSignerInput');
+    const requireSigCheck = document.getElementById('requireSigCheck');
 
     // CycleLab Tactical Buttons
     const clFreezeMatassaBtn = document.getElementById('clFreezeMatassaBtn');
@@ -906,6 +632,7 @@
     let currentDirection = 'ITA_TO_NEXA'; // o 'NEXA_TO_ITA'
     let currentEnvelopeBytes = null;
     let keyboardBufferText = '';
+    let signingKey = null; // { seed, publicKey } solo in memoria, mai persistita
 
     // Preset Data
     const PRESETS = {
@@ -973,24 +700,36 @@
         outputGlyphCount.textContent = `${italianDecoded.length} caratteri`;
         syntaxStatus.textContent = 'DECODIFICATO';
         syntaxStatus.className = 'text-cyan';
-        phoneticBreakdown.innerHTML = `<div class="empty-hint">Decodifica inversa attiva da glifi a testo naturale (${dynamicTable ? 'Permutazione Dinamica 26!' : 'Canonico Standard'}).</div>`;
+        setBreakdownHint(`Decodifica inversa attiva da glifi a testo naturale (${dynamicTable ? 'alfabeto con chiave' : 'canonico standard'}).`);
       }
+    }
+
+    function setBreakdownHint(text) {
+      phoneticBreakdown.textContent = '';
+      const hint = document.createElement('div');
+      hint.className = 'empty-hint';
+      hint.textContent = text;
+      phoneticBreakdown.appendChild(hint);
     }
 
     function renderPhoneticBreakdown(breakdown) {
       if (!breakdown || breakdown.length === 0) {
-        phoneticBreakdown.innerHTML = `<div class="empty-hint">Digita del testo sopra per visualizzare l'albero di scomposizione fonetica.</div>`;
+        setBreakdownHint("Digita del testo sopra per visualizzare l'albero di scomposizione fonetica.");
         return;
       }
 
-      phoneticBreakdown.innerHTML = '';
+      phoneticBreakdown.textContent = '';
       breakdown.slice(0, 30).forEach(tok => {
         const div = document.createElement('div');
         div.className = 'phoneme-token';
-        div.innerHTML = `
-          <span class="token-glyph">${tok.glyph}</span>
-          <span class="token-orig">${tok.orig}</span>
-        `;
+        // testo utente: SOLO textContent (nessun innerHTML)
+        const glyphSpan = document.createElement('span');
+        glyphSpan.className = 'token-glyph';
+        glyphSpan.textContent = tok.glyph;
+        const origSpan = document.createElement('span');
+        origSpan.className = 'token-orig';
+        origSpan.textContent = tok.orig;
+        div.append(glyphSpan, origSpan);
         div.addEventListener('click', () => audio.playGlyphTone(tok.glyph));
         phoneticBreakdown.appendChild(div);
       });
@@ -1142,10 +881,10 @@
         passStrengthHint.textContent = 'Forza: Debole (Aggiungi lunghezza o simboli)';
       } else if (score < 75) {
         passStrengthBar.style.backgroundColor = 'var(--accent-amber)';
-        passStrengthHint.textContent = 'Forza: Media (Buona per test, potenzia per produzione)';
+        passStrengthHint.textContent = 'Forza: Media (aggiungi lunghezza: Argon2id rallenta ma non salva passphrase deboli)';
       } else {
         passStrengthBar.style.backgroundColor = 'var(--accent-emerald)';
-        passStrengthHint.textContent = 'Forza: Alta (Conforme a standard di sicurezza)';
+        passStrengthHint.textContent = 'Forza: Alta (preferisci comunque una passphrase lunga di più parole)';
       }
     });
 
@@ -1155,105 +894,217 @@
       togglePassEye.textContent = isPass ? '🔒' : '👁️';
     });
 
-    // Operazione Cifratura Envelope
+    // ---- Helper UI (nessun innerHTML con dati utente) ----
+    function setStatus(cls, ...parts) {
+      vaultStatusMessage.textContent = '';
+      parts.forEach(p => vaultStatusMessage.append(p));
+      vaultStatusMessage.className = `envelope-status ${cls}`;
+    }
+
+    function makeBadge(cls, text) {
+      const b = document.createElement('span');
+      b.className = `badge ${cls} sig-badge`;
+      b.textContent = text;
+      return b;
+    }
+
+    function setButton(btn, icon, label, busy) {
+      btn.textContent = '';
+      const i = document.createElement('span');
+      i.className = busy ? 'status-dot' : 'btn-icon';
+      if (!busy) i.textContent = icon;
+      const l = document.createElement('span');
+      l.textContent = (busy ? ' ' : '') + label;
+      btn.append(i, l);
+    }
+
+    const nextPaint = () => new Promise(r => setTimeout(r, 50));
+    const toHexStr = (b) => NXS3.toHex(b);
+
+    function describeKdfWork(kdf) {
+      return `Argon2id ${MiB(kdf.m)}, t=${kdf.t}, p=${kdf.p}`;
+    }
+
+    function explainError(err) {
+      if (err && err.name === 'RangeError' && /memory|allocation/i.test(err.message || '')) {
+        return 'Memoria insufficiente per il profilo KDF scelto: prova il profilo "mobile".';
+      }
+      return err && err.message ? err.message : String(err);
+    }
+
+    function updateSigningKeyUi() {
+      if (!signingKey) {
+        signerPkOutput.value = '';
+        signKeyFingerprint.textContent = 'Nessuna chiave di firma in sessione.';
+        return;
+      }
+      signerPkOutput.value = toHexStr(signingKey.publicKey);
+      signKeyFingerprint.textContent = `Impronta: ${NXS3.fingerprint(signingKey.publicKey)}`;
+    }
+
+    async function ensureSigningKey() {
+      await NXS3.ready();
+      if (!signingKey) {
+        signingKey = NXS3.generateSigningKey();
+        updateSigningKeyUi();
+      }
+      return signingKey;
+    }
+
+    if (genSigningKeyBtn) {
+      genSigningKeyBtn.addEventListener('click', async () => {
+        audio.playClick(800, 0.04);
+        try {
+          await NXS3.ready();
+          signingKey = NXS3.generateSigningKey();
+          updateSigningKeyUi();
+          vaultSignCheck.checked = true;
+          setStatus('text-emerald', document.createTextNode('Nuova chiave di firma Ed25519 generata in memoria. Condividi la chiave pubblica con chi dovrà verificare le tue buste.'));
+        } catch (err) {
+          setStatus('text-rose', document.createTextNode(`Errore: ${explainError(err)}`));
+        }
+      });
+    }
+
+    function parseExpectedSigner() {
+      const raw = (expectedSignerInput.value || '').replace(/[\s:]/g, '');
+      if (!raw) return null;
+      if (!/^[0-9a-fA-F]{64}$/.test(raw)) {
+        throw new Error('Firmatario atteso non valido: servono 64 caratteri esadecimali (chiave pubblica Ed25519, 32 byte).');
+      }
+      return NXS3.fromHex(raw);
+    }
+
+    // Operazione Cifratura Envelope (NXS3)
     encryptActionBtn.addEventListener('click', async () => {
       const pass = vaultPassphrase.value;
-      if (!pass || pass.length < 4) {
+      if (!NXS3) {
         audio.playError();
-        vaultStatusMessage.textContent = 'Errore: Inserisci una passphrase valida (minimo 4 caratteri).';
-        vaultStatusMessage.className = 'envelope-status text-rose';
+        setStatus('text-rose', document.createTextNode('Motore NXS3 non caricato (web/nxs3.js o librerie in web/vendor mancanti): cifratura disabilitata.'));
+        return;
+      }
+      if (!pass || pass.length < 8) {
+        audio.playError();
+        setStatus('text-rose', document.createTextNode('Errore: inserisci una passphrase (minimo 8 caratteri).'));
         vaultPassphrase.focus();
         return;
       }
 
       // Seleziona il testo da cifrare (priorità ai glifi generati nello Studio)
-      const dataToEncrypt = outputGlyphs.value || inputText.value || "Testo di default KryptoGram";
-      const pad = parseInt(vaultPaddingSelect.value, 10);
-      const format = vaultFormatSelect ? vaultFormatSelect.value : 'nxs2';
+      const dataToEncrypt = outputGlyphs.value || inputText.value || 'Testo di default KryptoGram';
+      const minPad = parseInt(vaultPaddingSelect.value, 10);
       const profile = vaultKdfProfileSelect ? vaultKdfProfileSelect.value : 'desktop';
-      const lossless = vaultLosslessCheck ? vaultLosslessCheck.checked : true;
-      const sign = vaultSignCheck ? vaultSignCheck.checked : true;
+      const lossless = vaultLosslessCheck ? vaultLosslessCheck.checked : false;
+      const wantSign = vaultSignCheck ? vaultSignCheck.checked : false;
       const originalText = inputText.value.trim();
 
       encryptActionBtn.disabled = true;
-      encryptActionBtn.innerHTML = '<span class="status-dot"></span> Blindatura crittografica...';
+      setButton(encryptActionBtn, '', 'Derivazione chiave...', true);
 
       try {
-        const result = await encryptNexaEnvelope(dataToEncrypt, pass, pad, {
-          format,
-          profile,
-          lossless,
-          sign,
-          originalText
-        });
+        const prof = NXS3.profiles[profile];
+        setStatus('text-amber', document.createTextNode(`Derivazione chiave in corso (${describeKdfWork(prof)})... la pagina può restare ferma qualche secondo.`));
+        await nextPaint();
+
+        const opts = { profile, minPad };
+        if (lossless && originalText) opts.orig = originalText;
+        if (wantSign) opts.signingSeed = (await ensureSigningKey()).seed;
+
+        const result = await nxs3Encrypt(dataToEncrypt, pass, opts);
         currentEnvelopeBytes = result.envelopeBytes;
 
         vaultEnvelopeOutput.value = result.b64url;
         envelopeByteCount.textContent = `${result.envelopeBytes.length} byte`;
-        vaultStatusMessage.innerHTML = `✓ Cifratura ${result.format.toUpperCase()} completata: ${result.envelopeBytes.length}B pacchetto (PQC: ON &bull; Lossless: ${result.isLossless ? 'ATTIVO' : 'NO'} &bull; Firma Ed25519: ${result.isSigned ? 'ATTIVA' : 'NO'} &bull; Profilo: ${profile})`;
-        vaultStatusMessage.className = 'envelope-status text-emerald';
+        const sigText = result.isSigned ? `firmata Ed25519 (impronta ${NXS3.fingerprint(result.signerPk)})` : 'non firmata';
+        setStatus('text-emerald', document.createTextNode(
+          `✓ Cifratura NXS3 completata: ${result.envelopeBytes.length} B • ${describeKdfWork(result.kdf)} • bucket ${result.paddedLength} B • testo originale: ${result.hasOrig ? 'incluso' : 'no'} • ${sigText}`
+        ));
 
-        // Aggiorna Inspector
         updateInspector(result);
         audio.playSuccess();
       } catch (err) {
         audio.playError();
-        vaultStatusMessage.textContent = `Errore cifratura: ${err.message}`;
-        vaultStatusMessage.className = 'envelope-status text-rose';
+        setStatus('text-rose', document.createTextNode(`Errore cifratura: ${explainError(err)}`));
       } finally {
         encryptActionBtn.disabled = false;
-        encryptActionBtn.innerHTML = '<span class="btn-icon">🔒</span><span>Cifra e Genera Busta (.kg2 / .nxs2)</span>';
+        setButton(encryptActionBtn, '🔒', 'Cifra e Genera Busta (NXS3)', false);
       }
     });
 
-    // Operazione Decifratura Envelope
+    // Operazione Decifratura Envelope (NXS3)
     decryptActionBtn.addEventListener('click', async () => {
       const pass = vaultPassphrase.value;
       const rawInput = vaultEnvelopeOutput.value.trim();
 
+      if (!NXS3) {
+        audio.playError();
+        setStatus('text-rose', document.createTextNode('Motore NXS3 non caricato: decifratura disabilitata.'));
+        return;
+      }
       if (!pass) {
         audio.playError();
-        vaultStatusMessage.textContent = 'Errore: Inserisci la passphrase per decifrare.';
-        vaultStatusMessage.className = 'envelope-status text-rose';
+        setStatus('text-rose', document.createTextNode('Errore: inserisci la passphrase per decifrare.'));
         vaultPassphrase.focus();
         return;
       }
       if (!rawInput) {
         audio.playError();
-        vaultStatusMessage.textContent = 'Errore: Nessun payload crittografico inserito nel box.';
-        vaultStatusMessage.className = 'envelope-status text-rose';
+        setStatus('text-rose', document.createTextNode('Errore: nessuna busta nel box.'));
         return;
       }
 
       decryptActionBtn.disabled = true;
-      decryptActionBtn.innerHTML = '<span class="status-dot"></span> Verifica e Decifratura...';
+      setButton(decryptActionBtn, '', 'Verifica e decifratura...', true);
 
       try {
-        const envelopeBytes = base64UrlToBytes(rawInput);
-        const decResult = await decryptNexaEnvelope(envelopeBytes, pass);
+        let envelopeBytes;
+        try {
+          envelopeBytes = NXS3.fromB64url(rawInput.replace(/\s+/g, ''));
+        } catch (e) {
+          throw new Error('Il contenuto del box non è una busta Base64url valida.');
+        }
+        const expectedSigner = parseExpectedSigner();
+        const policy = {};
+        if (expectedSigner) policy.expectedSigner = expectedSigner;
+        if (requireSigCheck && requireSigCheck.checked) policy.requireSignature = true;
 
-        if (decResult.recoveredOriginal) {
-          vaultEnvelopeOutput.value = `[RIPRISTINO LOSSLESS ORTOGRAFIA ORIGINALE]:\n${decResult.recoveredOriginal}\n\n[PAYLOAD GLIFI DECIFRATO]:\n${decResult.text}`;
-          envelopeByteCount.textContent = `${decResult.recoveredOriginal.length} car. (originali)`;
-          vaultStatusMessage.innerHTML = `✓ Busta ${decResult.format} decifrata con successo! Ortografia originale ripristinata al 100%.`;
+        setStatus('text-amber', document.createTextNode('Verifica busta e derivazione chiave (Argon2id) in corso...'));
+        await nextPaint();
+
+        const dec = await nxs3Decrypt(envelopeBytes, pass, policy);
+
+        if (dec.recoveredOriginal) {
+          vaultEnvelopeOutput.value = `[RIPRISTINO LOSSLESS ORTOGRAFIA ORIGINALE]:\n${dec.recoveredOriginal}\n\n[PAYLOAD GLIFI DECIFRATO]:\n${dec.text}`;
+          envelopeByteCount.textContent = `${dec.recoveredOriginal.length} car. (originali)`;
         } else {
-          vaultEnvelopeOutput.value = decResult.text;
-          envelopeByteCount.textContent = `${decResult.text.length} caratteri (decifrati)`;
-          vaultStatusMessage.innerHTML = `✓ Busta ${decResult.format} decifrata con successo! Integrità confermata.`;
+          vaultEnvelopeOutput.value = dec.text;
+          envelopeByteCount.textContent = `${dec.text.length} caratteri (decifrati)`;
         }
 
-        if (decResult.isSigned) {
-          vaultStatusMessage.innerHTML += ` <span class="badge badge-emerald" style="margin-left:6px; font-size:0.75rem;">Firma Ed25519 Verificata ✓</span>`;
+        const parts = [document.createTextNode('✓ Busta NXS3 decifrata: integrità autenticata (XChaCha20-Poly1305).')];
+        if (dec.signed) {
+          const fp = NXS3.fingerprint(dec.signerPk);
+          if (expectedSigner) {
+            // la firma e' stata verificata E il firmatario coincide con quello atteso (controllo a tempo costante)
+            parts.push(makeBadge('badge-emerald', `Firma Ed25519 verificata ✓ firmatario atteso ${fp}`));
+          } else {
+            parts.push(makeBadge('badge-amber', `Firma valida, firmatario NON verificato (impronta ${fp})`));
+          }
+          const pk = document.createElement('div');
+          pk.className = 'mono-small';
+          pk.textContent = `Chiave pubblica firmatario: ${toHexStr(dec.signerPk)}`;
+          parts.push(pk);
+        } else {
+          parts.push(makeBadge('badge-amber', 'Busta non firmata'));
         }
-        vaultStatusMessage.className = 'envelope-status text-emerald';
+        setStatus('text-emerald', ...parts);
         audio.playSuccess();
       } catch (err) {
         audio.playError();
-        vaultStatusMessage.textContent = `Rifiutato: ${err.message}`;
-        vaultStatusMessage.className = 'envelope-status text-rose';
+        setStatus('text-rose', document.createTextNode(`Rifiutato: ${explainError(err)}`));
       } finally {
         decryptActionBtn.disabled = false;
-        decryptActionBtn.innerHTML = '<span class="btn-icon">🔓</span><span>Decifra Busta (.kg2 / .nxs2)</span>';
+        setButton(decryptActionBtn, '🔓', 'Decifra Busta (NXS3)', false);
       }
     });
 
@@ -1261,25 +1112,24 @@
     tamperTestBtn.addEventListener('click', () => {
       audio.playClick(300, 0.05);
       const currentB64 = vaultEnvelopeOutput.value.trim();
-      if (!currentB64 || currentB64.startsWith('⟦') || currentB64.startsWith('[')) {
-        vaultStatusMessage.textContent = 'Cifra prima un messaggio per poter testare la manomissione del pacchetto.';
-        vaultStatusMessage.className = 'envelope-status text-amber';
+      if (!NXS3 || !currentB64 || currentB64.startsWith('⟦') || currentB64.startsWith('[')) {
+        setStatus('text-amber', document.createTextNode('Cifra prima un messaggio per poter testare la manomissione del pacchetto.'));
         return;
       }
 
       try {
-        const bytes = base64UrlToBytes(currentB64);
-        // Altera un singolo bit a metà del payload
+        const bytes = NXS3.fromB64url(currentB64.replace(/\s+/g, ''));
+        // Altera un singolo bit a metà della busta
         const targetByte = Math.floor(bytes.length / 2);
         bytes[targetByte] ^= 0x01; // flip 1 bit
 
-        const tamperedB64 = bytesToBase64Url(bytes);
-        vaultEnvelopeOutput.value = tamperedB64;
-        vaultStatusMessage.innerHTML = `⚠️ <strong>Bit ${targetByte} manomesso!</strong> Clicca ora "Decifra Busta": l'autenticazione AEAD rifiuterà il pacchetto.`;
-        vaultStatusMessage.className = 'envelope-status text-rose';
+        vaultEnvelopeOutput.value = NXS3.toB64url(bytes);
+        const strong = document.createElement('strong');
+        strong.textContent = `Bit manomesso nel byte ${targetByte}!`;
+        setStatus('text-rose', strong, document.createTextNode(' Clicca ora "Decifra Busta": la firma o il tag Poly1305 rifiuteranno il pacchetto.'));
         audio.playClick(200, 0.1, 'sawtooth');
       } catch (e) {
-        vaultStatusMessage.textContent = 'Errore durante la manipolazione del pacchetto.';
+        setStatus('text-rose', document.createTextNode('Errore durante la manipolazione del pacchetto.'));
       }
     });
 
@@ -1301,7 +1151,7 @@
       inspTotalSize.textContent = `${encResult.envelopeBytes.length} Byte`;
       inspPayloadSize.textContent = `${encResult.payloadLength} Byte`;
       inspPaddingSize.textContent = `${encResult.paddingLength} Byte`;
-      inspTagStatus.textContent = encResult.isSigned ? 'AUTENTICATO + FIRMATO (Ed25519)' : 'AUTENTICATO (AEAD)';
+      inspTagStatus.textContent = encResult.isSigned ? 'CIFRATO (AEAD) + FIRMATO (Ed25519)' : 'CIFRATO (AEAD), NON FIRMATO';
       inspTagStatus.className = 's-val text-emerald';
     }
 
@@ -1336,7 +1186,6 @@
         currentDirection = 'ITA_TO_NEXA';
         updateTransliteration();
         vaultPaddingSelect.value = "8192";
-        if (vaultFormatSelect) vaultFormatSelect.value = "nxs2";
         if (vaultKdfProfileSelect) vaultKdfProfileSelect.value = "desktop";
         switchTab('vault');
         setTimeout(() => encryptActionBtn.click(), 250);
@@ -1350,7 +1199,6 @@
         currentDirection = 'ITA_TO_NEXA';
         updateTransliteration();
         vaultPaddingSelect.value = "4096";
-        if (vaultFormatSelect) vaultFormatSelect.value = "nxs2";
         if (vaultSignCheck) vaultSignCheck.checked = true;
         switchTab('vault');
         setTimeout(() => encryptActionBtn.click(), 250);
@@ -1370,7 +1218,6 @@
 
     // Inizializzazione iniziale con preset dimostrativo
     loadPreset('andrea');
-    vaultPassphrase.value = 'KryptoGram2026!Key';
     vaultPassphrase.dispatchEvent(new Event('input'));
   });
 

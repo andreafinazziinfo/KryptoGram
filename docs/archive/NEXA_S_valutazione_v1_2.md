@@ -1,3 +1,5 @@
+> Documento storico: contiene affermazioni superate, vedi README e spec-nxs3.
+
 # NEXA-S — Valutazione aggiornata (v1.2)
 
 ## Voti per ambito (scala 0–10)

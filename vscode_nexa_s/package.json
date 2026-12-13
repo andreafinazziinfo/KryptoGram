@@ -1,8 +1,8 @@
 {
   "name": "nexa-s-vscode",
-  "displayName": "NEXA-S // Cryptographic & Phonetic Suite",
-  "description": "Syntax highlighting, inline encryption/decryption and phonetic transliteration for NEXA-S",
-  "version": "2.0.0",
+  "displayName": "NEXA-S // KryptoGram per VS Code",
+  "description": "Cifratura di selezioni di testo con la CLI KryptoGram (NXS3) e traslitterazione fonetica (offuscamento visivo, non cifratura)",
+  "version": "2.1.0",
   "publisher": "andrea-finazzi",
   "engines": {
     "vscode": "^1.80.0"
@@ -14,18 +14,21 @@
   ],
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:nexa-s",
-    "onCommand:nexa-s.encryptSelection",
-    "onCommand:nexa-s.decryptSelection",
-    "onCommand:nexa-s.transliterateSelection",
-    "onCommand:nexa-s.openTerminal"
+    "onLanguage:nexa-s"
   ],
   "contributes": {
     "languages": [
       {
         "id": "nexa-s",
-        "aliases": ["NEXA-S", "nexa"],
-        "extensions": [".nexa", ".nxs2"],
+        "aliases": [
+          "NEXA-S",
+          "nexa"
+        ],
+        "extensions": [
+          ".nexa",
+          ".nxs2",
+          ".nxs3"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -39,11 +42,11 @@
     "commands": [
       {
         "command": "nexa-s.transliterateSelection",
-        "title": "NEXA-S: Traslittera Selezione (Italiano ⇄ Glifi)"
+        "title": "NEXA-S: Traslittera Selezione (offuscamento visivo, NON cifratura)"
       },
       {
         "command": "nexa-s.encryptSelection",
-        "title": "NEXA-S: Cifra Selezione in Busta NXS2"
+        "title": "NEXA-S: Cifra Selezione (NXS3)"
       },
       {
         "command": "nexa-s.decryptSelection",
@@ -51,7 +54,7 @@
       },
       {
         "command": "nexa-s.openTerminal",
-        "title": "NEXA-S: Apri Web Terminal Interattivo"
+        "title": "NEXA-S: Apri Web Terminal"
       }
     ],
     "keybindings": [
@@ -67,6 +70,39 @@
         "mac": "cmd+alt+e",
         "when": "editorHasSelection"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "NEXA-S",
+      "properties": {
+        "nexaS.cliPath": {
+          "type": "string",
+          "default": "kryptogram",
+          "scope": "machine",
+          "markdownDescription": "Comando o percorso assoluto della CLI `kryptogram` (pacchetto installato con `pip install`). Non viene mai risolto nel workspace."
+        },
+        "nexaS.pythonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Opzionale. Se impostato, la CLI viene eseguita come `<pythonPath> -m kryptogram` (utile con un venv dedicato). Ha precedenza su `nexaS.cliPath`."
+        },
+        "nexaS.profile": {
+          "type": "string",
+          "enum": [
+            "desktop",
+            "mobile"
+          ],
+          "default": "desktop",
+          "scope": "machine",
+          "markdownDescription": "Profilo Argon2id: `desktop` = 256 MiB, `mobile` = 64 MiB."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In un workspace non attendibile la CLI e' comunque quella configurata a livello utente; le impostazioni nexaS.cliPath e nexaS.pythonPath non possono essere sovrascritte dal workspace."
+    }
   }
 }
