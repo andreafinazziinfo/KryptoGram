@@ -6,9 +6,9 @@ Ordine di caricamento in `index.html`: `libsodium-sumo.js`, `libsodium-wrappers.
 
 | File | Pacchetto npm | Versione | Licenza | SHA-256 |
 | --- | --- | --- | --- | --- |
-| `libsodium-sumo.js` | `libsodium-sumo` (dist/modules-sumo/libsodium-sumo.js) | 0.7.16 | ISC (`LICENSE.libsodium-sumo`) | `8af4b73a41e3712d888070d6f86b753a5d07416bd70e4296673c2cc4129f8c3a` |
-| `libsodium-wrappers.js` | `libsodium-wrappers-sumo` (dist/modules-sumo/libsodium-wrappers.js) | 0.7.15 | ISC (`LICENSE.libsodium-wrappers-sumo`) | `b7105ad0513c847eb19aa3b38dde1a2034cfbe689986195d5669dcabe24c8723` |
-| `hashwasm-argon2.umd.min.js` | `hash-wasm` (dist/argon2.umd.min.js) | 4.12.0 | MIT (`LICENSE.hash-wasm`) | `dcec617a2e1b700fa132d1583a186cb70611113395e869f2dd6cc82b415d3094` |
+| `libsodium-sumo.js` | `libsodium-sumo` (dist/modules-sumo/libsodium-sumo.js) | 0.8.4 | ISC (`LICENSE.libsodium-sumo`) | `a3d0b7eb2c24ba6b5401d88717e65bc6a92786d211bc8b91ed746d24226180f3` |
+| `libsodium-wrappers.js` | `libsodium-wrappers-sumo` (dist/modules-sumo/libsodium-wrappers.js) | 0.8.4 | ISC (`LICENSE.libsodium-wrappers-sumo`) | `4e2c5442899321d7d9aea69bef71a3c24a6eab5911b74a5c1ad8bc8c733b0a15` |
+| `hashwasm-argon2.umd.min.js` | `hash-wasm` (dist/argon2.umd.min.js) | 4.13.0 | MIT (`LICENSE.hash-wasm`) | `acfe11b015852f593aaddc51116f71dc7850e4551e6b34d42c1f88cf39635f03` |
 | `noble-pq.min.js` | bundle IIFE (global `NoblePQ`) di `@noble/post-quantum` (`ml_dsa87.verify`, `@noble/hashes` `sha3_256`), costruito con esbuild da `scripts/build-vendor.mjs` | post-quantum 0.7.1, hashes 2.4.0, curves 2.4.0 (solo `utils`/`modular`), esbuild 0.28.2 | MIT, Paul Miller (`LICENSE.noble-post-quantum`; stessa licenza per hashes e curves) | `b4987ff540d5306b0c9d9e0d9980980655d0c785d2950d27bb03963a849bdcf9` |
 
 Note:
