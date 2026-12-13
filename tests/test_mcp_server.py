@@ -135,8 +135,11 @@ def test_krgid_quotes_devices_rejected(env: dict[str, Any]) -> None:
     (root / "io.krgid").write_bytes(b"KRG4....")
     (root / "quote-recupero.txt").write_text("ms1testxxxxxx")
     (root / "altro.txt").write_text("MS1QUOTA")
-    os.mkfifo(root / "pipe")
-    for name in ("io.krgid", "IO.KRGID", "quote-recupero.txt", "altro.txt", "pipe", "."):
+    names = ["io.krgid", "IO.KRGID", "quote-recupero.txt", "altro.txt", "."]
+    if hasattr(os, "mkfifo"):  # le FIFO esistono solo su POSIX
+        os.mkfifo(root / "pipe")
+        names.append("pipe")
+    for name in names:
         with pytest.raises(ms.McpError):
             env["policy"].encrypt_file(name)
     with pytest.raises(ms.McpError):
@@ -252,7 +255,8 @@ def test_config_invalid(env: dict[str, Any], keys: Any) -> None:
 def test_config_toml_and_main_exit_codes(env: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
     tmp = env["tmp"]
     toml = tmp / "c.toml"
-    toml.write_text(f'recipient = "main.krgpub"\nallowed_roots = ["{env["root"]}"]\n')
+    # Stringhe letterali TOML ('...'): i percorsi Windows con "\\" restano validi.
+    toml.write_text(f"recipient = 'main.krgpub'\nallowed_roots = ['{env['root']}']\n")
     if ms.tomllib is not None:
         assert ms.load_config(toml).recovery is None
     assert ms.main(["--config", str(tmp / "no.json")]) == 2

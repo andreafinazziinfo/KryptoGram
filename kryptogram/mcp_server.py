@@ -208,7 +208,10 @@ class BlindPolicy:
         """Apre in sola lettura un file regolare ammesso. Restituisce (percorso reale, fd, dimensione)."""
         real = self._resolve(raw)
         try:
-            fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0)
+            # O_NOFOLLOW/O_NONBLOCK esistono solo su POSIX; su Windows resta il controllo su realpath e fstat.
+            flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(real, flags)
         except OSError:
             raise McpError("file non trovato o non leggibile") from None
         try:
@@ -217,7 +220,8 @@ class BlindPolicy:
                 raise McpError(_DENIED)
             if st.st_size > self.config.max_bytes:
                 raise McpError(f"file troppo grande (limite {self.config.max_bytes // (1024 * 1024)} MiB)")
-            head = os.pread(fd, 4, 0)
+            head = os.read(fd, 4)  # os.pread non esiste su Windows
+            os.lseek(fd, 0, os.SEEK_SET)
             if head[:3] in _SECRET_PREFIXES:
                 raise McpError("file non ammesso: sembra una quota di recupero")
         except BaseException:
