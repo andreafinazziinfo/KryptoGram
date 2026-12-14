@@ -8,22 +8,22 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 - PR #1–#10 unite in `main`: audit, NXS3, YubiKey, rinomina, Web Terminal, release, KRG4, recupero, Web Terminal KRG4 e
   Fase C (destinatari a chiave pubblica ML-KEM-1024 + P-384, AI cieca).
 - PR #18: server MCP per Proxmox, solo cifratura e verifica. Unita in `main`.
-- PR di Dependabot #11–#17 da gestire (unire con CI verde o chiudere).
-- PR #19 (`feature/deps-web`): aggiorna libsodium, hash-wasm e jsdom e le copie vendorizzate in `web/vendor/`.
-- Ramo `feature/docs-refresh`: manuale d'uso ([docs/MANUALE.md](./docs/MANUALE.md)) e documentazione allineata al codice.
+- PR #19: libsodium 0.8.4, hash-wasm 4.13.0, jsdom 31 e copie vendorizzate in `web/vendor/`. Unita in `main`.
+- PR #20: manuale d'uso ([docs/MANUALE.md](./docs/MANUALE.md)) e documentazione allineata al codice. Unita in `main`.
+- PR di Dependabot #11, #12, #13, #16, #17: sostituite da un'unica PR (Actions v7, pip-audit, jsdom 31.1.0).
 
 Il piano del miglioramento in cloud è completato. Resta quasi tutto lato locale (prove su PC, telefono, YubiKey e
 Proxmox), più le voci qui sotto.
 
 ## Cosa resta (cloud)
 
-1. Unire la PR della documentazione (`feature/docs-refresh`) dopo la CI verde.
-2. Unire la PR #19 e le PR di Dependabot #11, #12, #13, #16 (CI verde); poi chiudere le #14, #15, #17, sostituite dalla #19.
-3. Facoltativo: `cli.py` può usare `tools.migrate_to_v4_stream` per scrivere direttamente sul file di destinazione.
-4. Facoltativo: la CLI potrebbe verificare la firma di una busta per destinatari prima di sbloccare l'identità
+1. Unire la PR che aggiorna Actions v7, pip-audit e jsdom 31.1.0 (sostituisce le PR di Dependabot #11, #12, #13,
+   #16, #17, che Dependabot chiude da solo).
+2. Facoltativo: `cli.py` può usare `tools.migrate_to_v4_stream` per scrivere direttamente sul file di destinazione.
+3. Facoltativo: la CLI potrebbe verificare la firma di una busta per destinatari prima di sbloccare l'identità
    (richiede una prima passata sul file).
-5. Quando esce lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva prevista dal piano.
-6. Revisione esterna indipendente prima di rendere KRG4 il formato predefinito (vedi `LOCAL_TODO.md`, sezione 10).
+4. Quando esce lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva prevista dal piano.
+5. Revisione esterna indipendente prima di rendere KRG4 il formato predefinito (vedi `LOCAL_TODO.md`, sezione 10).
 
 ## Regole da rispettare (non negoziabili)
 

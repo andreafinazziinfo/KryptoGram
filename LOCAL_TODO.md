@@ -9,7 +9,7 @@ Spunta una voce solo quando ottieni il risultato atteso. Se qualcosa non va, ann
 
 ## Ordine consigliato
 
-1. Impostazioni GitHub: protezione di `main` e revisione dei PR di Dependabot (sezione 1).
+1. Impostazioni GitHub: protezione di `main` e sicurezza del repository (sezione 1).
 2. Installa sul PC e fai un backup dei file cifrati; lancia `kryptogram scan` (sezione 2).
 3. Imposta il PIN della YubiKey e registrala (sezione 3).
 4. Migra i file vecchi, crea identità e quote di recupero e prova gli strumenti quotidiani (sezioni 2, 4 e 6).
@@ -23,8 +23,8 @@ Le PR #1–#10 e la #18 (server MCP) sono già **unite in `main`**.
 
 - [ ] Settings → Branches: **protezione di `main`** (PR obbligatoria, controlli obbligatori: lint, type-check, security,
   test-matrix, web, interop).
-- [ ] Rivedi le **PR di Dependabot** #11, #12, #13, #16 (Actions e pip-audit) e la **PR #19** (libsodium 0.8.4,
-  hash-wasm, jsdom e copie vendorizzate; sostituisce le #14, #15, #17, da chiudere dopo): unisci solo con CI verde; per le copie in `web/vendor/` controlla `web/vendor/README.md`.
+- [ ] Per i futuri PR di Dependabot: unisci solo con CI verde; se toccano `web/` controlla che le copie in
+  `web/vendor/` siano aggiornate insieme (vedi `web/vendor/README.md`), altrimenti fai aggiornare tutto in una PR unica.
 - [ ] Settings → Code security: **Private vulnerability reporting**, **Dependabot alerts** e **security updates**.
 - [ ] Settings → Actions → General: permessi del workflow in **sola lettura**.
 - [ ] Facoltativo: un job macOS a volte viene annullato perché GitHub non assegna una macchina in tempo (non è un
