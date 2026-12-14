@@ -284,8 +284,7 @@ kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-f
 ```
 
 `--identity` si ripete per più identità; `-v` indica con quale slot si è aperta la busta. Gli errori sono uniformi: non
-rivelano quale destinatario ha fallito. Nota: nella CLI la firma di una busta con destinatari è verificata dopo lo sblocco
-dell'identità.
+rivelano quale destinatario ha fallito.
 
 ## 7. Server MCP su Proxmox
 
