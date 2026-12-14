@@ -4,6 +4,10 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Dipendenze (batch Dependabot #11, #12, #13, #16, #17)
+- GitHub Actions: `actions/checkout` v4 -> v7, `actions/setup-python` v5 -> v7, `actions/setup-node` v4 -> v7 in `ci.yml` e `release.yml` (solo versioni; permessi e logica invariati).
+- `pip-audit>=2.10.1` in `requirements-dev.txt`; `jsdom` 31.0.1 -> 31.1.0 (versione esatta) in `web/`.
+
 ### Server MCP «AI cieca»
 - `kryptogram/mcp_server.py` (extra `mcp`, comando `kryptogram-mcp`): server MCP su stdio per il mini PC Proxmox con
   soli strumenti `encrypt_file`, `list_files`, `scan`, `verify_file`, `public_identity`; nessuna decifratura.
