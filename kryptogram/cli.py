@@ -708,10 +708,15 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
             src = in_path.open("rb")
         try:
             info = _peek_header(src)
+            # firma e policy (--verify-key/--require-signature) PRIMA di chiedere qualsiasi segreto, sbloccare
+            # un'identita' o derivare dal recupero: prima passata in streaming sullo stesso descrittore
+            verified = kryptogram_v4.verify_envelope_signature(src, expected_signer=expected,
+                                                               require_signature=args.require_signature)
             passphrase, identities, labels = _collect_decrypt_secrets(args, info)
             try:
                 alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
-                return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key, identities, labels)
+                return _run_decrypt_v4(args, src, out_path, expected, passphrase, alphabet_key, identities, labels,
+                                       verified)
             finally:
                 for secret_key in identities:  # le chiavi segrete non restano in memoria oltre l'uso (best effort)
                     secret_key.wipe()
@@ -731,6 +736,7 @@ def _run_decrypt_v4(
     alphabet_key: str | None,
     identities: list[kem.RecipientSecretKey] | None = None,
     labels: list[str] | None = None,
+    verified: kryptogram_v4.VerifiedSignature | None = None,
 ) -> int:
     src.seek(0)
     provider: PrfProvider | None = None
@@ -786,7 +792,7 @@ def _run_decrypt_v4(
     result, final = kryptogram_v4.decrypt_file(
         src, target, passphrase, overwrite=args.force, partial_dir=partial_dir, finalize=finalize,
         expected_signer=expected, require_signature=args.require_signature, prf_provider=provider,
-        identities=identities or ())
+        identities=identities or (), verified=verified)
     info = "formato KRG4 (anteprima)"
     if result.signed and result.signer_pk is not None:
         fingerprint = pq.CompositePublicKey.from_bytes(result.signer_pk).fingerprint().hex()

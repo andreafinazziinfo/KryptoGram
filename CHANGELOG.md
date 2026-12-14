@@ -11,6 +11,14 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   esclusiva, rinomina atomica, nessun file a errore) invece di essere costruita in memoria. `migrate_to_v4` invariata.
 - `v4.atomic_write` apre il parziale in lettura/scrittura (`w+b`) per consentire la verifica per rilettura.
 
+### Verifica della firma prima dello sblocco (CLI)
+- `decrypt` di buste KRG4 firmate verifica firma ibrida e policy (`--verify-key`/`--require-signature`) **prima** di
+  chiedere passphrase o quote e di sbloccare l'identita' (`--identity`/`--recovery`): con firma non valida o policy non
+  rispettata errore uniforme, nessuna richiesta di segreti, nessun file in uscita. Prima passata in streaming
+  (`v4.verify_envelope_signature`), poi la decifratura sullo stesso descrittore ricontrolla intestazione, firma e hash:
+  se il file cambia tra le due passate fallisce. Formato e specifica invariati; `view`/`open` non cambiano (non
+  usano identita').
+
 ### Dipendenze (batch Dependabot #11, #12, #13, #16, #17)
 - GitHub Actions: `actions/checkout` v4 -> v7, `actions/setup-python` v5 -> v7, `actions/setup-node` v4 -> v7 in `ci.yml` e `release.yml` (solo versioni; permessi e logica invariati).
 - `pip-audit>=2.10.1` in `requirements-dev.txt`; `jsdom` 31.0.1 -> 31.1.0 (versione esatta) in `web/`.

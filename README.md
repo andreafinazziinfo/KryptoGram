@@ -294,7 +294,6 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 - Nessuna *forward secrecy*: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
 - Protezione post-quantum asimmetrica solo nella modalità a destinatari di KRG4 (ML-KEM-1024 + P-384, anteprima) e nelle firme ibride ML-DSA-87 + ECDSA P-384; NXS3 usa solo firme Ed25519, che un computer quantistico potrebbe falsificare.
 - Python non può azzerare la memoria in modo affidabile: segreti possono restare in RAM/swap. `MemoryLock` e l'azzeramento delle chiavi dopo l'uso sono best effort.
-- Nella CLI, per le buste con destinatari la firma è verificata dopo lo sblocco dell'identità (non prima, come per le buste a passphrase).
 - La Web Terminal non è ancora stata provata in browser reali (solo test automatici con jsdom).
 - Un dispositivo compromesso (malware, keylogger) annulla ogni protezione.
 

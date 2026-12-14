@@ -58,8 +58,6 @@ Cosa si assume e cosa si vuole impedire:
 - Azzeramento della memoria **best effort**: Python non puo' azzerare la memoria in modo affidabile (stringhe/bytes
   immutabili, copie del GC); le chiavi segrete di identita' sono `bytearray` azzerate dopo l'uso, ma segreti possono
   restare in RAM, swap o crash dump. `MemoryLock` e' best effort.
-- Nella CLI, per le buste KRG4 **con destinatari** la firma ibrida e' verificata **dopo** lo sblocco dell'identita'
-  (serve una prima passata sul file per farlo prima); per le buste a passphrase la firma e' verificata prima della KDF.
 - La **Web Terminal non e' stata provata in browser reali** (solo test automatici con jsdom e interoperabilita' con i
   vettori Python): le prove su Chrome/Edge/Firefox, su telefono e con YubiKey reale sono in `LOCAL_TODO.md`. Apre e
   verifica KRG4 ma non cifra in KRG4, non firma mai e non apre le buste per destinatari.

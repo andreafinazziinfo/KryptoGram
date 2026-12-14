@@ -83,6 +83,7 @@ __all__ = [
     "SUITE_KRG4_1",
     "V4Info",
     "V4Result",
+    "VerifiedSignature",
     "FLAG_RECIPIENTS",
     "FLAG_PSK",
     "padme",
@@ -90,6 +91,7 @@ __all__ = [
     "inspect_header",
     "encrypt_stream",
     "decrypt_stream",
+    "verify_envelope_signature",
     "encrypt_file",
     "decrypt_file",
     "atomic_write",
@@ -942,6 +944,66 @@ def _hash_cipher_region(src: BinaryIO, info: V4Info, layout: _Layout) -> bytes:
     return h.digest()
 
 
+@dataclass(frozen=True)
+class VerifiedSignature:
+    """Esito della verifica anticipata della firma (prima passata sul file, prima di qualsiasi segreto o KDF).
+
+    Fissa cio' che e' stato verificato: la decifratura (seconda passata) deve ritrovare lo stesso file.
+    """
+
+    file_size: int
+    prefix: bytes
+    signature: bytes
+    stream_hash: bytes
+    signer_pk: bytes
+
+
+def _verify_signed_envelope(
+    src: BinaryIO, info: V4Info, ss_header: bytes, layout: _Layout, file_size: int
+) -> VerifiedSignature:
+    """Prima passata: legge la firma, calcola SHA-512 della regione cifrata in streaming e verifica la firma ibrida."""
+    assert info.signer_pk is not None  # noqa: S101  (chiamata solo per le buste firmate)
+    prefix = info.header + info.ext + ss_header
+    src.seek(file_size - SIGNATURE_LEN)
+    signature = _read_exact(src, SIGNATURE_LEN, "firma")
+    stream_hash = _hash_cipher_region(src, info, layout)
+    try:
+        pq.verify(pq.CompositePublicKey.from_bytes(info.signer_pk), prefix, stream_hash, signature)
+    except pq.InvalidHybridSignatureError as exc:
+        raise SignatureError("Firma ibrida ML-DSA-87 + ECDSA P-384 non valida") from exc
+    return VerifiedSignature(file_size, prefix, signature, stream_hash, info.signer_pk)
+
+
+def verify_envelope_signature(
+    src: BinaryIO,
+    *,
+    expected_signer: pq.CompositePublicKey | bytes | None = None,
+    require_signature: bool = False,
+) -> VerifiedSignature | None:
+    """Verifica firma e policy del firmatario di una busta KRG4 **senza alcun segreto** (nessuna KDF).
+
+    Ordine come in :func:`decrypt_stream`: struttura e limiti, firma (hash in streaming dal file ``src``,
+    ricercabile), poi policy (``expected_signer``/``require_signature``). Restituisce ``None`` per una busta non firmata
+    (che soddisfa la policy) oppure il :class:`VerifiedSignature` da passare a ``decrypt_stream(verified=...)``,
+    che salta la prima passata ma ricontrolla file, intestazione e hash durante la decifratura.
+    """
+    _require_secretstream()
+    file_size = _file_size(src)
+    fixed = _read_exact(src, FIXED_HEADER_LEN, "intestazione")
+    ext_len = _parse_fixed_header(fixed)[4]
+    if FIXED_HEADER_LEN + ext_len + SS_HEADER_LEN > file_size:
+        raise EnvelopeError("Busta KRG4 troppo corta")
+    info = inspect_header(fixed + _read_exact(src, ext_len, "estensioni"))
+    ss_header = _read_exact(src, SS_HEADER_LEN, "header dello stream")
+    layout = stream_layout(info, file_size)
+    verified: VerifiedSignature | None = None
+    if info.signed and info.signer_pk is not None:
+        verified = _verify_signed_envelope(src, info, ss_header, layout, file_size)
+    _enforce_signer_policy(info.signed, info.signer_pk, _expected_pk_bytes(expected_signer), require_signature)
+    src.seek(0)
+    return verified
+
+
 class _PlainParser:
     """Interpreta il flusso in chiaro ``u32 meta_len || meta || dati || padding`` blocco per blocco."""
 
@@ -1020,6 +1082,7 @@ def decrypt_stream(
     prf_provider: PrfProvider | None = None,
     on_meta: Callable[[dict[str, Any]], None] | None = None,
     identities: Sequence[kem.RecipientSecretKey] = (),
+    verified: VerifiedSignature | None = None,
 ) -> V4Result:
     """Decifra una busta KRG4 da ``src`` (percorso o file ricercabile) scrivendo i dati su ``dst``.
 
@@ -1031,8 +1094,15 @@ def decrypt_stream(
     derivata dal segreto di recupero) si provano per prime su tutti gli slot; poi la ``passphrase`` (PASS_SLOT) e la
     YubiKey. Con il flag PSK servono identita' **e** passphrase. Se nessuna apre la busta: errore di autenticazione
     generico (identico per ogni causa).
+
+    ``verified``: esito di :func:`verify_envelope_signature` sullo stesso file. La prima passata (hash + firma) non
+    si ripete, ma intestazione, dimensione e firma devono coincidere con quelli verificati e l'hash calcolato durante
+    la decifratura deve essere identico a quello verificato; altrimenti errore (il file e' cambiato).
     """
     if isinstance(src, (str, os.PathLike)):
+        if verified is not None:
+            raise ValueError("verified richiede un file gia' aperto: la verifica anticipata e la decifratura "
+                             "devono usare lo stesso descrittore")
         with open(src, "rb") as fh:
             return decrypt_stream(fh, dst, passphrase, expected_signer=expected_signer,
                                   require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta,
@@ -1056,16 +1126,17 @@ def decrypt_stream(
     layout = stream_layout(info, file_size)
     prefix = info.header + info.ext + ss_header
 
-    signature: bytes | None = None
     stream_hash: bytes | None = None
-    if info.signed and info.signer_pk is not None:  # firma PRIMA della KDF (prima passata sul file)
+    if verified is not None:  # prima passata gia' fatta: stesso file, stessa intestazione, stessa firma
+        if (not info.signed or info.signer_pk != verified.signer_pk or file_size != verified.file_size
+                or prefix != verified.prefix):
+            raise EnvelopeError("Il file e' cambiato durante la lettura")
         src.seek(file_size - SIGNATURE_LEN)
-        signature = _read_exact(src, SIGNATURE_LEN, "firma")
-        stream_hash = _hash_cipher_region(src, info, layout)
-        try:
-            pq.verify(pq.CompositePublicKey.from_bytes(info.signer_pk), prefix, stream_hash, signature)
-        except pq.InvalidHybridSignatureError as exc:
-            raise SignatureError("Firma ibrida ML-DSA-87 + ECDSA P-384 non valida") from exc
+        if not hmac.compare_digest(_read_exact(src, SIGNATURE_LEN, "firma"), verified.signature):
+            raise EnvelopeError("Il file e' cambiato durante la lettura")
+        stream_hash = verified.stream_hash
+    elif info.signed and info.signer_pk is not None:  # firma PRIMA della KDF (prima passata sul file)
+        stream_hash = _verify_signed_envelope(src, info, ss_header, layout, file_size).stream_hash
     _enforce_signer_policy(info.signed, info.signer_pk, _expected_pk_bytes(expected_signer), require_signature)
     opened: _Opened
     if info.flags & FLAG_RECIPIENTS:
@@ -1214,6 +1285,7 @@ def decrypt_file(
     require_signature: bool = False,
     prf_provider: PrfProvider | None = None,
     identities: Sequence[kem.RecipientSecretKey] = (),
+    verified: VerifiedSignature | None = None,
 ) -> tuple[V4Result, Path]:
     """Decifra in ``<dst>.partial`` (0600) e rinomina in modo atomico solo dopo ``FINAL`` verificato.
 
@@ -1242,7 +1314,7 @@ def decrypt_file(
         with out:
             result = decrypt_stream(src, out, passphrase, expected_signer=expected_signer,
                                     require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta,
-                                    identities=identities)
+                                    identities=identities, verified=verified)
             out.flush()
             with contextlib.suppress(OSError):
                 os.fsync(out.fileno())
