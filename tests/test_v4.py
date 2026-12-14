@@ -739,7 +739,9 @@ def test_expected_signer_mismatch_and_require_signature(
     env = pack(b"x" * 100, signing_key=sk)
     assert isinstance(rejects(env, expected_signer=other_pk), SignatureError)
     assert isinstance(rejects(env, expected_signer=other_pk.to_bytes()), SignatureError)
-    assert isinstance(rejects(env, expected_signer=pk.to_bytes()[:-1] + b"\x00"), SignatureError)
+    raw = pk.to_bytes()
+    # Si inverte un bit dell'ultimo byte: sostituirlo con 0x00 lasciava la chiave identica quando era gia' 0x00 (1/256).
+    assert isinstance(rejects(env, expected_signer=raw[:-1] + bytes([raw[-1] ^ 0x01])), SignatureError)
     plain = pack(b"x")
     assert isinstance(rejects(plain, SignatureError, require_signature=True), SignatureError)
     assert isinstance(rejects(plain, SignatureError, expected_signer=pk), SignatureError)
