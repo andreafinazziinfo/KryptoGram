@@ -1140,11 +1140,11 @@ def _open_partial(path: Path) -> tuple[BinaryIO, Path]:
     with contextlib.suppress(FileNotFoundError):
         if os.path.islink(partial) or partial.exists():
             partial.unlink()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(partial, flags, 0o600)
     with contextlib.suppress(OSError):
         os.chmod(partial, 0o600)
-    return os.fdopen(fd, "wb"), partial
+    return os.fdopen(fd, "w+b"), partial
 
 
 def _commit(partial: Path, final: Path, overwrite: bool) -> None:

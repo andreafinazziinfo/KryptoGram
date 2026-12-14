@@ -4,6 +4,13 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Migrazione a KRG4: chiaro solo in RAM
+- `tools.migrate_to_v4_stream`: il chiaro intermedio resta in un `bytearray` in memoria (azzerato a fine lavoro, anche
+  in caso di errore); eliminato lo spool su disco (cartella temporanea + file 0600). La verifica finale resta.
+- `kryptogram migrate --to v4`: la busta KRG4 viene scritta direttamente con `v4.atomic_write` (`.partial` 0600 in
+  esclusiva, rinomina atomica, nessun file a errore) invece di essere costruita in memoria. `migrate_to_v4` invariata.
+- `v4.atomic_write` apre il parziale in lettura/scrittura (`w+b`) per consentire la verifica per rilettura.
+
 ### Dipendenze (batch Dependabot #11, #12, #13, #16, #17)
 - GitHub Actions: `actions/checkout` v4 -> v7, `actions/setup-python` v5 -> v7, `actions/setup-node` v4 -> v7 in `ci.yml` e `release.yml` (solo versioni; permessi e logica invariati).
 - `pip-audit>=2.10.1` in `requirements-dev.txt`; `jsdom` 31.0.1 -> 31.1.0 (versione esatta) in `web/`.

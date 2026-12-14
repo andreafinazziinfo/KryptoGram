@@ -16,6 +16,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -912,38 +913,124 @@ def test_migrate_to_v4_byte_verification_fails_loudly(fast_legacy: None, monkeyp
         kt.migrate_to_v4(make_nxs2(b"x", PW), PW, kdf_params=FAST)
 
 
-def test_migrate_to_v4_spool_is_private_and_removed(
-    fast_legacy: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def _forbid_temp_files(monkeypatch: pytest.MonkeyPatch) -> None:
     import tempfile as _tf
 
+    def nope(*a: Any, **k: Any) -> Any:
+        raise AssertionError("la migrazione non deve creare file temporanei")
+
+    for name in ("mkdtemp", "mkstemp", "NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile",
+                 "TemporaryDirectory"):
+        monkeypatch.setattr(_tf, name, nope)
+
+
+def test_migrate_to_v4_creates_no_temp_files_and_wipes_plaintext(
+    fast_legacy: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from kryptogram import v4 as kv4
 
-    seen: list[tuple[str, int, int]] = []
+    _forbid_temp_files(monkeypatch)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     real = kv4.encrypt_stream
+    bufs: list[bytearray] = []
+    during: list[bytes] = []
 
     def spy(src: Any, size: int, dst: Any, passphrase: str, **kw: Any) -> int:
-        path = src.name
-        seen.append((path, os.stat(path).st_mode & 0o777, os.stat(os.path.dirname(path)).st_mode & 0o777))
-        assert src.read(3) == b"abc"
-        src.seek(0)
+        bufs.append(src._view.obj)  # il chiaro e' un bytearray in RAM
+        during.append(bytes(src._view.obj))
         return real(src, size, dst, passphrase, **kw)
 
     monkeypatch.setattr(kv4, "encrypt_stream", spy)
-    monkeypatch.setattr(_tf, "tempdir", str(tmp_path))
-    kt.migrate_to_v4(make_nxs2(b"abc segreto", PW), PW, kdf_params=FAST)
-    assert len(seen) == 1 and not os.path.exists(os.path.dirname(seen[0][0]))
-    if os.name == "posix":
-        assert seen[0][1] == 0o600 and seen[0][2] == 0o700
+    new = kt.migrate_to_v4(make_nxs2(b"abc segreto", PW), PW, kdf_params=FAST)
+    assert kv4.unpack_krg4(new, PW).payload == b"abc segreto"
+    assert isinstance(bufs[0], bytearray) and during[0] == b"abc segreto"
+    assert bytes(bufs[0]) == bytes(len(during[0]))  # azzerato a fine lavoro
     assert list(tmp_path.iterdir()) == []
 
-    def boom(*a: Any, **k: Any) -> int:
+    def boom(src: Any, *a: Any, **k: Any) -> int:
+        bufs.append(src._view.obj)
         raise RuntimeError("guasto")
 
     monkeypatch.setattr(kv4, "encrypt_stream", boom)
     with pytest.raises(RuntimeError):
         kt.migrate_to_v4(make_nxs2(b"abc", PW), PW, kdf_params=FAST)
-    assert list(tmp_path.iterdir()) == []  # spool rimosso anche su errore
+    assert bytes(bufs[-1]) == b"\x00" * 3  # azzerato anche su errore
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_migrate_to_v4_wipes_plaintext_on_verification_failure(
+    fast_legacy: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kryptogram import v4 as kv4
+
+    real_enc = kv4.encrypt_stream
+    bufs: list[bytearray] = []
+
+    def spy(src: Any, size: int, dst: Any, passphrase: str, **kw: Any) -> int:
+        bufs.append(src._view.obj)
+        return real_enc(src, size, dst, passphrase, **kw)
+
+    def lying(src: Any, dst: Any, passphrase: str, **kw: Any) -> Any:
+        dst.write(b"!")
+        return None
+
+    monkeypatch.setattr(kv4, "encrypt_stream", spy)
+    monkeypatch.setattr(kv4, "decrypt_stream", lying)
+    with pytest.raises(kt.MigrationError, match="verifica fallita"):
+        kt.migrate_to_v4(make_nxs2(b"xyz", PW), PW, kdf_params=FAST)
+    assert bytes(bufs[0]) == b"\x00\x00\x00"
+
+
+def test_cli_migrate_to_v4_writes_atomically_without_temp_files(
+    cli: _Cli, legacy_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kryptogram import v4 as kv4
+
+    _forbid_temp_files(monkeypatch)
+    opened: list[str] = []
+    real = kv4.atomic_write
+
+    def spy(path: Any, **kw: Any) -> Any:
+        opened.append(str(path))
+        return real(path, **kw)
+
+    monkeypatch.setattr(kv4, "atomic_write", spy)
+    code, out, err = cli("migrate", str(legacy_dir / "sub" / "b.bin"), "--to", "v4", "--passphrase-stdin",
+                         stdin=f"{PW}\n")
+    assert code == 0, out + err
+    target = legacy_dir / "sub" / "b.krg"
+    assert opened == [str(target)] and target.read_bytes().startswith(b"KRG4")
+    assert kv4.unpack_krg4(target.read_bytes(), PW).payload == b"contenuto B"
+    assert not list(legacy_dir.rglob("*.partial"))
+    if sys.platform != "win32":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+
+
+def test_cli_migrate_to_v4_armored_output_and_force(cli: _Cli, legacy_dir: Path) -> None:
+    from kryptogram import v4 as kv4
+
+    code, out, _ = cli("migrate", str(legacy_dir / "a.kg"), "--to", "v4", "--passphrase-stdin", stdin=f"{PW}\n")
+    target = legacy_dir / "a.krg"
+    assert code == 0 and not target.read_bytes().startswith(b"KRG4")
+    assert kv4.unpack_krg4(base64.urlsafe_b64decode(target.read_bytes() + b"=="), PW).payload == b"contenuto A"
+    code, out, _ = cli("migrate", str(legacy_dir / "a.kg"), "--to", "v4", "--passphrase-stdin", stdin=f"{PW}\n")
+    assert code == 1 and "esiste gia'" in out
+    code, out, _ = cli("migrate", str(legacy_dir / "a.kg"), "--to", "v4", "--passphrase-stdin", "--force",
+                       stdin=f"{PW}\n")
+    assert code == 0 and not list(legacy_dir.rglob("*.partial"))
+
+
+def test_cli_migrate_to_v4_failures_leave_no_files(cli: _Cli, legacy_dir: Path) -> None:
+    src = legacy_dir / "sub" / "b.bin"
+    code, out, err = cli("migrate", str(src), "--to", "v4", "--passphrase-stdin", stdin="sbagliata\n")
+    assert code == 1 and "passphrase errata" in out and "Traceback" not in err
+    tampered = legacy_dir / "sub" / "t.bin"
+    raw = bytearray(src.read_bytes())
+    raw[-5] ^= 0xFF
+    tampered.write_bytes(bytes(raw))
+    code, out, _ = cli("migrate", str(tampered), "--to", "v4", "--passphrase-stdin", stdin=f"{PW}\n")
+    assert code == 1 and "0 migrati, 1 falliti" in out
+    assert not list(legacy_dir.rglob("*.krg")) and not list(legacy_dir.rglob("*.partial"))
 
 
 def test_migrate_to_v4_stream_memory_bound_20mb(fast_legacy: None, tmp_path: Path) -> None:
@@ -967,7 +1054,7 @@ def test_migrate_to_v4_stream_memory_bound_20mb(fast_legacy: None, tmp_path: Pat
         tracemalloc.stop()
     # Il picco di migrate = quello della sola apertura legacy (+ margine): niente busta KRG4 ne' seconda copia del
     # chiaro in memoria per scrittura e verifica.
-    assert legacy_peak > size and peak < legacy_peak + 4 * 1024 * 1024, (peak, legacy_peak)
+    assert legacy_peak > size and peak < legacy_peak + size + 4 * 1024 * 1024, (peak, legacy_peak)
     sink = kt._HashSink()
     kv4.decrypt_stream(out, sink, PW)  # type: ignore[arg-type]
     assert sink.size == size and sink.digest() == hashlib.sha512(payload).digest()

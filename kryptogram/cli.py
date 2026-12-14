@@ -107,7 +107,7 @@ from .tools import (
     glyph_view,
     iter_files,
     migrate_envelope,
-    migrate_to_v4,
+    migrate_to_v4_stream,
     migrated_name,
     resolve_profile,
     save_profile,
@@ -1140,20 +1140,36 @@ def cmd_migrate(args: argparse.Namespace) -> int:
                     cached = passphrase
                 raw = path.read_bytes()
                 envelope, container = decode_text_or_raw(raw)
+                target.parent.mkdir(parents=True, exist_ok=True)
                 if to_v4:
                     src_provider = provider
                     if src_provider is None and _envelope_needs_fido2(envelope):
                         print("Questa busta richiede la YubiKey (PIN + tocco).", file=sys.stderr)
                         src_provider = provider = _get_provider()
-                    new = migrate_to_v4(envelope, passphrase, kdf_params=kdf_params, profile=profile,
-                                        min_pad=args.pad, chunk_size=chunk_size, signing_key=pq_key,
-                                        fido2=fido2_params, prf_provider=src_provider)
+                    v4_kw: dict[str, Any] = {
+                        "kdf_params": kdf_params, "profile": profile, "min_pad": args.pad, "chunk_size": chunk_size,
+                        "signing_key": pq_key, "fido2": fido2_params, "prf_provider": src_provider,
+                    }
+                    if container == "raw":
+                        # KRG4 direttamente su <target>.partial (0600), poi rinomina atomica; a errore nessun file.
+                        try:
+                            with kryptogram_v4.atomic_write(target, overwrite=args.force) as out:
+                                migrate_to_v4_stream(envelope, passphrase, out, **v4_kw)
+                        except FileExistsError as exc:
+                            raise CliError(f"'{target}' esiste gia': usare --force per sovrascrivere") from exc
+                    else:
+                        buf = io.BytesIO()  # armatura testuale: la busta cifrata va codificata prima di scriverla
+                        migrate_to_v4_stream(envelope, passphrase, buf, **v4_kw)
+                        try:
+                            with kryptogram_v4.atomic_write(target, overwrite=args.force) as out:
+                                out.write(encode_envelope_text(buf.getvalue()))
+                        except FileExistsError as exc:
+                            raise CliError(f"'{target}' esiste gia': usare --force per sovrascrivere") from exc
                 else:
                     new = migrate_envelope(envelope, passphrase, kdf_params=kdf_params, profile=profile,
                                            min_pad=args.pad, signing_key=signing_key, fido2=fido2_params,
                                            prf_provider=provider)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                _write_private(target, new if container == "raw" else encode_envelope_text(new), args.force)
+                    _write_private(target, new if container == "raw" else encode_envelope_text(new), args.force)
             except AuthenticationError:
                 print(f"ERRORE  {path}: passphrase errata o file alterato; originale intatto")
                 failed += 1
