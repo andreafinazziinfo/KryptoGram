@@ -160,7 +160,8 @@ kryptogram migrate cartella_nxs3 --to v4 --out-dir cartella_krg4 --reuse-passphr
 ```
 
 Prima di tutto un **backup** dei file originali e prova su una copia. `migrate` verifica ogni file byte per byte e non
-tocca gli originali: aprine a mano qualcuno prima di eliminare i vecchi. Opzioni: `--profile`, `--sign-key`, `--fido2`,
+tocca gli originali: aprine a mano qualcuno prima di eliminare i vecchi. Con `--to v4` il testo in chiaro resta solo in RAM (mai su disco)
+e il file KRG4 cifrato viene scritto direttamente nella destinazione, senza file a metà se qualcosa va storto. Opzioni: `--profile`, `--sign-key`, `--fido2`,
 `--force`. Le buste della vecchissima Web Terminal (AES-GCM/PBKDF2, «NXS2 web») non si migrano: vanno aperte con la
 versione precedente del programma.
 

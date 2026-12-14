@@ -10,20 +10,17 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 - PR #18: server MCP per Proxmox, solo cifratura e verifica. Unita in `main`.
 - PR #19: libsodium 0.8.4, hash-wasm 4.13.0, jsdom 31 e copie vendorizzate in `web/vendor/`. Unita in `main`.
 - PR #20: manuale d'uso ([docs/MANUALE.md](./docs/MANUALE.md)) e documentazione allineata al codice. Unita in `main`.
-- PR di Dependabot #11, #12, #13, #16, #17: sostituite da un'unica PR (Actions v7, pip-audit, jsdom 31.1.0).
+- PR #21: Actions v7, pip-audit 2.10.1, jsdom 31.1.0 (sostituisce le PR di Dependabot). Unita in `main`.
+- PR #22: firma verificata prima di chiedere passphrase, identità o quote.
+- `migrate --to v4`: il chiaro resta solo in RAM, il KRG4 cifrato va diretto sul file di destinazione.
 
 Il piano del miglioramento in cloud è completato. Resta quasi tutto lato locale (prove su PC, telefono, YubiKey e
 Proxmox), più le voci qui sotto.
 
 ## Cosa resta (cloud)
 
-1. Unire la PR che aggiorna Actions v7, pip-audit e jsdom 31.1.0 (sostituisce le PR di Dependabot #11, #12, #13,
-   #16, #17, che Dependabot chiude da solo).
-2. Facoltativo: `cli.py` può usare `tools.migrate_to_v4_stream` per scrivere direttamente sul file di destinazione.
-3. Facoltativo: la CLI potrebbe verificare la firma di una busta per destinatari prima di sbloccare l'identità
-   (richiede una prima passata sul file).
-4. Quando esce lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva prevista dal piano.
-5. Revisione esterna indipendente prima di rendere KRG4 il formato predefinito (vedi `LOCAL_TODO.md`, sezione 10).
+1. Quando esce lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva prevista dal piano.
+2. Revisione esterna indipendente prima di rendere KRG4 il formato predefinito (vedi `LOCAL_TODO.md`, sezione 10).
 
 ## Regole da rispettare (non negoziabili)
 

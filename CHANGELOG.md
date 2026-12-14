@@ -4,6 +4,13 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Migrazione a KRG4: chiaro solo in RAM
+- `tools.migrate_to_v4_stream`: il chiaro intermedio resta in un `bytearray` in memoria (azzerato a fine lavoro, anche
+  in caso di errore); eliminato lo spool su disco (cartella temporanea + file 0600). La verifica finale resta.
+- `kryptogram migrate --to v4`: la busta KRG4 viene scritta direttamente con `v4.atomic_write` (`.partial` 0600 in
+  esclusiva, rinomina atomica, nessun file a errore) invece di essere costruita in memoria. `migrate_to_v4` invariata.
+- `v4.atomic_write` apre il parziale in lettura/scrittura (`w+b`) per consentire la verifica per rilettura.
+
 ### Verifica della firma prima dello sblocco (CLI)
 - `decrypt` di buste KRG4 firmate verifica firma ibrida e policy (`--verify-key`/`--require-signature`) **prima** di
   chiedere passphrase o quote e di sbloccare l'identita' (`--identity`/`--recovery`): con firma non valida o policy non

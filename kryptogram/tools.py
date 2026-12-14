@@ -24,9 +24,7 @@ import math
 import os
 import re
 import secrets
-import shutil
 import struct
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -405,8 +403,8 @@ def migrate_to_v4_stream(
 
     ``dst`` deve essere un file ricercabile in lettura/scrittura (``w+b``) vuoto e posizionato a 0: dopo la
     scrittura viene riletto da ``decrypt_stream`` in un sink che calcola SHA-512 (nessuna copia in memoria) e
-    confrontato con l'hash del testo originale. Il chiaro intermedio passa da un file spool 0600 in una cartella
-    privata (0700) rimossa sempre alla fine.
+    confrontato con l'hash del testo originale. Il chiaro intermedio resta solo in RAM (``bytearray``
+    azzerato alla fine, anche in caso di errore): non viene mai scritto su disco.
 
     Limite residuo: NXS3/NXS2/NEXA1 sono AEAD a file intero, quindi la busta sorgente e il suo chiaro devono stare
     in memoria (RAM ~ 2x la dimensione del sorgente); l'uscita KRG4 invece e' in streaming O(``chunk_size``).
@@ -419,21 +417,19 @@ def migrate_to_v4_stream(
     old = unpack_envelope(envelope, passphrase, prf_provider=prf_provider)
     orig = old.metadata.get("orig")
     orig_text = orig if isinstance(orig, str) else None
-    size = len(old.payload)
-    expected_hash = hashlib.sha512(old.payload).digest()
-    spool_dir = tempfile.mkdtemp(prefix="kryptogram-migrate-")  # 0700
+    # Il chiaro resta solo in RAM, in un bytearray azzerabile (best effort): mai su disco.
+    plain = bytearray(old.payload)
+    del old
     try:
-        os.chmod(spool_dir, 0o700)
-        spool_path = os.path.join(spool_dir, "spool.bin")
-        fd = os.open(spool_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "wb") as spool:
-            spool.write(old.payload)
-        del old  # il chiaro non serve piu' in memoria: da qui in poi si lavora in streaming
-        with open(spool_path, "rb") as src:
+        size = len(plain)
+        expected_hash = hashlib.sha512(plain).digest()
+        with memoryview(plain) as view:
+            src = _MemoryReader(view)
             written = kryptogram_v4.encrypt_stream(
-                src, size, dst, passphrase, profile=profile, kdf_params=kdf_params, min_pad=min_pad,
+                src, size, dst, passphrase, profile=profile, kdf_params=kdf_params, min_pad=min_pad,  # type: ignore[arg-type]
                 chunk_size=chunk_size, lossless_orig_text=orig_text, fido2=fido2, signing_key=signing_key,
             )
+            src.close()
         dst.flush()
         dst.seek(0)
         sink = _HashSink()
@@ -446,7 +442,44 @@ def migrate_to_v4_stream(
         dst.seek(0, os.SEEK_END)
         return written
     finally:
-        shutil.rmtree(spool_dir, ignore_errors=True)
+        _wipe(plain)
+
+
+def _wipe(buf: bytearray) -> None:
+    """Azzera ``buf`` (best effort: copie fatte altrove dall'interprete non sono raggiungibili)."""
+    with contextlib.suppress(Exception):
+        buf[:] = bytes(len(buf))
+
+
+class _MemoryReader:
+    """Lettore sequenziale su una ``memoryview`` (nessuna copia dell'intero chiaro)."""
+
+    def __init__(self, view: memoryview) -> None:
+        self._view: memoryview | None = view
+        self._pos = 0
+
+    def read(self, n: int = -1) -> bytes:
+        view = self._view
+        if view is None:
+            raise ValueError("lettore chiuso")
+        end = len(view) if n is None or n < 0 else min(len(view), self._pos + n)
+        out = bytes(view[self._pos:end])
+        self._pos = end
+        return out
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        view = self._view
+        if view is None:
+            raise ValueError("lettore chiuso")
+        base = {os.SEEK_SET: 0, os.SEEK_CUR: self._pos, os.SEEK_END: len(view)}[whence]
+        self._pos = max(0, min(len(view), base + offset))
+        return self._pos
+
+    def tell(self) -> int:
+        return self._pos
+
+    def close(self) -> None:
+        self._view = None
 
 
 class _HashSink:
