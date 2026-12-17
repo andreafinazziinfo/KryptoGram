@@ -110,12 +110,12 @@ jobs:
           sha512sum -c SHA512SUMS
 
       - name: Provenance (wheel)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release/*.whl
 
       - name: Provenance (sdist)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: release/*.tar.gz
 
