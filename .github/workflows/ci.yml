@@ -140,7 +140,7 @@ jobs:
           node-version: "22"
       - name: Cache liboqs (build minimale SLH-DSA-SHA2-256s)
         id: oqs-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .oqs-install
           key: liboqs-${{ env.LIBOQS_VERSION }}-slhdsa-sha2-256s-${{ runner.os }}-v1
