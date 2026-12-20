@@ -4,6 +4,10 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Dipendenze
+- Web Terminal: `@noble/post-quantum` 0.7.1 -> 0.8.0 (hashes/curves 2.5.0); bundle `noble-pq.min.js` ricostruito (stesso
+  `mlDsa87Verify`/`sha3_256`, API invariata), nuovo sha256 in `web/vendor/README.md`. Vettori KRG4 e KEM ibrido invariati.
+
 ### Migrazione a KRG4: chiaro solo in RAM
 - `tools.migrate_to_v4_stream`: il chiaro intermedio resta in un `bytearray` in memoria (azzerato a fine lavoro, anche
   in caso di errore); eliminato lo spool su disco (cartella temporanea + file 0600). La verifica finale resta.
