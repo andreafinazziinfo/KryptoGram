@@ -45,10 +45,10 @@ test('caricamento browser-like (script classici in contesto senza require/module
   assert.equal(new TextDecoder().decode(d.payload), 'browser');
 });
 
-test('noble-pq.min.js: bundle riproducibile da @noble/post-quantum 0.7.1 (esbuild), solo verifica ML-DSA-87 + SHA3-256', { skip: (() => { try { require('esbuild'); require('@noble/post-quantum/ml-dsa.js'); return false; } catch (e) { return 'esbuild/@noble non installati'; } })() }, async () => {
+test('noble-pq.min.js: bundle riproducibile da @noble/post-quantum 0.8.0 (esbuild), solo verifica ML-DSA-87 + SHA3-256', { skip: (() => { try { require('esbuild'); require('@noble/post-quantum/ml-dsa.js'); return false; } catch (e) { return 'esbuild/@noble non installati'; } })() }, async () => {
   const pkg = require('../package.json');
-  assert.equal(pkg.devDependencies['@noble/post-quantum'], '0.7.1', 'versione bloccata');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', '@noble', 'post-quantum', 'package.json'), 'utf8')).version, '0.7.1');
+  assert.equal(pkg.devDependencies['@noble/post-quantum'], '0.8.0', 'versione bloccata');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'node_modules', '@noble', 'post-quantum', 'package.json'), 'utf8')).version, '0.8.0');
   const { execFileSync } = require('node:child_process');
   const file = path.join(dir, 'vendor', 'noble-pq.min.js');
   const before = fs.readFileSync(file);
@@ -60,7 +60,7 @@ test('noble-pq.min.js: bundle riproducibile da @noble/post-quantum 0.7.1 (esbuil
   assert.ok(Buffer.compare(before, after) === 0, 'il bundle non e\' riproducibile / non corrisponde ai sorgenti');
   assert.ok(after.length < 64 * 1024, 'bundle inatteso: troppo grande');
   const readme = fs.readFileSync(path.join(dir, 'vendor', 'README.md'), 'utf8');
-  assert.ok(readme.includes('0.7.1') && readme.includes(crypto.createHash('sha256').update(after).digest('hex')));
+  assert.ok(readme.includes('0.8.0') && readme.includes(crypto.createHash('sha256').update(after).digest('hex')));
   // contenuto: API minima, nessun accesso a rete/eval
   const code = after.toString('utf8');
   assert.ok(!/\beval\(|new Function|fetch\(|XMLHttpRequest|WebSocket/.test(code), 'codice sospetto nel bundle');

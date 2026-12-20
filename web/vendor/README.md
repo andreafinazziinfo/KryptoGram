@@ -9,7 +9,7 @@ Ordine di caricamento in `index.html`: `libsodium-sumo.js`, `libsodium-wrappers.
 | `libsodium-sumo.js` | `libsodium-sumo` (dist/modules-sumo/libsodium-sumo.js) | 0.8.4 | ISC (`LICENSE.libsodium-sumo`) | `a3d0b7eb2c24ba6b5401d88717e65bc6a92786d211bc8b91ed746d24226180f3` |
 | `libsodium-wrappers.js` | `libsodium-wrappers-sumo` (dist/modules-sumo/libsodium-wrappers.js) | 0.8.4 | ISC (`LICENSE.libsodium-wrappers-sumo`) | `4e2c5442899321d7d9aea69bef71a3c24a6eab5911b74a5c1ad8bc8c733b0a15` |
 | `hashwasm-argon2.umd.min.js` | `hash-wasm` (dist/argon2.umd.min.js) | 4.13.0 | MIT (`LICENSE.hash-wasm`) | `acfe11b015852f593aaddc51116f71dc7850e4551e6b34d42c1f88cf39635f03` |
-| `noble-pq.min.js` | bundle IIFE (global `NoblePQ`) di `@noble/post-quantum` (`ml_dsa87.verify`, `@noble/hashes` `sha3_256`), costruito con esbuild da `scripts/build-vendor.mjs` | post-quantum 0.7.1, hashes 2.4.0, curves 2.4.0 (solo `utils`/`modular`), esbuild 0.28.2 | MIT, Paul Miller (`LICENSE.noble-post-quantum`; stessa licenza per hashes e curves) | `b4987ff540d5306b0c9d9e0d9980980655d0c785d2950d27bb03963a849bdcf9` |
+| `noble-pq.min.js` | bundle IIFE (global `NoblePQ`) di `@noble/post-quantum` (`ml_dsa87.verify`, `@noble/hashes` `sha3_256`), costruito con esbuild da `scripts/build-vendor.mjs` | post-quantum 0.8.0, hashes 2.5.0, curves 2.5.0 (solo `utils`/`modular`), esbuild 0.28.2 | MIT, Paul Miller (`LICENSE.noble-post-quantum`; stessa licenza per hashes e curves) | `3291494a89d23cff7b839283498f06dbf898741396575235220cdedd0cf2033d` |
 
 Note:
 - `libsodium-sumo.js` contiene il WebAssembly in linea (base64): richiede `'wasm-unsafe-eval'` nella CSP, non `'unsafe-eval'`.
