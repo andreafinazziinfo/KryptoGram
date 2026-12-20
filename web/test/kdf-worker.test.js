@@ -35,7 +35,8 @@ test('handleRequest: richieste non valide o fuori limite -> ok:false (mai eccezi
   const variants = [
     { ...good, m: 8191 }, { ...good, m: 1048577 }, { ...good, t: 0 }, { ...good, t: 11 }, { ...good, p: 0 }, { ...good, p: 17 },
     { ...good, m: 8192.5 }, { ...good, m: '8192' }, { ...good, password: new Uint8Array(0) }, { ...good, password: 'testo' },
-    { ...good, salt: new Uint8Array(15) }, { ...good, salt: undefined }, { ...good, type: 'scrypt' }, null, undefined, 42,
+    { ...good, salt: new Uint8Array(15) }, { ...good, salt: new Uint8Array(17) }, { ...good, salt: new Uint8Array(31) },
+    { ...good, salt: new Uint8Array(33) }, { ...good, salt: new Uint8Array(0) }, { ...good, salt: undefined }, { ...good, type: 'scrypt' }, null, undefined, 42,
   ];
   for (const req of variants) {
     const r = await core.handleRequest(req, spy);
@@ -155,4 +156,14 @@ test('contesto Web Worker classico simulato (importScripts, nessun require/modul
   assert.deepEqual(Buffer.from(r.key), Buffer.from(await direct(kdf)));
   await ctx.onmessage({ data: { id: 10, type: 'argon2id', password: PASS, salt: SALT, m: 1, t: 1, p: 1 } });
   assert.equal(sent[2].ok, false);
+});
+
+test('handleRequest: sale da 32 byte (KRG4) accettato e identico a hash-wasm diretto; 16 byte (NXS3) invariato', async () => {
+  assert.deepEqual([...core.SALT_LENS], [16, 32]);
+  for (const n of [16, 32]) {
+    const salt = Uint8Array.from({ length: n }, (_, i) => (i * 7 + 3) & 0xff);
+    const r = await core.handleRequest({ id: n, type: 'argon2id', password: PASS, salt, m: 8192, t: 1, p: 1 }, hashwasm);
+    assert.equal(r.ok, true, 'salt ' + n + ': ' + (r.error && r.error.message));
+    assert.deepEqual(Buffer.from(r.key), Buffer.from(await direct({ m: 8192, t: 1, p: 1 }, PASS, salt)));
+  }
 });

@@ -565,3 +565,21 @@ test('RECIPIENTS: tutti i vettori della Fase C (se presenti) sono rifiutati con 
     assert.equal(kdfCalls, 0);
   } finally { noSpy(); }
 });
+
+test('vettori KRG4 con passphrase si aprono anche passando dal controllo del worker KDF (sale da 32 byte, come nel browser)', async () => {
+  const core = require('../kdf-worker.js');
+  const hw = require('hash-wasm');
+  let calls = 0;
+  KRG4.setKdfProvider(async (pw, salt, kdf) => {
+    calls += 1;
+    const r = await core.handleRequest({ id: calls, type: 'argon2id', password: Uint8Array.from(pw), salt: Uint8Array.from(salt), m: kdf.m, t: kdf.t, p: kdf.p }, hw);
+    if (!r.ok) throw new Error(r.error.message);
+    return r.key;
+  });
+  try {
+    const plain = V.cases.filter((c) => !c.fido2 && !c.signed)[0];
+    const r = await KRG4.decrypt(b64(plain.envelope_b64url), plain.passphrase, {});
+    assert.deepEqual(Buffer.from(r.data), Buffer.from(b64(plain.data_b64url)));
+    assert.ok(calls >= 1, 'il provider (worker) deve essere stato usato');
+  } finally { KRG4.setKdfProvider(null); }
+});
