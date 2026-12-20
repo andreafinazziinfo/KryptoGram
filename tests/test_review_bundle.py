@@ -39,7 +39,8 @@ bundle = _load()
 
 def _git(repo: Path, *args: str) -> str:
     env = {**os.environ, "GIT_AUTHOR_DATE": "2026-01-02T03:04:05Z", "GIT_COMMITTER_DATE": "2026-01-02T03:04:05Z"}
-    ident = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+    ident = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+             "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
     proc = subprocess.run(["git", "-C", str(repo), *ident, *args], capture_output=True, text=True, check=True,
                           env=env)
     return proc.stdout.strip()
@@ -58,6 +59,8 @@ def temp_repo(tmp_path: Path) -> Path:
     (repo / "dati.bin").write_bytes(bytes(range(256)) * 4)
     _git(repo, "init", "-q")
     _git(repo, "add", "-A")
+    # su Windows chmod non imposta il bit eseguibile: lo si registra esplicitamente nell'indice
+    _git(repo, "update-index", "--chmod=+x", "run.sh")
     _git(repo, "commit", "-q", "-m", "iniziale")
     return repo
 
