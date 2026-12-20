@@ -287,6 +287,7 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 - KRG4 e destinatari: [docs/spec-krg4.md](./docs/spec-krg4.md), [docs/spec-krg4-recipients.md](./docs/spec-krg4-recipients.md); recupero: [docs/spec-recovery.md](./docs/spec-recovery.md); armatura kg32: [docs/spec-kg32.md](./docs/spec-kg32.md).
 - Whitepaper (in parte storico, NXS2): [docs/whitepaper.md](./docs/whitepaper.md).
 - Segnalazione vulnerabilità e limiti noti: [SECURITY.md](./SECURITY.md).
+- Pacchetto per la revisione di sicurezza esterna (perimetro, primitive, modello di minaccia, domande, limiti noti): [docs/review/REVIEW.md](./docs/review/REVIEW.md).
 
 **Limiti del modello di sicurezza**
 

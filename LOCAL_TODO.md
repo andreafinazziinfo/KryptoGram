@@ -174,4 +174,20 @@ Procedura completa: `docs/RELEASE.md`.
 - [x] Firme ibride ML-DSA-87 + ECDSA P-384; Web Terminal solo in verifica; firme solo Ed25519 segnalate, mai
   rifiutate; chiave pubblica ML-KEM-1024 + P-384 (decisioni del 3 dicembre 2026).
 - [ ] Revisione crittografica **indipendente** di KRG4 e della Fase C prima di rendere KRG4 il formato predefinito e
-  prima di togliere l'etichetta «Alpha».
+  prima di togliere l'etichetta «Alpha». Il **pacchetto per il revisore è pronto** in
+  [`docs/review/`](./docs/review/REVIEW.md) (perimetro, primitive, modello di minaccia, domande, limiti noti). Restano
+  da fare, per forza da te:
+  - [ ] **Scegliere il revisore** (persona o azienda esterna, con esperienza in crittografia applicata e, se possibile,
+    in Python/JavaScript e formati AEAD/KEM ibridi); concordare per iscritto perimetro, durata, costo, riservatezza e
+    divulgazione coordinata (proposta in `docs/review/REVIEW.md`, sezione 8). Non condividere passphrase, quote o `.krgid`.
+  - [ ] **Rileggere** `docs/review/KNOWN_ISSUES.md` (soprattutto la sezione 3, ipotesi da confermare) e decidere se
+    correggere prima i punti «da correggere» (KI-4, KI-18, KI-19) per non farli scoprire a pagamento.
+  - [ ] **Generare il pacchetto** dal commit di `main` che vuoi far esaminare (ramo pulito, CI verde):
+    `python scripts/make_review_bundle.py` (oppure `--commit <hash>`); annota il nome `krg-review-<commit>.tar.gz` e lo
+    SHA-256 stampato (viene scritto anche in `dist/<nome>.sha256`; `dist/` non va committata).
+  - [ ] **Inviarlo** al revisore e comunicare l'hash dell'archivio **su un canale diverso** da quello dell'invio.
+  - [ ] **Ricevere il rapporto** (canale privato concordato o GitHub Security Advisory), aprire un lavoro dedicato per
+    ogni segnalazione (una PR per correzione, vettori di test aggiornati solo con motivazione), chiedere al revisore una
+    verifica delle correzioni.
+  - [ ] Solo dopo: decidere se rendere KRG4 il formato predefinito e togliere «anteprima»/«Alpha»; pubblicare l'esito
+    (anche i limiti) in `SECURITY.md`.
