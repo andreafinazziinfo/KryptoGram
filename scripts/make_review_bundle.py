@@ -49,7 +49,8 @@ class BundleError(Exception):
 def _git(repo: Path, *args: str, text: bool = True) -> str | bytes:
     try:
         proc = subprocess.run(  # noqa: S603 - argomenti fissi o validati da git stesso, nessuna shell
-            ["git", "-C", str(repo), *args],  # noqa: S607 - git dal PATH
+            ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-C", str(repo), *args],  # noqa: S607 - git dal PATH
+            # autocrlf/eol fissati: il contenuto del bundle non deve dipendere dalla configurazione locale di git
             capture_output=True, check=False, text=False)
     except FileNotFoundError as exc:
         raise BundleError("git non trovato nel PATH") from exc
