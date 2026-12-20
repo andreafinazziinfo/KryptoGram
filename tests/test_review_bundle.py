@@ -51,10 +51,10 @@ def temp_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     (repo / "docs" / "review").mkdir(parents=True)
     (repo / "kryptogram").mkdir()
-    (repo / "docs" / "review" / "REVIEW.md").write_text("# Revisione\n", encoding="utf-8")
-    (repo / "docs" / "review" / "QUESTIONS.md").write_text("1. domanda\n", encoding="utf-8")
-    (repo / "kryptogram" / "a.py").write_text("print('a')\n", encoding="utf-8")
-    (repo / "run.sh").write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    (repo / "docs" / "review" / "REVIEW.md").write_bytes("# Revisione\n".encode("utf-8"))
+    (repo / "docs" / "review" / "QUESTIONS.md").write_bytes("1. domanda\n".encode("utf-8"))
+    (repo / "kryptogram" / "a.py").write_bytes("print('a')\n".encode("utf-8"))
+    (repo / "run.sh").write_bytes("#!/bin/sh\necho ok\n".encode("utf-8"))
     (repo / "run.sh").chmod(0o755)
     (repo / "dati.bin").write_bytes(bytes(range(256)) * 4)
     _git(repo, "init", "-q")
@@ -132,8 +132,8 @@ def test_normalized_metadata_and_epoch(temp_repo: Path, tmp_path: Path, monkeypa
 def test_uncommitted_changes_are_not_included(temp_repo: Path, tmp_path: Path,
                                               monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
-    (temp_repo / "kryptogram" / "a.py").write_text("print('modificato')\n", encoding="utf-8")
-    (temp_repo / "nuovo.txt").write_text("non tracciato\n", encoding="utf-8")
+    (temp_repo / "kryptogram" / "a.py").write_bytes("print('modificato')\n".encode("utf-8"))
+    (temp_repo / "nuovo.txt").write_bytes("non tracciato\n".encode("utf-8"))
     archive, _, commit = bundle.make_bundle(temp_repo, "HEAD", tmp_path / "out")
     files = _read(archive)
     root = f"krg-review-{commit[:12]}"
@@ -144,7 +144,7 @@ def test_uncommitted_changes_are_not_included(temp_repo: Path, tmp_path: Path,
 def test_refuses_commit_without_review_folder(tmp_path: Path) -> None:
     repo = tmp_path / "vuoto"
     repo.mkdir()
-    (repo / "x.txt").write_text("x\n", encoding="utf-8")
+    (repo / "x.txt").write_bytes("x\n".encode("utf-8"))
     _git(repo, "init", "-q")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "x")
