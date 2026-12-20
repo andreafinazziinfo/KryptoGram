@@ -10,7 +10,7 @@
  *
  * Protocollo (postMessage):
  *   dal worker, appena pronto:  { type: 'ready' }
- *   richiesta:  { id, type: 'argon2id', password: Uint8Array, salt: Uint8Array(16), m, t, p }
+ *   richiesta:  { id, type: 'argon2id', password: Uint8Array, salt: Uint8Array(16 per NXS3, 32 per KRG4), m, t, p }
  *   risposta:   { id, ok: true, key: Uint8Array(32) }  oppure  { id, ok: false, error: { name, message } }
  * I limiti di m/t/p sono gli stessi di docs/spec-nxs3.md (difesa DoS) e sono ricontrollati qui.
  */
@@ -48,7 +48,8 @@
 
   const LIMITS = Object.freeze({ p: [1, 16], m: [8192, 1048576], t: [1, 10] });
   const KEY_LEN = 32;
-  const SALT_LEN = 16;
+  const SALT_LEN = 16; // NXS3
+  const SALT_LENS = Object.freeze([16, 32]); // NXS3 = 16 byte, KRG4 = 32 byte (docs/spec-krg4.md)
 
   function check(req) {
     if (!req || typeof req !== 'object') throw new RangeError('richiesta KDF non valida');
@@ -56,7 +57,7 @@
     if (!(req.password && typeof req.password.length === 'number' && req.password.length > 0 && req.password.BYTES_PER_ELEMENT === 1)) {
       throw new RangeError('password KDF non valida');
     }
-    if (!(req.salt && req.salt.BYTES_PER_ELEMENT === 1 && req.salt.length === SALT_LEN)) throw new RangeError('salt KDF non valido');
+    if (!(req.salt && req.salt.BYTES_PER_ELEMENT === 1 && SALT_LENS.includes(req.salt.length))) throw new RangeError('salt KDF non valido');
     for (const k of ['m', 't', 'p']) {
       const v = req[k];
       if (!Number.isInteger(v) || v < LIMITS[k][0] || v > LIMITS[k][1]) throw new RangeError('parametro KDF ' + k + ' fuori intervallo');
@@ -87,5 +88,5 @@
     }
   }
 
-  return { handleRequest, LIMITS, KEY_LEN, SALT_LEN };
+  return { handleRequest, LIMITS, KEY_LEN, SALT_LEN, SALT_LENS };
 });

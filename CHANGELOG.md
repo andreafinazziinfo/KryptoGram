@@ -2,6 +2,10 @@
 
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [Non rilasciato] - fix worker KDF del Web Terminal
+
+- **Fix**: `web/kdf-worker.js` accetta ora salt da 16 byte (NXS3) e da 32 byte (KRG4). Prima rifiutava il salt KRG4, quindi nel browser (dove il worker e' attivo) i file KRG4 con passphrase non si aprivano. Aggiunti test sul percorso worker con salt da 32 byte.
+
 ## [Unreleased]
 
 ### Dipendenze
