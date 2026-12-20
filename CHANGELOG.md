@@ -4,6 +4,17 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Pacchetto per la revisione di sicurezza esterna
+- Nuova cartella `docs/review/`: `REVIEW.md` (punto d'ingresso, con riassunto in inglese: perimetro, come ottenere/verificare
+  il codice e far girare i test, mappa dei file critici, come segnalare), `PRIMITIVES.md` (primitive, librerie e versioni,
+  costruzioni specifiche da guardare), `THREAT_MODEL.md`, `QUESTIONS.md` (30 domande mirate con file e funzione) e
+  `KNOWN_ISSUES.md` (limiti e rischi residui con stato accettato / da correggere / da verificare).
+- `scripts/make_review_bundle.py` crea l'archivio riproducibile `krg-review-<commit>.tar.gz` (sorgente del commit,
+  `docs/review/`, `COMMIT.txt`, `MANIFEST.sha256`; timestamp e ordine deterministici da `SOURCE_DATE_EPOCH` o dalla data
+  del commit; solo libreria standard e git) e stampa lo SHA-256. Test: `tests/test_review_bundle.py`.
+- Collegamenti da `README.md`, `SECURITY.md` (sezione «Revisione esterna»), `LOCAL_TODO.md` (sezione 10, passi per
+  l'utente) e `CONTINUA.md`. Solo documentazione e script: nessuna modifica a codice del programma, test esistenti o specifiche.
+
 ### Dipendenze
 - Web Terminal: `@noble/post-quantum` 0.7.1 -> 0.8.0 (hashes/curves 2.5.0); bundle `noble-pq.min.js` ricostruito (stesso
   `mlDsa87Verify`/`sha3_256`, API invariata), nuovo sha256 in `web/vendor/README.md`. Vettori KRG4 e KEM ibrido invariati.

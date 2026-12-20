@@ -13,6 +13,7 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 - PR #21: Actions v7, pip-audit 2.10.1, jsdom 31.1.0 (sostituisce le PR di Dependabot). Unita in `main`.
 - PR #22: firma verificata prima di chiedere passphrase, identità o quote.
 - `migrate --to v4`: il chiaro resta solo in RAM, il KRG4 cifrato va diretto sul file di destinazione.
+- Pacchetto per la revisione esterna (`docs/review/`, `scripts/make_review_bundle.py`): pronto, la revisione non è ancora iniziata.
 
 Il piano del miglioramento in cloud è completato. Resta quasi tutto lato locale (prove su PC, telefono, YubiKey e
 Proxmox), più le voci qui sotto.
@@ -20,7 +21,11 @@ Proxmox), più le voci qui sotto.
 ## Cosa resta (cloud)
 
 1. Quando esce lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva prevista dal piano.
-2. Revisione esterna indipendente prima di rendere KRG4 il formato predefinito (vedi `LOCAL_TODO.md`, sezione 10).
+2. Revisione esterna indipendente prima di rendere KRG4 il formato predefinito. **Il pacchetto per il revisore è pronto**
+   in [`docs/review/`](./docs/review/REVIEW.md) (`REVIEW.md`, `PRIMITIVES.md`, `THREAT_MODEL.md`, `QUESTIONS.md`,
+   `KNOWN_ISSUES.md`) e si genera con `python scripts/make_review_bundle.py`. Mancano solo i passi che spettano a te
+   (scegliere il revisore, inviare il pacchetto, ricevere il rapporto: `LOCAL_TODO.md`, sezione 10). Prima, in cloud,
+   si possono correggere i punti «da correggere» di `docs/review/KNOWN_ISSUES.md` (in particolare KI-4, KI-18, KI-19).
 
 ## Regole da rispettare (non negoziabili)
 

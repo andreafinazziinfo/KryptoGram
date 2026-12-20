@@ -26,6 +26,14 @@ Le release sono firmate offline con SLH-DSA-SHA2-256s (FIPS 205) e attestate con
 `docs/RELEASE.md`. L'impronta della chiave pubblica di release va verificata anche su un canale indipendente dal
 repository. Se la chiave di release venisse compromessa o sostituita, lo annunceremo qui.
 
+## Revisione esterna
+
+KRG4 resta in anteprima finche' non e' stato sottoposto a una revisione crittografica **esterna e indipendente**. Il
+pacchetto per il revisore e' pronto: [`docs/review/REVIEW.md`](./docs/review/REVIEW.md) (punto d'ingresso, perimetro, come
+ottenere e verificare il codice e far girare i test), con `PRIMITIVES.md`, `THREAT_MODEL.md`, `QUESTIONS.md` e
+`KNOWN_ISSUES.md` nella stessa cartella. L'archivio riproducibile si crea con `python scripts/make_review_bundle.py`.
+La revisione non e' ancora stata fatta: nessun giudizio di sicurezza e' implicito in quei documenti.
+
 ## Modello di minaccia
 
 Formati e primitive (specifiche: `docs/spec-nxs3.md`, `docs/spec-krg4.md`, `docs/spec-krg4-recipients.md`):
