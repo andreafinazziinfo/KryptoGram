@@ -120,13 +120,13 @@ jobs:
           subject-path: release/*.tar.gz
 
       - name: Attestazione SBOM (wheel)
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v4
         with:
           subject-path: release/*.whl
           sbom-path: release/kryptogram-sbom.cdx.json
 
       - name: Attestazione SBOM (sdist)
-        uses: actions/attest-sbom@v2
+        uses: actions/attest-sbom@v4
         with:
           subject-path: release/*.tar.gz
           sbom-path: release/kryptogram-sbom.cdx.json
