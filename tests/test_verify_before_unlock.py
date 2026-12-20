@@ -255,7 +255,7 @@ def test_pinned_hash_mismatch_detected_and_no_output(world: Env, monkeypatch: py
             src.seek(0)
             with pytest.raises(EnvelopeError, match="cambiato"):
                 kv4.decrypt_stream(src, io.BytesIO(), identities=[sk], verified=bad)
-            for field, value in (("prefix", verified.prefix[:-1] + b"\x00"),
+            for field, value in (("prefix", verified.prefix[:-1] + bytes([verified.prefix[-1] ^ 0x01])),
                                  ("signature", bytes(len(verified.signature))),
                                  ("file_size", verified.file_size + 1)):
                 src.seek(0)

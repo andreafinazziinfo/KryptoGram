@@ -401,7 +401,8 @@ class YubikeyPrfProvider(PrfProvider):
 
     def _hid_devices(self) -> Iterator[Any]:
         hid = importlib.import_module("fido2.hid")
-        return iter(hid.CtapHidDevice.list_devices())
+        devices: Iterator[Any] = iter(hid.CtapHidDevice.list_devices())
+        return devices
 
     def _make_hid_client(self, device: Any, rp_id: str) -> Any:
         client_mod = importlib.import_module("fido2.client")
