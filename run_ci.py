@@ -42,7 +42,7 @@ def cli(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str
 def cli_fast(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Come :func:`cli` ma con KDF veloce di test (KRYPTOGRAM_TEST_FAST_KDF=1: SOLO per la CI, insicuro)."""
     extra = ["--passphrase-stdin"] if stdin is not None else []
-    env = {**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1"}
+    env = {**os.environ, "KRYPTOGRAM_TEST_FAST_KDF": "1", "KRYPTOGRAM_ALLOW_TEST_HOOKS": "1"}
     return run([sys.executable, "-m", "kryptogram", *args, *extra], stdin=stdin, env=env)
 
 

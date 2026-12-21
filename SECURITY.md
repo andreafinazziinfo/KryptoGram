@@ -61,6 +61,13 @@ Cosa si assume e cosa si vuole impedire:
 - **Fuori modello**: dispositivo compromesso (malware, keylogger, memoria), coercizione, analisi del traffico oltre
   l'ordine di grandezza della dimensione.
 
+## Ganci di test
+
+`KRYPTOGRAM_TEST_FAST_KDF=1` (Argon2id ridotto) e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` (YubiKey simulata con seme pubblico)
+esistono solo per i test. Funzionano soltanto se e' impostata anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`; se uno di essi e'
+impostato senza consenso, la CLI si rifiuta di proseguire (errore, exit code diverso da 0): nessuna cifratura debole
+o FIDO2 finto in silenzio. Non impostare mai queste variabili per dati reali.
+
 ## Limiti noti
 
 - Azzeramento della memoria **best effort**: Python non puo' azzerare la memoria in modo affidabile (stringhe/bytes
