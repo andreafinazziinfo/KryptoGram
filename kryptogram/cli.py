@@ -24,6 +24,11 @@ Segreti: la passphrase si legge SOLO dal terminale (getpass). Da stdin non inter
 ``--passphrase-stdin``; mai da argv ne' da variabili d'ambiente. In modo interattivo la cifratura chiede conferma.
 Le buste legacy NXS2/NEXA1 si possono solo decifrare (o migrare con ``migrate``).
 
+Hook di test (KI-4): ``KRYPTOGRAM_TEST_FAST_KDF`` e ``KRYPTOGRAM_TEST_FAKE_FIDO2`` funzionano SOLO se e' impostata
+anche la variabile di consenso ``KRYPTOGRAM_ALLOW_TEST_HOOKS=1`` (la imposta la suite di test, ``conftest.py``).
+Senza consenso, se un hook e' impostato a ``1`` la CLI si rifiuta di proseguire (errore, exit code != 0): niente
+cifratura debole ne' YubiKey finta in silenzio.
+
 Hook di test: se ``KRYPTOGRAM_TEST_FAST_KDF=1`` la cifratura usa Argon2id m=8192,t=1,p=1 (INSICURO,
 solo per la suite di test; stampa un avviso). La decifratura legge sempre i parametri dall'header.
 
@@ -117,6 +122,7 @@ from .tools import (
 )
 
 ENV_ALPHABET_KEY = "KRYPTOGRAM_ALPHABET_KEY"
+ENV_ALLOW_TEST_HOOKS = "KRYPTOGRAM_ALLOW_TEST_HOOKS"
 ENV_FAST_KDF = "KRYPTOGRAM_TEST_FAST_KDF"
 ENV_FAKE_FIDO2 = "KRYPTOGRAM_TEST_FAKE_FIDO2"
 ENV_FAKE_FIDO2_PRESENT = "KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT"
@@ -298,8 +304,23 @@ def _read_input(path_str: str) -> bytes:
         raise CliError(f"Impossibile leggere '{path}': {exc.strerror or exc}") from exc
 
 
+def _test_hook_enabled(name: str) -> bool:
+    """True se l'hook di test ``name`` e' attivo (=1) E consentito da ``KRYPTOGRAM_ALLOW_TEST_HOOKS=1``.
+
+    Hook impostato senza consenso -> :class:`CliError` (mai ignorato in silenzio, mai attivato di nascosto).
+    """
+    if os.environ.get(name) != "1":
+        return False
+    if os.environ.get(ENV_ALLOW_TEST_HOOKS) != "1":
+        raise CliError(
+            f"la variabile d'ambiente {name}=1 e' un gancio di test INSICURO e non e' consentita fuori dalla "
+            f"suite di test. Rimuovila dall'ambiente (unset {name}) e riprova."
+        )
+    return True
+
+
 def _kdf_for_encrypt() -> KDFParams | None:
-    if os.environ.get(ENV_FAST_KDF) == "1":
+    if _test_hook_enabled(ENV_FAST_KDF):
         print("ATTENZIONE: KRYPTOGRAM_TEST_FAST_KDF=1, KDF ridotta INSICURA (solo test).", file=sys.stderr)
         return KDFParams(8192, 1, 1)
     return None
@@ -318,7 +339,7 @@ def _kdf_selection(profile_name: str) -> tuple[KDFProfile, KDFParams | None]:
 
 def _get_provider() -> PrfProvider:
     """Provider FIDO2: la YubiKey reale, oppure il finto provider se ``KRYPTOGRAM_TEST_FAKE_FIDO2=1``."""
-    if os.environ.get(ENV_FAKE_FIDO2) == "1":
+    if _test_hook_enabled(ENV_FAKE_FIDO2):
         print("ATTENZIONE: KRYPTOGRAM_TEST_FAKE_FIDO2=1, YubiKey SIMULATA e INSICURA (solo test).", file=sys.stderr)
         present_env = os.environ.get(ENV_FAKE_FIDO2_PRESENT)
         present: set[bytes] | None = None
