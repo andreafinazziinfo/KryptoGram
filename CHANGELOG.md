@@ -2,22 +2,29 @@
 
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
-## [Non rilasciato] - protezione dei ganci di test (KI-4)
-
-- **Sicurezza**: `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` (impostata dalla suite di test, da `conftest.py`, e da `run_ci.py`). Se un hook e' attivo senza consenso la CLI termina con errore chiaro (exit code != 0) invece di cifrare con KDF debole o usare una YubiKey finta. Nuovi test in `tests/test_ki4_test_hooks_guard.py`; KI-4 segnato come corretto.
-
-## [Non rilasciato] - allineamento documentazione @noble/post-quantum 0.8.0 (KI-28)
-
-- Documentazione: `web/README.md`, `docs/pq-design.md`, `docs/RELEASE.md`, gli esempi in `scripts/release/verify_noble.mjs` e `tests/vectors/kem_noble_check.mjs` e `NOBLE_VERSION` del job `release-tools` in `.github/workflows/ci.yml` citano ora `@noble/post-quantum` 0.8.0, come `web/package.json` e il bundle vendorizzato. `NOBLE_VERSION` serve solo al verificatore SLH-DSA indipendente (non ricostruisce il bundle). Restano 0.7.1 solo i riferimenti storici ai vettori generati con quella versione.
-- Il docstring di `kryptogram/pq.py` non parla piu' di «prototipo non collegato al formato busta»: descrive il ruolo reale (firma ibrida usata da KRG4). Nessuna modifica al comportamento del codice.
-
-## [Non rilasciato] - fix worker KDF del Web Terminal
-
-- **Fix**: `web/kdf-worker.js` accetta ora salt da 16 byte (NXS3) e da 32 byte (KRG4). Prima rifiutava il salt KRG4, quindi nel browser (dove il worker e' attivo) i file KRG4 con passphrase non si aprivano. Aggiunti test sul percorso worker con salt da 32 byte.
-
 ## [Unreleased]
 
-### Sicurezza: destinatario di recupero solo da segreti casuali (KI-2, KI-19)
+### Ganci di test protetti da consenso esplicito (KI-4, PR #36)
+- `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`
+  (impostata dalla suite di test, da `conftest.py`, e da `run_ci.py`). Se un hook e' attivo senza consenso la CLI termina
+  con errore chiaro (exit code != 0) invece di cifrare con KDF debole o usare una YubiKey finta. Nuovi test in
+  `tests/test_ki4_test_hooks_guard.py`.
+
+### Documentazione: @noble/post-quantum 0.8.0 (KI-28, PR #35)
+- `web/README.md`, `docs/pq-design.md`, `docs/RELEASE.md`, gli esempi in `scripts/release/verify_noble.mjs` e
+  `tests/vectors/kem_noble_check.mjs` e `NOBLE_VERSION` del job `release-tools` in `.github/workflows/ci.yml` citano ora
+  `@noble/post-quantum` 0.8.0, come `web/package.json` e il bundle vendorizzato. `NOBLE_VERSION` serve solo al
+  verificatore SLH-DSA indipendente (non ricostruisce il bundle). Restano 0.7.1 solo i riferimenti storici ai vettori
+  generati con quella versione.
+- Il docstring di `kryptogram/pq.py` non parla piu' di «prototipo non collegato al formato busta»: descrive il ruolo
+  reale (firma ibrida usata da KRG4). Nessuna modifica al comportamento del codice.
+
+### Fix: il worker KDF della Web Terminal accetta il salt da 32 byte (KI-18, PR #33)
+- `web/kdf-worker.js` accetta ora salt da 16 byte (NXS3) e da 32 byte (KRG4). Prima rifiutava il salt KRG4, quindi nel
+  browser (dove il worker e' attivo) i file KRG4 con passphrase non si aprivano. Aggiunti test sul percorso worker con
+  salt da 32 byte.
+
+### Sicurezza: destinatario di recupero solo da segreti casuali (KI-2, KI-19, PR #37)
 - `identity from-recovery` rifiuta con un errore chiaro le quote di `recovery split --passphrase` (cornice `KP`): la
   derivazione del destinatario di recupero (HKDF, senza KDF lenta) avrebbe permesso, a chi vede la chiave pubblica di
   recupero sul server dell'AI, un attacco a dizionario offline sulla passphrase. Nessuna chiave pubblica viene scritta o
@@ -27,7 +34,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   buste gia' create. Aggiornati `docs/spec-krg4-recipients.md`, `docs/spec-recovery.md`, `docs/MANUALE.md`,
   `SECURITY.md` e `docs/review/KNOWN_ISSUES.md`. Test in `tests/test_recipients.py` e `tests/test_cli_v2.py`.
 
-### Pacchetto per la revisione di sicurezza esterna
+### Pacchetto per la revisione di sicurezza esterna (PR #34)
 - Nuova cartella `docs/review/`: `REVIEW.md` (punto d'ingresso, con riassunto in inglese: perimetro, come ottenere/verificare
   il codice e far girare i test, mappa dei file critici, come segnalare), `PRIMITIVES.md` (primitive, librerie e versioni,
   costruzioni specifiche da guardare), `THREAT_MODEL.md`, `QUESTIONS.md` (30 domande mirate con file e funzione) e

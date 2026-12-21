@@ -6,7 +6,7 @@ Pagina statica e offline (`index.html` + `app.js` + `style.css`), nessuna rete (
 | --- | --- |
 | `nxs3.js` | NXS3 (docs/spec-nxs3.md): cifratura non firmata, decifratura con **sola verifica** delle firme e FIDO2 (docs/spec-nxs3-fido2.md); `decrypt(env, pass, {prf, expectedSigner, requireSignature})` |
 | `krg4.js` | KRG4 (docs/spec-krg4.md, anteprima): **sola decifratura e verifica**, a blocchi (secretstream), HKDF-SHA-512, FIDO2 con la stessa funzione `prf`, firma ibrida ML-DSA-87 + ECDSA P-384 verificata prima della KDF; `decrypt(env, pass, {prf, expectedSigner, requireSignature, onProgress, onMeta})`. Le buste per destinatari a chiave pubblica (flag RECIPIENTS) sono rifiutate: si aprono solo con la CLI |
-| `kdf-worker.js` | Argon2id in un Web Worker (anche `worker_threads` di Node nei test); `worker-src 'self'`, niente `blob:` |
+| `kdf-worker.js` | Argon2id in un Web Worker (anche `worker_threads` di Node nei test); accetta salt da 16 byte (NXS3) e da 32 byte (KRG4); `worker-src 'self'`, niente `blob:` |
 | `kdf-client.js` | Client del worker; se il worker non parte, KDF sul thread principale con nota visibile |
 | `siglabels.js` | Etichette di robustezza della firma: Ed25519 = ambra (mai rifiutata); ibrida ML-DSA-87 + ECDSA P-384 = verde solo con firmatario atteso coincidente, altrimenti ambra "firma valida, firmatario non verificato" |
 | `vendor/` | libsodium, hash-wasm e `noble-pq.min.js` (ML-DSA-87 solo verifica + SHA3-256, bundle riproducibile con `npm run build:vendor`; vedi `vendor/README.md`) |

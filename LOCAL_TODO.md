@@ -17,9 +17,15 @@ Spunta una voce solo quando ottieni il risultato atteso. Se qualcosa non va, ann
 6. Server MCP su Proxmox (sezione 6).
 7. Il resto (editor, GUI, release firmate, revisione esterna) quando hai tempo.
 
+**Nota sui ganci di test.** Per le prove con dati e chiavetta veri **non impostare** `KRYPTOGRAM_TEST_FAST_KDF` né
+`KRYPTOGRAM_TEST_FAKE_FIDO2` (KDF ridotta e YubiKey simulata: insicure). Se in un ambiente di test li imposti (script,
+CI tua), devi impostare anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`, **solo in quell'ambiente di test**: senza il consenso la
+CLI rifiuta di proseguire con un errore. Non metterla mai nel profilo della shell né nelle variabili di sistema.
+
 ## 1. GitHub: protezioni e dipendenze
 
-Le PR #1–#10 e la #18 (server MCP) sono già **unite in `main`**.
+Tutte le PR di codice (#1–#10, #18–#23, #33–#37) sono già **unite in `main`**; qui restano solo le impostazioni del
+repository che puoi cambiare tu.
 
 - [ ] Settings → Branches: **protezione di `main`** (PR obbligatoria, controlli obbligatori: lint, type-check, security,
   test-matrix, web, interop).
@@ -93,6 +99,9 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
 - [ ] **YubiKey nel browser**: «Registra YubiKey per questo sito» → PIN e tocco → scarica il descrittore →
   `kryptogram fido2 import <file>` → `kryptogram encrypt --fido2` → decifra nella pagina. Atteso: badge «Secondo
   fattore YubiKey verificato».
+- [ ] **KRG4 con passphrase nel browser vero**: crea con la CLI `encrypt --v4` (passphrase, salt da 32 byte) e apri il
+  file nella pagina su Chrome/Edge e Firefox. Atteso: si apre. È la prova reale della correzione del worker KDF (PR #33),
+  finora coperta solo da test jsdom: se compare «salt KDF non valido», annota il messaggio esatto.
 - [ ] **Busta KRG4 firmata** creata dalla CLI (`encrypt --v4 --sign-key`), su Chrome/Edge Windows 11 e Chrome Android:
   etichetta **verde** con il `.pqpk` come firmatario atteso, **ambra** senza. Serve https o `localhost`: aprendo da
   `file://` una busta firmata deve dare il messaggio chiaro «WebCrypto non disponibile» (quelle non firmate si aprono).
@@ -115,7 +124,8 @@ Specifica: `docs/spec-krg4-recipients.md`. Codice già in `main` (PR #10). Su Pr
   YubiKey). Conserva una copia del file `.krgid` fuori dal PC.
 - [ ] **Chiave pubblica**: `kryptogram identity export --name pc --out pc.krgpub`, copiala sul mini PC Proxmox.
 - [ ] **Destinatario di recupero**: `kryptogram identity from-recovery --out recupero.krgpub` (le quote vengono da
-  `recovery new`: digitando le quote quando richiesto, oppure `--shares-file` con un file 0600 da cancellare subito).
+  `recovery new`, segreto casuale; le quote di `recovery split --passphrase` sono rifiutate con errore: non usarle qui;
+  digitando le quote quando richiesto, oppure `--shares-file` con un file 0600 da cancellare subito).
   Copia anche questo su Proxmox. Esegui il comando su una macchina fidata, poi chiudi il terminale.
 - [ ] **Su Proxmox**: `kryptogram encrypt --v4 --to pc.krgpub --to-recovery recupero.krgpub --no-passphrase --in
   FILE --out FILE.krg`. Atteso: «nessun segreto usato».
@@ -180,11 +190,16 @@ Procedura completa: `docs/RELEASE.md`.
   - [ ] **Scegliere il revisore** (persona o azienda esterna, con esperienza in crittografia applicata e, se possibile,
     in Python/JavaScript e formati AEAD/KEM ibridi); concordare per iscritto perimetro, durata, costo, riservatezza e
     divulgazione coordinata (proposta in `docs/review/REVIEW.md`, sezione 8). Non condividere passphrase, quote o `.krgid`.
+  - [ ] **Confermare con il revisore la finestra di divulgazione di 90 giorni** (le segnalazioni restano private fino a
+    una correzione o, al più tardi, 90 giorni dalla consegna del rapporto; risposta del proprietario entro 7 giorni).
   - [ ] **Rileggere** `docs/review/KNOWN_ISSUES.md` (soprattutto la sezione 3, ipotesi da confermare) e decidere se
-    correggere prima i punti «da correggere» (KI-4, KI-18, KI-19) per non farli scoprire a pagamento.
+    correggere prima i punti ancora «da correggere» (KI-5, KI-6, KI-7) per non farli scoprire a pagamento. KI-2, KI-4,
+    KI-18, KI-19 e KI-28 sono già corretti in `main` (PR #33, #35, #36, #37).
   - [ ] **Generare il pacchetto** dal commit di `main` che vuoi far esaminare (ramo pulito, CI verde):
-    `python scripts/make_review_bundle.py` (oppure `--commit <hash>`); annota il nome `krg-review-<commit>.tar.gz` e lo
-    SHA-256 stampato (viene scritto anche in `dist/<nome>.sha256`; `dist/` non va committata).
+    `python scripts/make_review_bundle.py` (oppure `--commit <hash>`, `--out-dir <cartella>`); annota il nome
+    `krg-review-<commit>.tar.gz` e lo SHA-256 stampato (viene scritto anche in `dist/<nome>.tar.gz.sha256`; `dist/` non va
+    committata, e l'hash non va scritto nei documenti del repository). Il pacchetto contiene solo il commit indicato:
+    generalo **dopo** l'unione della PR di allineamento della documentazione.
   - [ ] **Inviarlo** al revisore e comunicare l'hash dell'archivio **su un canale diverso** da quello dell'invio.
   - [ ] **Ricevere il rapporto** (canale privato concordato o GitHub Security Advisory), aprire un lavoro dedicato per
     ogni segnalazione (una PR per correzione, vettori di test aggiornati solo con motivazione), chiedere al revisore una

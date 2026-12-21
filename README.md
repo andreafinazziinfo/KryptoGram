@@ -238,6 +238,10 @@ kryptogram recovery combine                                                  # r
 kryptogram recovery check --shares-file quote.txt                           # controlla le quote (ogni 3 mesi), senza mostrare il segreto
 ```
 
+Per il **destinatario di recupero** (`identity from-recovery`) servono le quote di un segreto casuale creato con
+`recovery new`: le quote di `recovery split --passphrase` (una passphrase tua) sono rifiutate, perché la chiave pubblica
+di recupero sul server permetterebbe di indovinare la passphrase offline.
+
 Conserva le quote in luoghi diversi e non fotografarle nel cloud. Procedura e prova periodica:
 [docs/spec-recovery.md](./docs/spec-recovery.md).
 
