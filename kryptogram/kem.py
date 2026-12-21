@@ -11,8 +11,8 @@ ss = SHA3-256(ss_PQ || ss_T || ct_T || ek_T || "MLKEM1024-P384")       # 32 byte
 ct = ct_PQ || ct_T                                                     # 1665 byte
 ```
 
-Il combinatore coincide byte per byte con ``ml_kem1024_p384`` di ``@noble/post-quantum`` 0.7.1 e con il combinatore
-C2PRI di ``draft-irtf-cfrg-hybrid-kems-12`` (verificato: ``tests/vectors/kem_noble_check.mjs``).
+Il combinatore coincide byte per byte con ``ml_kem1024_p384`` di ``@noble/post-quantum`` (0.7.1 e 0.8.0) e con il
+combinatore C2PRI di ``draft-irtf-cfrg-hybrid-kems-12`` (verificato: ``tests/vectors/kem_noble_check.mjs``).
 
 Backend: ``cryptography`` >= 47 (extra ``pq``): ML-KEM-1024 di OpenSSL (rifiuto implicito, FIPS 203) ed ECDH P-384.
 Senza backend ``generate``/``encapsulate``/``decapsulate``/``recovery_keypair`` sollevano

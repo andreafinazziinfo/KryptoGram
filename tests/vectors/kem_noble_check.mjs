@@ -2,7 +2,7 @@
 // Cross-check indipendente del KEM ibrido ML-KEM-1024 + ECDH P-384 (docs/spec-krg4-recipients.md) con
 // @noble/post-quantum (ml_kem1024_p384). NON installare in web/: usa una cartella temporanea.
 //
-//   mkdir /tmp/noble && cd /tmp/noble && npm init -y && npm i @noble/post-quantum@0.7.1
+//   mkdir /tmp/noble && cd /tmp/noble && npm init -y && npm i @noble/post-quantum@0.8.0
 //   NOBLE_DIR=/tmp/noble node tests/vectors/kem_noble_check.mjs gen   OUT.json
 //   NOBLE_DIR=/tmp/noble node tests/vectors/kem_noble_check.mjs encaps IN.json OUT.json   # IN: {"ek": hex 1665 B}
 //   NOBLE_DIR=/tmp/noble node tests/vectors/kem_noble_check.mjs decaps IN.json OUT.json   # IN: {"seed": hex, "ct": hex}

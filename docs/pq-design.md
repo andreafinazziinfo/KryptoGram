@@ -32,12 +32,12 @@ Nessuna modifica al formato NXS3 (`docs/spec-nxs3.md`): i componenti post-quantu
 | liboqs-python + liboqs | 0.16.0.2 + liboqs 0.16.0 | ML-DSA, ML-KEM, SLH-DSA (+ Falcon, ecc.) | `pip install liboqs-python` **compila liboqs da GitHub al primo `import`** (cmake+git+compilatore, minuti; non e' una wheel). Usata qui: build manuale in `/tmp` (`cmake -DBUILD_SHARED_LIBS=ON -DOQS_MINIMAL_BUILD=...`, 45 s) + `OQS_INSTALL_PATH` | Possibile ma onerosa (MSVC/cmake); nessuna wheel con libreria nativa | liboqs dichiara uso sperimentale/ricerca (non audit di produzione). ML-DSA: nessuna keygen da seed nell'API Python 0.16 (chiave espansa di 4896 byte, formato diverso) | Solo **verifica / SLH-DSA per firma release**; non per il percorso utente |
 | pqcrypto (PyPI) | 1.0.0 | ML-KEM, ML-DSA, SLH-DSA, McEliece, HQC, SNTRUP | wheel `manylinux`/`win_amd64` (`cp39-abi3`) | Si' (wheel scaricata) | Non valutata in profondita' (PQClean/PQClean-derivata); dipendenza in piu' | Alternativa, **da verificare** |
 | kyber-py 1.2.0 / dilithium-py 1.5.1 | 1.2.0 / 1.5.1 | ML-KEM / ML-DSA, Python puro | `pip install` (puro Python) | Si' | **Non a tempo costante**, implementazione didattica in puro Python (da verificare cio' che dichiarano i README) | **No** (solo test) |
-| **@noble/post-quantum** (npm) | 0.7.1 (27 ago 2026), Node >= 20.19, MIT | ML-KEM-512/768/1024, ML-DSA-44/65/87, SLH-DSA (SHA2/SHAKE 128/192/256 s/f), Falcon (round 3, non FN-DSA), ibridi `ml_kem1024_p384`, X-Wing | `npm install @noble/post-quantum` (puro JS, dipende da `@noble/hashes|curves|ciphers` 2.4.0) | Indipendente dal SO (browser/Node) | README: "**non** auditata in modo indipendente"; auto-audit sulla 0.6.1 (apr 2026); **non** dichiara tempo costante (loop di rifiuto ML-DSA dipendenti dal segreto). Mitigazione: la Web Terminal **solo verifica**, non firma mai (decisione 3 dic 2026, sez. 3) | **Raccomandata (Web)**, con avvertenza esplicita |
+| **@noble/post-quantum** (npm) | 0.8.0 (8 dic 2026; verificata anche la 0.7.1, 27 ago 2026), Node >= 20.19, MIT | ML-KEM-512/768/1024, ML-DSA-44/65/87, SLH-DSA (SHA2/SHAKE 128/192/256 s/f), Falcon (round 3, non FN-DSA), ibridi `ml_kem1024_p384`, X-Wing | `npm install @noble/post-quantum` (puro JS, dipende da `@noble/hashes` e `@noble/curves` 2.5.0) | Indipendente dal SO (browser/Node) | README: "**non** auditata in modo indipendente"; auto-audit sulla 0.6.1 (apr 2026); **non** dichiara tempo costante (loop di rifiuto ML-DSA dipendenti dal segreto). Mitigazione: la Web Terminal **solo verifica**, non firma mai (decisione 3 dic 2026, sez. 3) | **Raccomandata (Web)**, con avvertenza esplicita |
 
 Verifiche pratiche eseguite: ML-DSA-87 keygen da seed / firma / verifica con `cryptography` 51.0.0 (firma 4627 B, pk 2592 B,
 ~5 ms firma, ~0,3 ms verifica); **interoperabilita' confermata**: una firma ML-DSA-87 con contesto
 `KRYPTOGRAM-KRG4-MLDSA87-v1` (contesto della prima bozza; l'attuale e' `KRYPTOGRAM-KRG4-MLDSA87-P384-v1`, interoperabilita'
-da riconfermare con lo stesso test) prodotta da `cryptography` e' verificata da `@noble/post-quantum` 0.7.1 (e dal backend
+da riconfermare con lo stesso test) prodotta da `cryptography` e' verificata da `@noble/post-quantum` 0.7.1 (prova eseguita sulla 0.7.1; la 0.8.0 oggi vendorizzata e' coperta dai test web) (e dal backend
 liboqs 0.16.0). ECDSA P-384 con nonce deterministico verificata in `cryptography` 51.0.0. `ml_kem1024_p384` di noble: encapsulation key e ciphertext da 1665 byte, segreto da 32 byte.
 Rete: GitHub, PyPI, npm e `datatracker.ietf.org` raggiungibili; una pagina IETF (hybrid-kems-12) non e' stata
 scaricabile nella sessione (il draft delle firme composite e' stato letto via `datatracker.ietf.org`, sez. 3), per cui il combinatore e' riportato dal README di noble e marcato "da verificare".
@@ -196,7 +196,7 @@ ct = ct_PQ || ct_T   (1665 B);  ek = ek_PQ || ek_T (1665 B)
 
 ## 6. Piano e test
 
-- Fase 1 (questo prototipo): `kryptogram/pq.py` + `tests/test_pq.py` (roundtrip, meta' ML-DSA o P-384 invalida, componente
+- Fase 1 (prototipo iniziale, oggi integrato in KRG4): `kryptogram/pq.py` + `tests/test_pq.py` (roundtrip, meta' ML-DSA o P-384 invalida, componente
   tolta o sostituita, TAG e contesto errati, `r`/`s` fuori intervallo, nonce deterministico, nessun corto-circuito, codifica
   chiavi, dimensioni, `classify_signature`, cross-check liboqs se presente, assenza backend con errore italiano chiaro).
 - Fase 2: integrare in busta KRG4 (magic, flags, layout), vettori di test condivisi Python/JS in `tests/vectors/`.

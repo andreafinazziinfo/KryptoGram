@@ -2,7 +2,7 @@
 // Verificatore indipendente (Node + @noble/post-quantum, SLH-DSA-SHA2-256s) per il cross-check di slhdsa.py.
 // NON installare in web/: usa una cartella temporanea.
 //
-//   mkdir /tmp/noble && cd /tmp/noble && npm init -y && npm i @noble/post-quantum@0.7.1
+//   mkdir /tmp/noble && cd /tmp/noble && npm init -y && npm i @noble/post-quantum@0.8.0
 //   NOBLE_DIR=/tmp/noble node scripts/release/verify_noble.mjs PREFIX.pk SHA512SUMS SHA512SUMS.slhdsa.sig
 //
 // Stesso formato e stessa separazione di dominio di slhdsa.py (vedi la docstring di quel file).

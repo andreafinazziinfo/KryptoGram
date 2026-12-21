@@ -10,7 +10,7 @@ Pagina statica e offline (`index.html` + `app.js` + `style.css`), nessuna rete (
 | `kdf-client.js` | Client del worker; se il worker non parte, KDF sul thread principale con nota visibile |
 | `siglabels.js` | Etichette di robustezza della firma: Ed25519 = ambra (mai rifiutata); ibrida ML-DSA-87 + ECDSA P-384 = verde solo con firmatario atteso coincidente, altrimenti ambra "firma valida, firmatario non verificato" |
 | `vendor/` | libsodium, hash-wasm e `noble-pq.min.js` (ML-DSA-87 solo verifica + SHA3-256, bundle riproducibile con `npm run build:vendor`; vedi `vendor/README.md`) |
-| `vendor-src/`, `scripts/build-vendor.mjs` | sorgente e script di costruzione del bundle `noble-pq.min.js` (esbuild, `@noble/post-quantum` 0.7.1) |
+| `vendor-src/`, `scripts/build-vendor.mjs` | sorgente e script di costruzione del bundle `noble-pq.min.js` (esbuild, `@noble/post-quantum` 0.8.0) |
 
 ## Firme: solo verifica
 
