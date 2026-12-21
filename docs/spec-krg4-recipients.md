@@ -40,6 +40,14 @@ Decapsulazione: validare `ct_T` (sulla curva, non all'infinito) prima dell'ECDH;
   scalare P-384 = primo candidato valido di
   `HKDF-SHA512(secret, salt="KRYPTOGRAM-RECOVERY-v1", info="p384" || u8(i), 48)` per i = 0, 1, … (rifiuto se 0 o ≥ n).
   Così le quote su carta bastano a ricostruire la chiave che apre ogni file.
+  La derivazione **non ha una KDF lenta**: la chiave pubblica di recupero (che può stare sul server dell'AI) permette di
+  verificare offline ogni ipotesi sul segreto. Per questo il segreto deve essere **ad alta entropia** (master secret
+  casuale di `recovery new`, ≥ 128 bit). `identity from-recovery` (e `identity.public_from_recovery`) **rifiuta** un
+  segreto che sia la cornice di passphrase di `recovery split --passphrase` (`"KP" || len || UTF-8 || zeri`,
+  `spec-recovery.md` §4) e non produce alcuna chiave pubblica. La sola decifratura (`decrypt --recovery`) non cambia:
+  `kem.recovery_keypair` accetta ancora qualunque segreto di 16..64 byte, quindi le buste già create restano apribili.
+  Formato KRG4 e vettori invariati. Un segreto casuale di 16 byte ha probabilità trascurabile (< 2^-30) di sembrare
+  una cornice; in quel caso basta generare un nuovo set.
 
 ## Layout: nuove estensioni e flag
 

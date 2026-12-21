@@ -81,6 +81,10 @@ una riga che mescola glifi e ASCII nei dati e' rifiutata.
   zero, UTF-8 valido) e mostra la passphrase; altrimenti mostra il segreto in esadecimale. `--hex` forza
   l'esadecimale. Da meno di *k* quote non emerge nulla della passphrase, nemmeno la sua lunghezza (resta visibile solo la
   dimensione della cornice: 16, 32 o 64 byte, cioe' la lunghezza delle stringhe).
+- Una passphrase divisa cosi' **non puo' diventare destinatario di recupero**: `identity from-recovery` rifiuta la
+  cornice, perche' la chiave pubblica derivata (senza KDF lenta) consentirebbe un attacco a dizionario offline sulla
+  passphrase (`spec-krg4-recipients.md`, «Destinatario di recupero»). Per il destinatario di recupero usare
+  `recovery new` (segreto casuale).
 - Passphrase piu' lunghe di 61 byte: usare una passphrase generata (`kryptogram passgen`) o dividere un segreto casuale
   e conservare la passphrase cifrata altrove.
 

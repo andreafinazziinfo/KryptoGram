@@ -238,6 +238,8 @@ kryptogram recovery check                                                      #
 - `combine` e `check` chiedono le quote una alla volta (nascoste); con `--shares-file FILE` leggono un file con una quota
   per riga (permessi 0600), da cancellare subito dopo. Se hai sbagliato un carattere, il programma indica la quota e propone
   la correzione.
+- Per il destinatario di recupero (sezione 6) usa `recovery new`: le quote di `split --passphrase` non sono accettate
+  da `identity from-recovery`.
 - **Prova ogni 3 mesi**: `kryptogram recovery check` con un sottoinsieme diverso di K quote, controllando a vista che ogni
   quota sia leggibile. Annota solo data ed esito. Se una quota è rovinata, genera un nuovo set e distruggi il vecchio.
 
@@ -265,6 +267,10 @@ kryptogram identity from-recovery --out recupero.krgpub        # chiede le quote
 ```
 
 Il segreto di recupero non viene stampato né salvato. Esegui il comando su una macchina fidata.
+
+Servono le quote di un segreto **casuale** creato con `recovery new`. Le quote di `recovery split --passphrase` sono
+**rifiutate** con un errore: dalla chiave pubblica di recupero, che va sul server, si potrebbe indovinare la passphrase
+provando parole a tappeto. Quelle quote restano valide per ricordare la passphrase (`recovery combine`).
 
 ### Cifrare (anche da un'AI o da Proxmox)
 

@@ -57,7 +57,9 @@ Cosa si assume e cosa si vuole impedire:
   cifratura.
 - **Perdita dell'identita'**: il segreto di recupero codex32 (quote Shamir K di N) e' un destinatario derivato in modo
   deterministico; con meno di K quote non si ricava nulla. Le quote vanno conservate su carta, in luoghi diversi, e
-  controllate ogni 3 mesi (`kryptogram recovery check`).
+  controllate ogni 3 mesi (`kryptogram recovery check`). La derivazione del destinatario di recupero non ha KDF lenta:
+  serve un segreto casuale (`recovery new`). `identity from-recovery` rifiuta le quote di `recovery split --passphrase`,
+  perche' la chiave pubblica di recupero sul server permetterebbe di indovinare la passphrase offline.
 - **Fuori modello**: dispositivo compromesso (malware, keylogger, memoria), coercizione, analisi del traffico oltre
   l'ordine di grandezza della dimensione.
 

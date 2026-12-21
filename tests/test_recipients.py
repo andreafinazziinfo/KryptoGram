@@ -519,6 +519,38 @@ def test_public_from_recovery_matches_recovery_keypair() -> None:
     assert unpack(env, identities=[kem.recovery_keypair(secret)[0]]).payload == b"ciao destinatari"
 
 
+def test_public_from_recovery_rejects_passphrase_secret() -> None:
+    """KI-2/KI-19: la cornice di 'recovery split --passphrase' non diventa mai una chiave pubblica di recupero."""
+    from kryptogram import recovery
+
+    frames = [recovery.encode_passphrase_secret(t) for t in ("ciao", "x" * 20, "parola segreta lunga " * 2, "é" * 30)]
+    assert sorted({len(f) for f in frames}) == [16, 32, 64]  # tutte le misure della cornice
+    for frame in frames:
+        assert identity.is_passphrase_recovery_secret(frame)
+        with pytest.raises(identity.IdentityError, match="passphrase") as info:
+            identity.public_from_recovery(frame)
+        assert frame.hex() not in str(info.value) and "ciao" not in str(info.value)  # nessun segreto nel messaggio
+    # il percorso di decifratura resta invariato (compatibilita' con buste gia' create): kem non cambia
+    sk, pk = kem.recovery_keypair(frames[0])
+    assert sk.public_key() == pk
+
+
+def test_public_from_recovery_accepts_high_entropy_secrets() -> None:
+    import hashlib
+    import secrets as pysecrets
+
+    vector_secret = hashlib.sha256(b"KRYPTOGRAM-KRG4-RECIPIENTS-VECTORS-RECOVERY-SECRET").digest()  # come i vettori
+    for secret in (vector_secret, bytes(range(16)), bytes(range(64)), pysecrets.token_bytes(32)):
+        assert not identity.is_passphrase_recovery_secret(secret)
+        assert identity.public_from_recovery(secret) == kem.recovery_keypair(secret)[1]
+    # una cornice "rotta" (zeri finali sporchi) non e' una passphrase: resta un segreto binario
+    from kryptogram import recovery
+
+    dirty = bytearray(recovery.encode_passphrase_secret("ciao"))
+    dirty[-1] = 1
+    assert identity.public_from_recovery(bytes(dirty)) == kem.recovery_keypair(bytes(dirty))[1]
+
+
 # --------------------------------------------------------------------------------------
 # Vettori congelati
 # --------------------------------------------------------------------------------------
