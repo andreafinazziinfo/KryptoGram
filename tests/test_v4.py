@@ -1398,3 +1398,66 @@ def test_cli_scan_krg4_variants(tmp_path: Path, plain: Path) -> None:
     assert entries["e.krg"]["chunk_size"] == 1_048_576 and entries["e.krg"]["signed"] is False
     assert entries["trunc.krg"]["risk"] is None and entries["badflags.krg"]["risk"] is None
     assert "relazione.txt" in entries and "chunk_size" not in entries["relazione.txt"]
+
+
+# --------------------------------------------------------------------------------------
+# AUD-6: parziali orfani di --restore-name (.krg4-<16 hex>.partial)
+# --------------------------------------------------------------------------------------
+def _orphan(directory: Path, name: str, *, age: float = 2 * kv4.ORPHAN_PARTIAL_MAX_AGE, mode: int = 0o600) -> Path:
+    path = directory / name
+    path.write_bytes(b"chiaro non autenticato")
+    os.chmod(path, mode)
+    old = path.stat().st_mtime - age
+    os.utime(path, (old, old))
+    return path
+
+
+def test_cleanup_orphan_partials_only_touches_krg4_leftovers(tmp_path: Path) -> None:
+    orphan = _orphan(tmp_path, ".krg4-0123456789abcdef.partial")
+    fresh = _orphan(tmp_path, ".krg4-fedcba9876543210.partial", age=0)  # decifratura forse ancora in corso
+    keep = [
+        _orphan(tmp_path, ".krg4-0123456789ABCDEF.partial"),  # maiuscole: non e' un nome di KryptoGram
+        _orphan(tmp_path, ".krg4-0123456789abcde.partial"),  # 15 cifre
+        _orphan(tmp_path, ".krg4-0123456789abcdef"),  # senza suffisso
+        _orphan(tmp_path, "documento.krg4-0123456789abcdef.partial"),
+    ]
+    (tmp_path / ".krg4-1111111111111111.partial").mkdir()  # directory: mai toccata
+    target = _orphan(tmp_path, "bersaglio.txt")
+    link = tmp_path / ".krg4-2222222222222222.partial"
+    try:
+        link.symlink_to(target)  # symlink: mai seguito ne' rimosso
+    except OSError:  # Windows senza privilegio per i symlink
+        has_link = False
+    else:
+        has_link = True
+        if os.utime in os.supports_follow_symlinks:
+            old = target.stat().st_mtime
+            os.utime(link, (old, old), follow_symlinks=False)
+    assert kv4.cleanup_orphan_partials(tmp_path) == 1
+    assert not orphan.exists() and fresh.exists() and all(p.exists() for p in keep)
+    assert target.read_bytes() == b"chiaro non autenticato"
+    if has_link:
+        assert link.is_symlink()
+    assert (tmp_path / ".krg4-1111111111111111.partial").is_dir()
+    assert kv4.cleanup_orphan_partials(tmp_path / "manca") == 0
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="permessi e proprietario solo su POSIX")
+def test_cleanup_orphan_partials_requires_0600_and_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    wide = _orphan(tmp_path, ".krg4-3333333333333333.partial", mode=0o644)
+    assert kv4.cleanup_orphan_partials(tmp_path) == 0 and wide.exists()
+    other = _orphan(tmp_path, ".krg4-4444444444444444.partial")
+    monkeypatch.setattr(os, "getuid", lambda: other.stat().st_uid + 1)  # come se il file fosse di un altro utente
+    assert kv4.cleanup_orphan_partials(tmp_path) == 0 and other.exists()
+
+
+def test_restore_name_decrypt_removes_crash_leftovers(tmp_path: Path) -> None:
+    enc = tmp_path / "e.krg"
+    enc.write_bytes(pack(b"contenuto", name="originale.txt"))
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    leftover = _orphan(out_dir, ".krg4-89abcdef01234567.partial")  # lasciato da un processo terminato (kill/crash)
+    res, final = decrypt_file(enc, lambda meta: out_dir / kv4.sanitize_restored_name(meta["name"]), PW,
+                              partial_dir=out_dir)
+    assert final.read_bytes() == b"contenuto" and not leftover.exists()
+    assert [p.name for p in out_dir.iterdir()] == ["originale.txt"]

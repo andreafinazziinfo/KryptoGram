@@ -701,6 +701,28 @@ def cmd_new(args: argparse.Namespace) -> int:
     return 0
 
 
+USER_SECRET_WARNING = (
+    "ATTENZIONE: questo segreto esadecimale lo fornisci tu, non e' generato da 'kryptogram recovery new'. "
+    "Se diventa la chiave di recupero ('identity from-recovery'), la sua chiave PUBBLICA permette a chiunque la "
+    "veda (per esempio un server MCP o un destinatario) un attacco a dizionario offline: non c'e' alcuna KDF lenta. "
+    "Usa solo segreti generati a caso (CSPRNG o dadi), MAI l'hash di una frase o di una password. "
+    "Per un nuovo segreto di recupero usa 'kryptogram recovery new'."
+)
+
+
+def _confirm_user_secret(accepted: bool, interactive: bool) -> None:
+    """AUD-5: avviso forte sui segreti forniti dall'utente; si prosegue solo con conferma esplicita o con il flag."""
+    _warn(USER_SECRET_WARNING)
+    if accepted:
+        return
+    if not interactive:
+        raise RecoveryError("segreto fornito dall'utente: confermare con --accept-user-secret (stdin non "
+                            "interattivo) oppure usare 'kryptogram recovery new'")
+    answer = input("Il segreto e' davvero casuale (non derivato da una frase)? Digita 'si' per proseguire: ")
+    if answer.strip().lower() not in ("si", "sì"):
+        raise RecoveryError("annullato: usare 'kryptogram recovery new' per generare un segreto casuale")
+
+
 def cmd_split(args: argparse.Namespace) -> int:
     k, n = _check_cli_params(args)
     allow = bool(args.passphrase_stdin)
@@ -710,7 +732,10 @@ def cmd_split(args: argparse.Namespace) -> int:
         if confirm and text != _secret_line("Conferma passphrase: ", allow):
             raise RecoveryError("le due passphrase non coincidono")
         secret = encode_passphrase_secret(text)
+        _warn("Nota: una passphrase divisa in quote NON puo' diventare chiave di recupero ('identity from-recovery' "
+              "la rifiuta); per il recupero delle identita' usare 'kryptogram recovery new'.")
     else:
+        _confirm_user_secret(bool(args.accept_user_secret), confirm)
         text = "".join(_secret_line("Segreto esadecimale da dividere: ", allow).split())
         if confirm and text != "".join(_secret_line("Conferma segreto: ", allow).split()):
             raise RecoveryError("i due segreti non coincidono")
@@ -844,6 +869,9 @@ def register_cli(subparsers: Any) -> None:
     _add_common(sp)
     sp.add_argument("--passphrase", action="store_true", help="Il segreto e' una passphrase (UTF-8, max 61 byte)")
     sp.add_argument("--passphrase-stdin", action="store_true", help="Legge il segreto da stdin non interattivo")
+    sp.add_argument("--accept-user-secret", action="store_true",
+                    help="Conferma che il segreto esadecimale fornito e' casuale (CSPRNG/dadi, non derivato da una "
+                         "frase): salta la domanda interattiva. Per un nuovo segreto usare 'recovery new'")
     co = rsub.add_parser("combine", help="Ricostruisce il segreto da k quote (ASCII o glifi)")
     co.add_argument("--shares-file", help="File con una quota per riga (permessi 0600 obbligatori su POSIX)")
     co.add_argument("--shares-stdin", action="store_true", help="Legge le quote da stdin non interattivo")

@@ -156,7 +156,14 @@ file un nome casuale (`--anonymize`): il nome vero resta solo in `meta.name`. Il
 (`decrypt --restore-name`) usa solo l'ultimo componente di `meta.name` (`/` e `\` sono separatori) e rifiuta nomi
 vuoti, `.` e `..`, caratteri di controllo o di formato Unicode (NUL, override bidi, ...), caratteri riservati di
 Windows (`<>:"|?*`), nomi di dispositivo Windows, punto o spazio finale e più di 255 byte UTF-8; non sovrascrive
-senza `--force`. Nella CLI l'uscita di `encrypt --v4` è binaria (testo solo con `--armor`), perché il formato serve a
+senza `--force`. Con `--restore-name` il nome finale è noto solo dopo l'autenticazione dei metadati, quindi il chiaro
+viene scritto in un parziale `<out-dir>/.krg4-<16 hex>.partial` (0600, creato in esclusiva senza seguire link) e
+rinominato solo dopo `FINAL`. Se il processo muore (crash, kill, spegnimento) il parziale resta e contiene chiaro **non
+autenticato**: a ogni decifratura con `--restore-name` (API: `decrypt_file` con `partial_dir`) l'implementazione rimuove
+da `out-dir` i parziali orfani (`cleanup_orphan_partials`): solo nome esatto `.krg4-` + 16 cifre esadecimali minuscole +
+`.partial`, file regolare (mai symlink, mai seguiti), non modificati da almeno un'ora (`ORPHAN_PARTIAL_MAX_AGE`) e, su
+POSIX, dell'utente corrente con permessi esattamente 0600. Su Windows il controllo di proprietario e permessi non è
+disponibile: valgono nome, tipo e età. Nella CLI l'uscita di `encrypt --v4` è binaria (testo solo con `--armor`), perché il formato serve a
 file di qualsiasi dimensione.
 
 ## Vettori di test

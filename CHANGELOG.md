@@ -4,6 +4,28 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Sicurezza: PSK senza FIDO2, avviso sui segreti di recupero forniti a mano, parziali orfani (AUD-4, AUD-5, AUD-6)
+- **AUD-4**: `encrypt_stream(psk=True, fido2=...)` e `encrypt --v4 --psk --fido2` sono ora rifiutati con un errore
+  chiaro: gli slot FIDO2 aprono la DEK con passphrase + YubiKey senza identita', quindi «identita' E passphrase» non
+  era una proprieta' crittografica. Le buste PSK+FIDO2 gia' create restano leggibili, ma solo dagli slot dei
+  destinatari (identita' E passphrase): il decifratore non prova piu' gli slot FIDO2 con il flag PSK (prima bastava
+  un'identita' qualsiasi, anche sbagliata, con passphrase + YubiKey). La CLI avvisa di ricifrarle. Formato, flag e
+  vettori invariati.
+- **AUD-5**: `recovery split` con un segreto esadecimale fornito dall'utente mostra un avviso forte (attacco a dizionario
+  offline dalla chiave pubblica di recupero) e prosegue solo con conferma interattiva (`si`) o con il nuovo flag
+  `--accept-user-secret` (obbligatorio da stdin non interattivo: **cambia il comportamento degli script** che usavano
+  `--passphrase-stdin` con un hex). **Azione consigliata:** chi ha creato la chiave di recupero prima della PR #37 da una
+  cornice-passphrase (`recovery split --passphrase`) o da un hex derivato da una frase deve **ruotarla** (`recovery new`,
+  `identity from-recovery`, sostituire `recupero.krgpub` anche sul server MCP, ricifrare; le vecchie quote aprono ancora
+  i file gia' creati). Una KDF lenta nel destinatario di recupero resta lavoro futuro (`docs/spec-krg4-recipients.md`).
+- **AUD-6**: `decrypt_file` con `partial_dir` (CLI `decrypt --restore-name`) rimuove all'avvio i parziali orfani
+  `.krg4-<16 hex>.partial` lasciati da decifrature interrotte (chiaro non autenticato): solo nome esatto, file regolari
+  (mai symlink), piu' vecchi di un'ora e, su POSIX, dell'utente corrente con permessi 0600. Nuova funzione
+  `v4.cleanup_orphan_partials`.
+- Test di regressione in `tests/test_recipients.py`, `tests/test_cli_v2.py`, `tests/test_recovery.py`, `tests/test_v4.py`.
+  Aggiornati `docs/spec-krg4-recipients.md`, `docs/spec-krg4.md`, `docs/spec-recovery.md`, `docs/MANUALE.md`,
+  `README.md`, `SECURITY.md`, `docs/review/QUESTIONS.md`.
+
 ### Ganci di test protetti da consenso esplicito (KI-4, PR #36)
 - `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`
   (impostata dalla suite di test, da `conftest.py`, e da `run_ci.py`). Se un hook e' attivo senza consenso la CLI termina

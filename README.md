@@ -214,6 +214,7 @@ kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-f
 - Fino a 16 destinatari (`--to` si ripete; `--to-recovery` aggiunge quello di recupero). `scan` mostra «nessuna KDF
   (solo destinatari)» per le buste create con `--no-passphrase`.
 - `--psk` lega la chiave dei destinatari alla passphrase: il file resta protetto anche se cadessero sia ML-KEM sia P-384.
+  Non si combina con `--fido2` (la YubiKey aprirebbe senza identità): la CLI rifiuta la combinazione.
 - Gli errori di decifratura sono uniformi: non rivelano quale destinatario o slot ha fallito. Le chiavi segrete in
   memoria sono azzerate dopo l'uso (best effort). Conserva comunque una copia di `pc.krgid` e le quote in luoghi diversi.
 - L'AI (o qualunque programma senza identità né quote) può solo cifrare: non ha nulla con cui decifrare.

@@ -83,7 +83,8 @@ risultato, tenendo conto che `_open_recipients_envelope` passa a PASS_SLOT/FIDO2
 **Q12. Modalità PSK.** `v4.py` → `_recipient_key` con `psk_key`, `encrypt_stream(psk=True)`, `_open_recipients_envelope`
 (`info.psk`). Con PSK servono identità **e** passphrase. La chiave di slot è `HKDF(ss ‖ pw_key)`: la separazione fra
 `ss` e `pw_key` (concatenazione senza lunghezze, `ss` di 32 byte fissi) è sufficiente? Ha senso la garanzia dichiarata
-«resta protetto anche se cadessero sia ML-KEM sia P-384»?
+«resta protetto anche se cadessero sia ML-KEM sia P-384»? (AUD-4: PSK + FIDO2 è ora rifiutato in cifratura, perché gli
+slot FIDO2 non dipendono dall'identità; le buste legacy si aprono solo dagli slot dei destinatari. È sufficiente?)
 
 **Q13. Padmé e fuga di lunghezza.** `v4.py` → `padme`, `encrypt_stream` (`total = max(min_pad, padme(logical))`),
 `stream_layout`, `_PlainParser`; confronto con `crypto.py` → `_bucket_size` (NXS3: potenze di 2). La dimensione del file

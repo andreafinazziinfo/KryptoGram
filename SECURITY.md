@@ -42,7 +42,7 @@ Formati e primitive (specifiche: `docs/spec-nxs3.md`, `docs/spec-krg4.md`, `docs
 | --- | --- | --- |
 | NXS3 (predefinito) | Argon2id + XChaCha20-Poly1305 con l'intero header come AAD; secondo fattore YubiKey (FIDO2 PRF) opzionale | Solo firma **Ed25519** opzionale: non e' post-quantum, e' segnalata come non piu' sufficiente da sola (mai rifiutata) |
 | KRG4 (anteprima) | Cifratura a blocchi, padding Padme, nome e metadati cifrati, HKDF-SHA-512; stessa KDF e stesso secondo fattore di NXS3 | Firma ibrida **ML-DSA-87 + ECDSA P-384** (valida solo se verificano entrambe, controllata prima della derivazione della chiave) |
-| KRG4 con destinatari (anteprima) | La chiave del file e' avvolta per ogni destinatario (1-16, nessun identificativo nella busta) | KEM ibrido **ML-KEM-1024 + ECDH P-384**; con `--psk` serve anche la passphrase; senza `--no-passphrase` anche la passphrase apre la busta |
+| KRG4 con destinatari (anteprima) | La chiave del file e' avvolta per ogni destinatario (1-16, nessun identificativo nella busta) | KEM ibrido **ML-KEM-1024 + ECDH P-384**; con `--psk` serve anche la passphrase (`--psk` con `--fido2` e' rifiutato); senza `--no-passphrase` anche la passphrase apre la busta |
 
 Cosa si assume e cosa si vuole impedire:
 
@@ -59,7 +59,12 @@ Cosa si assume e cosa si vuole impedire:
   deterministico; con meno di K quote non si ricava nulla. Le quote vanno conservate su carta, in luoghi diversi, e
   controllate ogni 3 mesi (`kryptogram recovery check`). La derivazione del destinatario di recupero non ha KDF lenta:
   serve un segreto casuale (`recovery new`). `identity from-recovery` rifiuta le quote di `recovery split --passphrase`,
-  perche' la chiave pubblica di recupero sul server permetterebbe di indovinare la passphrase offline.
+  perche' la chiave pubblica di recupero sul server permetterebbe di indovinare la passphrase offline. `recovery split`
+  con un segreto esadecimale fornito dall'utente avvisa e chiede conferma (`--accept-user-secret` da stdin): un hex
+  derivato da una frase ha lo stesso problema. **Chi ha creato la chiave di recupero prima della PR #37 da una
+  cornice-passphrase (`recovery split --passphrase`) o da un hex derivato da una frase deve ruotarla** (`recovery new`,
+  nuovo `identity from-recovery`, sostituire `recupero.krgpub` anche sul server MCP, ricifrare); procedura in
+  `docs/MANUALE.md`. Una KDF lenta per il destinatario di recupero e' lavoro futuro (cambierebbe il formato).
 - **Fuori modello**: dispositivo compromesso (malware, keylogger, memoria), coercizione, analisi del traffico oltre
   l'ordine di grandezza della dimensione.
 
@@ -94,3 +99,9 @@ o FIDO2 finto in silenzio. Non impostare mai queste variabili per dati reali.
 - Estensione VS Code: il testo in chiaro transita brevemente in un file temporaneo privato in `os.tmpdir()`.
 - Il plugin Obsidian non esegue crittografia.
 - `open` e `view` non danno garanzie sul disco: la sovrascrittura dei temporanei non e' garantita su SSD.
+- Le buste KRG4 **PSK+FIDO2** create prima del divieto (AUD-4) si aprono ancora, solo con identita' E passphrase, ma
+  per loro il requisito dell'identita' non e' crittografico: un decifratore diverso le apre con passphrase + YubiKey.
+  La CLI avvisa; ricifrarle senza `--fido2`.
+- `decrypt --restore-name` scrive il chiaro non ancora verificato in `<out-dir>/.krg4-<16 hex>.partial` (0600). Dopo
+  un crash il parziale resta finche' una decifratura successiva nella stessa cartella non lo rimuove (se piu' vecchio di
+  un'ora, solo file regolari dell'utente con 0600; su Windows solo nome, tipo ed eta'). Cancellarlo a mano se serve.

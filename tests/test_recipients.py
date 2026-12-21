@@ -394,6 +394,31 @@ def test_fido2_with_recipients(keys: list[tuple[kem.RecipientSecretKey, kem.Reci
         run(env, PW, prf_provider=FakePrfProvider(b"\x07" * 32, present=set()))
 
 
+def test_psk_with_fido2_rejected_on_encrypt(keys: list[tuple[kem.RecipientSecretKey, kem.RecipientPublicKey]]) -> None:
+    """AUD-4: PSK + FIDO2 non si crea piu' (gli slot YubiKey aprirebbero la busta senza identita')."""
+    _, params = fido_setup()
+    with pytest.raises(ValueError, match="PSK non si combina con FIDO2"):
+        pack(passphrase=PW, recipients=[keys[0][1]], psk=True, fido2=params)
+
+
+def test_legacy_psk_fido2_envelope_needs_the_identity(
+    monkeypatch: pytest.MonkeyPatch, keys: list[tuple[kem.RecipientSecretKey, kem.RecipientPublicKey]],
+) -> None:
+    """AUD-4: le buste PSK+FIDO2 di versioni precedenti restano leggibili con identita' E passphrase, ma il
+    decifratore non prova mai gli slot FIDO2: passphrase + YubiKey + identita' sbagliata non aprono."""
+    provider, params = fido_setup()
+    with monkeypatch.context() as m:  # simula la versione precedente, che permetteva la combinazione
+        m.setattr(kv4, "_reject_psk_with_fido2", lambda *_a: None)
+        env = pack(passphrase=PW, recipients=[keys[0][1]], psk=True, fido2=params)
+    info = kv4.inspect_header(env[: HEADER + ext_len(env)])
+    assert info.psk and info.fido2 and info.slots
+    assert run(env, PW, identities=[keys[0][0]], prf_provider=provider).opened_with == "identity"
+    with pytest.raises(EnvelopeError, match="PSK"):
+        run(env, PW, prf_provider=provider)  # passphrase + YubiKey, senza identita'
+    with pytest.raises(AuthenticationError):
+        run(env, PW, identities=[keys[1][0]], prf_provider=provider)  # identita' sbagliata: FIDO2 non e' provato
+
+
 def test_fido2_requires_passphrase(keys: list[tuple[kem.RecipientSecretKey, kem.RecipientPublicKey]]) -> None:
     _, params = fido_setup()
     with pytest.raises(ValueError, match="FIDO2 richiede la passphrase"):

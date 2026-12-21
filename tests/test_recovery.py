@@ -395,6 +395,7 @@ def term(monkeypatch: pytest.MonkeyPatch) -> Terminal:
     t = Terminal()
     monkeypatch.setattr("sys.stdin", FakeTty())
     monkeypatch.setattr(getpass, "getpass", t.getpass)
+    monkeypatch.setattr("builtins.input", t.getpass)  # conferma interattiva di 'recovery split' (AUD-5)
     return t
 
 
@@ -470,7 +471,7 @@ def test_cli_param_errors(term: Terminal) -> None:
 
 def test_cli_split_hex_and_combine_interactive(capsys: pytest.CaptureFixture[str], term: Terminal) -> None:
     secret = "00112233445566778899aabbccddeeff"
-    term.answers += [secret, secret]
+    term.answers += ["si", secret, secret]
     assert run("recovery", "split", "-k", "3", "-n", "4", "--identifier", "acde") == 0
     shares = shares_from(capsys.readouterr().out)
     assert "Segreto esadecimale da dividere: " in term.prompts and "Conferma segreto: " in term.prompts
@@ -485,13 +486,13 @@ def test_cli_split_hex_and_combine_interactive(capsys: pytest.CaptureFixture[str
 def test_cli_split_hex_mismatch_wrong_size_and_non_hex(term: Terminal) -> None:
     term.answers += ["00" * 16, "11" * 16]
     with pytest.raises(rec.RecoveryError, match="non coincidono"):
-        run("recovery", "split")
+        run("recovery", "split", "--accept-user-secret")
     term.answers += ["00" * 15, "00" * 15]
     with pytest.raises(rec.RecoveryError, match="16, 20, 24, 28, 32, 64"):
-        run("recovery", "split")
+        run("recovery", "split", "--accept-user-secret")
     term.answers += ["zz" * 16, "zz" * 16]
     with pytest.raises(rec.RecoveryError, match="esadecimale"):
-        run("recovery", "split")
+        run("recovery", "split", "--accept-user-secret")
 
 
 def test_cli_split_passphrase_roundtrip_and_hex_override(capsys: pytest.CaptureFixture[str], term: Terminal) -> None:
@@ -523,7 +524,27 @@ def test_cli_split_stdin_requires_explicit_flag(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(rec.RecoveryError, match="stdin non interattivo"):
         run("recovery", "split")
     monkeypatch.setattr("sys.stdin", io.StringIO("00" * 16 + "\n"))
-    assert run("recovery", "split", "--passphrase-stdin") == 0
+    with pytest.raises(rec.RecoveryError, match="--accept-user-secret"):  # AUD-5: serve la conferma esplicita
+        run("recovery", "split", "--passphrase-stdin")
+    monkeypatch.setattr("sys.stdin", io.StringIO("00" * 16 + "\n"))
+    assert run("recovery", "split", "--passphrase-stdin", "--accept-user-secret") == 0
+
+
+def test_cli_split_user_secret_warning_and_confirmation(capsys: pytest.CaptureFixture[str], term: Terminal) -> None:
+    """AUD-5: il segreto esadecimale fornito dall'utente richiede un avviso forte e una conferma esplicita."""
+    term.answers += ["no"]
+    with pytest.raises(rec.RecoveryError, match="annullato"):
+        run("recovery", "split")
+    err = capsys.readouterr().err
+    assert "ATTENZIONE" in err and "dizionario offline" in err and "recovery new" in err
+    assert term.prompts == [term.prompts[0]] and "si" in term.prompts[0]  # nessun segreto chiesto prima del si
+    term.answers += ["sì", "ab" * 16, "ab" * 16]
+    assert run("recovery", "split") == 0
+    assert "ATTENZIONE" in capsys.readouterr().err
+    term.answers += ["ab" * 16, "ab" * 16]
+    assert run("recovery", "split", "--accept-user-secret") == 0  # flag esplicito: avviso, nessuna domanda
+    cap = capsys.readouterr()
+    assert "ATTENZIONE" in cap.err and "ab" * 16 not in cap.err
 
 
 def test_cli_combine_refuses_non_tty_stdout(term: Terminal) -> None:

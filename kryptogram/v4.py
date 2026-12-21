@@ -30,6 +30,7 @@ import io
 import json
 import os
 import secrets
+import stat
 import struct
 import time
 import unicodedata
@@ -94,6 +95,8 @@ __all__ = [
     "verify_envelope_signature",
     "encrypt_file",
     "decrypt_file",
+    "cleanup_orphan_partials",
+    "ORPHAN_PARTIAL_MAX_AGE",
     "atomic_write",
     "pack_krg4",
     "unpack_krg4",
@@ -650,6 +653,14 @@ def _plain_blocks(src: BinaryIO, size: int, head: bytes, total: int, chunk_size:
         raise ValueError("la sorgente e' piu' lunga della dimensione dichiarata")
 
 
+def _reject_psk_with_fido2(psk: bool, fido2: Fido2EncryptParams | None) -> None:
+    """AUD-4: PSK promette "identita' E passphrase", ma gli slot FIDO2 aprono la DEK con passphrase + YubiKey senza
+    identita'. La combinazione e' quindi rifiutata in cifratura (le buste legacy restano leggibili, vedi spec)."""
+    if psk and fido2 is not None:
+        raise ValueError("PSK non si combina con FIDO2: gli slot YubiKey aprirebbero la busta senza identita' "
+                         "(servono identita' E passphrase); usare PSK oppure FIDO2")
+
+
 def _recipient_key(ss: bytes, psk_key: bytes, salt: bytes, ct: bytes) -> bytes:
     return hkdf_sha512(ss + psk_key, salt, KEY_INFO_RECIPIENT + ct, KEY_LEN)
 
@@ -700,7 +711,8 @@ def encrypt_stream(
     non c'e' alcun segreto (``kdf_id`` 0, modalita' "AI cieca": la busta si apre solo con un'identita' o con il
     recupero). Con ``passphrase`` e senza FIDO2/PSK la passphrase apre la DEK da sola (``PASS_SLOT``). ``psk=True``:
     la chiave di ogni destinatario e' legata alla passphrase (servono identita' **e** passphrase, nessun PASS_SLOT).
-    FIDO2 richiede sempre la passphrase.
+    FIDO2 richiede sempre la passphrase. ``psk=True`` insieme a ``fido2`` e' rifiutato (AUD-4): gli slot FIDO2 aprono
+    la DEK con passphrase + YubiKey senza identita', quindi la promessa "identita' **e** passphrase" non reggerebbe.
     """
     _require_secretstream()
     recips = _validate_recipients(recipients)
@@ -715,6 +727,7 @@ def encrypt_stream(
             raise ValueError("PSK richiede la passphrase")
     if psk and not recips:
         raise ValueError("PSK richiede almeno un destinatario")
+    _reject_psk_with_fido2(psk, fido2)
     use_kdf = passphrase is not None
     if use_kdf:
         _require_argon2()
@@ -921,7 +934,10 @@ def _open_recipients_envelope(
                 return _Opened(dek, "pass-slot")
             except AuthenticationError:
                 pass
-        if info.slots and provider is not None:
+        # AUD-4: una busta PSK si apre solo dagli slot dei destinatari (identita' E passphrase). Le buste legacy
+        # PSK+FIDO2 (oggi rifiutate in cifratura) restano leggibili con l'identita', ma qui gli slot FIDO2 non sono
+        # mai provati: altrimenti passphrase + YubiKey + un'identita' qualsiasi (sbagliata) aprirebbero la busta.
+        if info.slots and provider is not None and not info.psk:
             try:
                 dek, cred = _unwrap_dek(info, pw_key, provider)
             except AuthenticationError:
@@ -1218,6 +1234,57 @@ def _open_partial(path: Path) -> tuple[BinaryIO, Path]:
     return os.fdopen(fd, "w+b"), partial
 
 
+# Parziali con nome casuale (``decrypt_file`` con ``dst`` funzione, cioe' ``--restore-name``): ``.krg4-`` + 16 cifre
+# esadecimali minuscole + ``.partial`` (suffisso di _open_partial). Contengono chiaro scritto PRIMA della verifica di
+# FINAL: dopo un crash vanno rimossi (AUD-6).
+ORPHAN_PARTIAL_PREFIX = ".krg4-"
+ORPHAN_PARTIAL_MAX_AGE = 3600  # secondi dall'ultima modifica (una decifratura viva riscrive il file a ogni blocco)
+_ORPHAN_HEX = frozenset("0123456789abcdef")
+_ORPHAN_SUFFIX = ".partial"
+_ORPHAN_NAME_LEN = len(ORPHAN_PARTIAL_PREFIX) + 16 + len(_ORPHAN_SUFFIX)
+
+
+def _is_orphan_partial_name(name: str) -> bool:
+    return (len(name) == _ORPHAN_NAME_LEN and name.startswith(ORPHAN_PARTIAL_PREFIX) and name.endswith(_ORPHAN_SUFFIX)
+            and set(name[len(ORPHAN_PARTIAL_PREFIX):-len(_ORPHAN_SUFFIX)]) <= _ORPHAN_HEX)
+
+
+def cleanup_orphan_partials(directory: str | os.PathLike[str], *, max_age: float = ORPHAN_PARTIAL_MAX_AGE,
+                            now: float | None = None) -> int:
+    """Rimuove da ``directory`` i parziali ``.krg4-<16 hex>.partial`` lasciati da una decifratura interrotta (AUD-6).
+
+    Solo voci che sembrano create da KryptoGram: nome esatto (prefisso + 16 cifre esadecimali minuscole + suffisso),
+    file regolare (``lstat``: un symlink non e' mai seguito ne' toccato), non modificato da almeno ``max_age`` secondi
+    e, su POSIX, con proprietario = utente corrente e permessi esattamente 0600. Le sottodirectory non sono visitate.
+    Ogni errore e' ignorato (best effort). Restituisce il numero di file rimossi.
+    """
+    base = Path(directory)
+    current = time.time() if now is None else now
+    uid = os.getuid() if hasattr(os, "getuid") else None
+    removed = 0
+    try:
+        entries = list(os.scandir(base))
+    except OSError:
+        return 0
+    for entry in entries:
+        if not _is_orphan_partial_name(entry.name):
+            continue
+        try:
+            st = os.lstat(entry.path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode) or current - st.st_mtime < max_age:
+            continue
+        if uid is not None and (st.st_uid != uid or stat.S_IMODE(st.st_mode) != 0o600):
+            continue
+        try:
+            os.unlink(entry.path)  # unlink non segue i link: al massimo rimuove la voce stessa
+        except OSError:
+            continue
+        removed += 1
+    return removed
+
+
 def _commit(partial: Path, final: Path, overwrite: bool) -> None:
     """Rinomina ``partial`` in ``final``. Senza ``overwrite`` fallisce se ``final`` esiste (``FileExistsError``)."""
     if overwrite:
@@ -1293,13 +1360,16 @@ def decrypt_file(
     parziale vive in ``partial_dir`` (obbligatoria) con nome casuale e la funzione e' chiamata dopo l'autenticazione
     dei metadati, prima dei dati (puo' sollevare per rifiutare). ``finalize(partial, result)`` puo' riscrivere il
     parziale prima della rinomina. A ogni errore il parziale e' cancellato. Restituisce ``(risultato, percorso)``.
+    Con ``partial_dir``, prima di iniziare rimuove i parziali orfani di decifrature interrotte
+    (:func:`cleanup_orphan_partials`).
     """
     chosen: list[Path] = []
     on_meta: Callable[[dict[str, Any]], None] | None = None
     if callable(dst):
         if partial_dir is None:
             raise ValueError("partial_dir e' obbligatoria quando dst e' una funzione")
-        partial_target = Path(partial_dir) / f".krg4-{secrets.token_hex(8)}"
+        cleanup_orphan_partials(partial_dir)  # AUD-6: parziali di decifrature interrotte (crash, kill)
+        partial_target = Path(partial_dir) / f"{ORPHAN_PARTIAL_PREFIX}{secrets.token_hex(8)}"
         resolver = dst
 
         def on_meta(meta: dict[str, Any]) -> None:
