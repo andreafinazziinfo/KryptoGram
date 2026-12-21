@@ -6,6 +6,11 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 - **Sicurezza**: `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` (impostata dalla suite di test, da `conftest.py`, e da `run_ci.py`). Se un hook e' attivo senza consenso la CLI termina con errore chiaro (exit code != 0) invece di cifrare con KDF debole o usare una YubiKey finta. Nuovi test in `tests/test_ki4_test_hooks_guard.py`; KI-4 segnato come corretto.
 
+## [Non rilasciato] - allineamento documentazione @noble/post-quantum 0.8.0 (KI-28)
+
+- Documentazione: `web/README.md`, `docs/pq-design.md`, `docs/RELEASE.md`, gli esempi in `scripts/release/verify_noble.mjs` e `tests/vectors/kem_noble_check.mjs` e `NOBLE_VERSION` del job `release-tools` in `.github/workflows/ci.yml` citano ora `@noble/post-quantum` 0.8.0, come `web/package.json` e il bundle vendorizzato. `NOBLE_VERSION` serve solo al verificatore SLH-DSA indipendente (non ricostruisce il bundle). Restano 0.7.1 solo i riferimenti storici ai vettori generati con quella versione.
+- Il docstring di `kryptogram/pq.py` non parla piu' di «prototipo non collegato al formato busta»: descrive il ruolo reale (firma ibrida usata da KRG4). Nessuna modifica al comportamento del codice.
+
 ## [Non rilasciato] - fix worker KDF del Web Terminal
 
 - **Fix**: `web/kdf-worker.js` accetta ora salt da 16 byte (NXS3) e da 32 byte (KRG4). Prima rifiutava il salt KRG4, quindi nel browser (dove il worker e' attivo) i file KRG4 con passphrase non si aprivano. Aggiunti test sul percorso worker con salt da 32 byte.

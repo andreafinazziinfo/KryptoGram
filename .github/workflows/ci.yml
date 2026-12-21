@@ -128,7 +128,7 @@ jobs:
     env:
       LIBOQS_VERSION: "0.16.0"
       OQS_INSTALL_PATH: ${{ github.workspace }}/.oqs-install
-      NOBLE_VERSION: "0.7.1"
+      NOBLE_VERSION: "0.8.0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
