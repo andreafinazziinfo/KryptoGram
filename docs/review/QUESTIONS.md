@@ -98,7 +98,8 @@ lunghezze di `meta` (nome file lungo) aggiungono fughe?
 scalare P-384 dallo stesso `secret` con `info` diverse è sana? (b) Il segreto ricostruito può essere una **passphrase
 codificata** (`recovery split --passphrase`): se poi si usa lo stesso segreto per `identity from-recovery`, la chiave
 pubblica di recupero, che si copia sul server, permette un attacco a dizionario offline senza KDF lenta (KI-2).
-Serve un controllo o una KDF? (c) Rifiuto/campionamento dello scalare: il ciclo fino a 256 tentativi è corretto?
+Ora `public_from_recovery` rifiuta la cornice di passphrase (KI-2/KI-19 corretti): il controllo basta, o serve anche
+una KDF? (c) Rifiuto/campionamento dello scalare: il ciclo fino a 256 tentativi è corretto?
 (d) Chi ottiene K quote ottiene la chiave che apre **tutti** i file con destinatario di recupero, per sempre: accettabile?
 
 **Q15. Slot FIDO2 «LUKS-style».** `v4.py` → `_prepare_slots`, `_slots_block`, `_unwrap_dek`, `_validate_credentials`;

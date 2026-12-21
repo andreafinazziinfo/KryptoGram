@@ -8,6 +8,16 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Sicurezza: destinatario di recupero solo da segreti casuali (KI-2, KI-19)
+- `identity from-recovery` rifiuta con un errore chiaro le quote di `recovery split --passphrase` (cornice `KP`): la
+  derivazione del destinatario di recupero (HKDF, senza KDF lenta) avrebbe permesso, a chi vede la chiave pubblica di
+  recupero sul server dell'AI, un attacco a dizionario offline sulla passphrase. Nessuna chiave pubblica viene scritta o
+  stampata; il messaggio non contiene il segreto. Il controllo e' in `identity.public_from_recovery` (nuova funzione
+  `identity.is_passphrase_recovery_secret`).
+- Nessun cambio al formato KRG4, a `kem.recovery_keypair` ne' ai vettori: `decrypt --recovery` apre come prima tutte le
+  buste gia' create. Aggiornati `docs/spec-krg4-recipients.md`, `docs/spec-recovery.md`, `docs/MANUALE.md`,
+  `SECURITY.md` e `docs/review/KNOWN_ISSUES.md`. Test in `tests/test_recipients.py` e `tests/test_cli_v2.py`.
+
 ### Pacchetto per la revisione di sicurezza esterna
 - Nuova cartella `docs/review/`: `REVIEW.md` (punto d'ingresso, con riassunto in inglese: perimetro, come ottenere/verificare
   il codice e far girare i test, mappa dei file critici, come segnalare), `PRIMITIVES.md` (primitive, librerie e versioni,

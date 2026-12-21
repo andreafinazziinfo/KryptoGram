@@ -514,6 +514,30 @@ def test_recovery_public_key_and_decrypt(tmp_path: Path, plain: Path, cfg: dict[
     assert r.returncode == 0, r.stderr
 
 
+def test_from_recovery_rejects_passphrase_shares(tmp_path: Path, cfg: dict[str, str]) -> None:
+    """KI-2/KI-19: 'identity from-recovery' rifiuta le quote di 'recovery split --passphrase' senza scrivere nulla."""
+    from kryptogram import recovery
+
+    secret_text = "frase-di-prova-ki19"
+    frame = recovery.encode_passphrase_secret(secret_text)
+    shares = [s.encode() for s in recovery.split_secret(frame, 2, 3, "pass")]
+    pub = tmp_path / "recovery.krgpub"
+    for extra in ((), ("--out", str(pub)), ("--armor", "kg32")):
+        r = krg("identity", "from-recovery", "--passphrase-stdin", *extra, stdin=f"{shares[0]}\n{shares[1]}\n",
+                env=cfg)
+        assert r.returncode == 1 and "Traceback" not in r.stderr
+        assert "recovery split --passphrase" in r.stderr and "recovery new" in r.stderr
+        out = r.stdout + r.stderr
+        assert secret_text not in out and frame.hex() not in out and not any(s in out for s in shares)
+        assert "kgpk" not in r.stdout
+    assert not pub.exists()
+    # le stesse quote con un segreto casuale funzionano ancora
+    good = recovery_shares()
+    r = krg("identity", "from-recovery", "--passphrase-stdin", "--out", str(pub), stdin=f"{good[0]}\n{good[1]}\n",
+            env=cfg)
+    assert r.returncode == 0 and pub.stat().st_size == 1666, r.stderr
+
+
 def test_recovery_and_identity_together_and_armored_pub(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
     pub = make_identity(cfg)
     shares = recovery_shares()

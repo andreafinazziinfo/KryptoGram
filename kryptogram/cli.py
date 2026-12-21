@@ -982,6 +982,8 @@ def cmd_identity(args: argparse.Namespace) -> int:
         secret = _collect_recovery_secret(args)
         try:
             pk = kryptogram_identity.public_from_recovery(bytes(secret))
+        except kryptogram_identity.IdentityError as exc:
+            raise CliError(str(exc)) from exc
         finally:
             secret[:] = bytes(len(secret))
         if args.outp:

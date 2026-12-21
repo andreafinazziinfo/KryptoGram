@@ -8,7 +8,9 @@ Un'identita' ``NOME`` vive nella cartella di configurazione (``<config>/identiti
 - ``NOME.krgpub``: la chiave pubblica (1666 byte, binaria; condivisibile anche come armatura kg32 con HRP ``kgpk``).
 
 Il destinatario di recupero non ha file: si deriva in memoria dal segreto codex32 (:func:`public_from_recovery`,
-:func:`kryptogram.kem.recovery_keypair`).
+:func:`kryptogram.kem.recovery_keypair`). La derivazione non ha KDF lenta: per questo si accettano solo segreti ad alta
+entropia (master secret casuale di ``recovery new``) e si rifiuta la cornice di passphrase di ``recovery split
+--passphrase`` (KI-2/KI-19 in ``docs/review/KNOWN_ISSUES.md``).
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import glyphs, kem
+from . import recovery as krecovery
 from . import v4 as kv4
 from .crypto import KDFParams, KDFProfile
 from .fido2 import Fido2EncryptParams, PrfProvider, config_dir
@@ -41,6 +44,7 @@ __all__ = [
     "armor_public",
     "parse_public",
     "read_public_file",
+    "is_passphrase_recovery_secret",
     "public_from_recovery",
     "describe_public",
 ]
@@ -139,8 +143,24 @@ def read_public_file(path: str | os.PathLike[str]) -> kem.RecipientPublicKey:
     return parse_public(data)
 
 
+def is_passphrase_recovery_secret(secret: bytes) -> bool:
+    """True se ``secret`` e' la cornice di passphrase di ``recovery split --passphrase`` (segreto a bassa entropia)."""
+    return krecovery.decode_passphrase_secret(bytes(secret)) is not None
+
+
 def public_from_recovery(secret: bytes) -> kem.RecipientPublicKey:
-    """Chiave pubblica del destinatario di recupero (derivata dal segreto codex32; il segreto non e' conservato)."""
+    """Chiave pubblica del destinatario di recupero (derivata dal segreto codex32; il segreto non e' conservato).
+
+    Rifiuta un segreto-passphrase: la derivazione (HKDF, nessuna KDF lenta) renderebbe la chiave pubblica, che finisce
+    sul server dell'AI, un bersaglio per un attacco a dizionario offline sulla passphrase. Servono quote di un segreto
+    casuale (``recovery new``). Il messaggio d'errore non contiene il segreto.
+    """
+    if is_passphrase_recovery_secret(secret):
+        raise IdentityError(
+            "le quote contengono una passphrase (create con 'recovery split --passphrase'): non si puo' usare come "
+            "destinatario di recupero, perche' dalla chiave pubblica si potrebbe indovinare la passphrase offline. "
+            "Crea un segreto casuale con 'kryptogram recovery new' e ricava da quelle quote la chiave di recupero"
+        )
     return kem.recovery_keypair(secret)[1]
 
 
