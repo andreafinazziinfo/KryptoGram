@@ -112,10 +112,16 @@ krg-review-<commit>/
    (tutte le righe devono dare `OK`).
 3. **Riproducibilità.** Chi dispone del repository può rifare l'archivio:
    `python scripts/make_review_bundle.py --commit <commit>` e confrontare l'hash (due esecuzioni sullo stesso commit
-   producono lo stesso file byte per byte; vedi `tests/test_review_bundle.py`).
+   producono lo stesso file byte per byte; vedi `tests/test_review_bundle.py`). Senza `--commit` si impacchetta `HEAD`;
+   `--out-dir <cartella>` cambia la cartella di uscita (default `dist/` nella radice del repository, non versionata) e
+   `--repo <percorso>` indica un altro clone. Lo script stampa l'impronta SHA-256 e la scrive anche in
+   `<archivio>.sha256`. Contiene **solo** il commit indicato, non le modifiche non committate: per consegnare la
+   documentazione aggiornata, generare il pacchetto da un commit di `main` che la contiene. L'hash non è scritto nei
+   documenti del repository (cambierebbe a ogni commit): si comunica a parte (punto 1).
 4. **Repository.** Il commit completo è in `COMMIT.txt`. Se si lavora su un clone: `git rev-parse HEAD` deve restituire
-   lo stesso valore. Il commit di partenza su cui questo pacchetto è stato preparato è
-   `d709eb3dd063487a191c72cc99b6bb24e74898d2` (ramo `main`); il commit del pacchetto è quello nel nome dell'archivio.
+   lo stesso valore. Il commit su cui fu scritta la prima versione di questo pacchetto era
+   `d709eb3dd063487a191c72cc99b6bb24e74898d2` (ramo `main`; dato storico); il commit da esaminare è quello nel nome
+   dell'archivio e in `COMMIT.txt`.
 5. **Dipendenze del Web Terminal.** I file in `web/vendor/` sono copie di pacchetti npm; gli hash sono in
    `web/vendor/README.md` e verificati da `web/test/vendor.test.js`. Il bundle `noble-pq.min.js` si ricostruisce con
    `cd web && npm ci && npm run build:vendor` (deve produrre lo stesso sha256).
@@ -165,17 +171,17 @@ Note:
 
 ### 5.1 Risultati alla preparazione
 
-I numeri esatti riportati qui sono quelli osservati prima del commit del pacchetto; il revisore deve poterli
-riprodurre. Eventuali differenze vanno segnalate.
+I numeri esatti riportati qui sono quelli osservati su `main` dopo la PR #37 (commit `9adc220`) in un ambiente Linux
+senza liboqs; il revisore deve poterli riprodurre. Eventuali differenze vanno segnalate.
 
 | Controllo | Esito osservato |
 | --- | --- |
-| `python -m pytest -q` | 1001 passati, 14 saltati prima di aggiungere `tests/test_review_bundle.py` (8 test in più). Saltati: liboqs nativa assente (SLH-DSA e backend alternativo), `blake3` e `tkinter` assenti, test dei permessi eseguito come root: vedi `pytest -rs` |
+| `python -m pytest -q` | 1020 passati, 15 saltati. Saltati: liboqs nativa assente (SLH-DSA e backend alternativo), `blake3` e `tkinter` assenti, test dei permessi eseguito come root: vedi `pytest -rs` |
 | `ruff check .` | nessun problema |
 | `mypy --config-file mypy.ini -p kryptogram` | nessun problema (20 file sorgente) |
 | `bandit -q -ll -r kryptogram` | nessuna segnalazione |
 | `tests/vectors/*.py --check`, `make_wordlist.py --check` | OK |
-| `cd web && npm ci && npm test` | 116 test passati, 0 falliti; `npm ci`: 0 vulnerabilità segnalate |
+| `cd web && npm ci && npm test` | 118 test passati, 0 falliti; `npm ci`: 0 vulnerabilità segnalate |
 | `python run_ci.py` | «Tutti gli stage superati» (7 stage) |
 
 ## 6. Mappa dei file critici per la sicurezza
