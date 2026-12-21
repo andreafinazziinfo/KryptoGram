@@ -100,7 +100,7 @@ Scaricare gli asset della release (wheel o sdist, `SHA256SUMS`, `SHA512SUMS`, `S
 3. **Cross-check indipendente** con un'altra implementazione (Node + `@noble/post-quantum`, JavaScript puro, non sottoposta ad audit: serve solo come seconda opinione, non sostituisce la verifica 2):
 
    ```bash
-   mkdir /tmp/noble && (cd /tmp/noble && npm init -y && npm install --ignore-scripts @noble/post-quantum@0.7.1)
+   mkdir /tmp/noble && (cd /tmp/noble && npm init -y && npm install --ignore-scripts @noble/post-quantum@0.8.0)
    NOBLE_DIR=/tmp/noble node scripts/release/verify_noble.mjs kg-release.pk SHA512SUMS SHA512SUMS.slhdsa.sig
    ```
 

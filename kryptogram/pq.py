@@ -1,7 +1,10 @@
-"""KryptoGram - prototipo di firma ibrida post-quantum (ML-DSA-87 + ECDSA P-384).
+"""KryptoGram - firma ibrida post-quantum (ML-DSA-87 + ECDSA P-384) per il formato KRG4.
 
-Stato: PROTOTIPO dietro extra opzionale. Non e' collegato al formato busta (NXS3 / futuro KRG4).
-Vedi ``docs/pq-design.md`` per il disegno, le codifiche e il modello di minaccia.
+Ruolo: ``pq.py`` e' il modulo di firma usato dalla busta KRG4 (``kryptogram/v4.py``, TLV SIGNER e firma di 4723 byte;
+vedi ``docs/spec-krg4.md``, suite firma 0x02) e dalla CLI/MCP per generare, leggere e verificare le chiavi composite.
+Fornisce chiavi composite, ``sign``/``verify``, la costruzione del messaggio ``M'`` e ``classify_signature``. Sta dietro
+l'extra opzionale ``pq``. La lettura NXS3 resta indipendente da questo modulo (le firme NXS3 solo Ed25519 sono solo
+classificate, non prodotte). Vedi ``docs/pq-design.md`` per il disegno, le codifiche e il modello di minaccia.
 
 Regola fondamentale: la firma ibrida e' valida solo se ENTRAMBE le componenti (ML-DSA-87 ed ECDSA P-384) verificano,
 sullo stesso messaggio composito ``M'`` che lega tag di dominio, hash della chiave pubblica composita, prefisso e
