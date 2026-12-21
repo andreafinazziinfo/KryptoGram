@@ -250,7 +250,7 @@ class BlindPolicy:
         else:
             cand = folder / (fixed if fixed is not None else src.name + ".krg")
         if not cand.name.endswith(".krg"):
-            # Solo nomi .krg: con overwrite=true l'AI non puo' cosi' sovrascrivere file qualsiasi della cartella.
+            # Solo nomi .krg: l'AI non puo' creare file di altro tipo (e l'MCP non sovrascrive mai nulla).
             raise McpError("il file di destinazione deve avere estensione .krg")
         if _is_forbidden_name(cand.name) or cand.name.endswith(".partial"):
             raise McpError("nome di destinazione non ammesso")
@@ -278,22 +278,22 @@ class BlindPolicy:
         return real
 
     # -- strumenti --------------------------------------------------------------------
-    def encrypt_file(self, path: str, out_path: str | None = None, overwrite: bool = False,
-                     anonymize: bool = False) -> dict[str, Any]:
-        """Cifra ``path`` in KRG4 verso le chiavi pubbliche configurate (nessun segreto). Non cancella l'originale."""
+    def encrypt_file(self, path: str, out_path: str | None = None, anonymize: bool = False) -> dict[str, Any]:
+        """Cifra ``path`` in KRG4 verso le chiavi pubbliche configurate (nessun segreto). Non cancella l'originale
+        e non sovrascrive mai una destinazione esistente (AUD-1/KI-11: nessun parametro ``overwrite``)."""
         src, fd, size = self._open_source(path)
         try:
             out = self._output_path(src, out_path, bool(anonymize))
-            if os.path.lexists(out) and not overwrite:
-                raise McpError("la destinazione esiste gia': nessuna sovrascrittura (usare overwrite=true)")
+            if os.path.lexists(out):
+                raise McpError("il file esiste: scegli un altro nome (l'MCP non sovrascrive mai)")
             try:
                 with os.fdopen(fd, "rb") as fin:
                     fd = -1
-                    with kv4.atomic_write(out, overwrite=bool(overwrite)) as dst:
+                    with kv4.atomic_write(out, overwrite=False) as dst:
                         written = kv4.encrypt_stream(fin, size, dst, None, recipients=self.recipients,
                                                      name=None if anonymize else src.name)
             except FileExistsError:
-                raise McpError("la destinazione esiste gia': nessuna sovrascrittura") from None
+                raise McpError("il file esiste: scegli un altro nome (l'MCP non sovrascrive mai)") from None
             except ValueError as exc:
                 raise McpError(f"cifratura non riuscita (il file e' cambiato durante la lettura?): {exc}") from None
             except OSError as exc:
@@ -447,11 +447,11 @@ def build_server(policy: BlindPolicy) -> Any:
                       "contenuti: solo cifratura, elenco/scan, verifica della struttura/firma e impronta pubblica."),
     )
 
-    def encrypt_file(path: str, out_path: str | None = None, overwrite: bool = False,
-                     anonymize: bool = False) -> dict[str, Any]:
+    def encrypt_file(path: str, out_path: str | None = None, anonymize: bool = False) -> dict[str, Any]:
         """Cifra un file (KRG4) verso le chiavi pubbliche configurate, senza segreti. Non cancella l'originale e
-        non sovrascrive se overwrite e' false. anonymize: nome casuale .krg e nome originale omesso."""
-        return policy.encrypt_file(path, out_path, overwrite, anonymize)
+        non sovrascrive mai: se la destinazione esiste, errore (scegli un altro nome). anonymize: nome casuale .krg
+        e nome originale omesso."""
+        return policy.encrypt_file(path, out_path, anonymize)
 
     def list_files(dir: str, recursive: bool = False) -> dict[str, Any]:
         """Elenca i file di una cartella autorizzata con tipo di busta e rischio (solo metadati dell'header)."""
