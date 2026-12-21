@@ -2,6 +2,11 @@
 
 Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
+## [Non rilasciato] - allineamento documentazione @noble/post-quantum 0.8.0 (KI-28)
+
+- Documentazione: `web/README.md`, `docs/pq-design.md`, `docs/RELEASE.md`, gli esempi in `scripts/release/verify_noble.mjs` e `tests/vectors/kem_noble_check.mjs` e `NOBLE_VERSION` del job `release-tools` in `.github/workflows/ci.yml` citano ora `@noble/post-quantum` 0.8.0, come `web/package.json` e il bundle vendorizzato. `NOBLE_VERSION` serve solo al verificatore SLH-DSA indipendente (non ricostruisce il bundle). Restano 0.7.1 solo i riferimenti storici ai vettori generati con quella versione.
+- Il docstring di `kryptogram/pq.py` non parla piu' di «prototipo non collegato al formato busta»: descrive il ruolo reale (firma ibrida usata da KRG4). Nessuna modifica al comportamento del codice.
+
 ## [Non rilasciato] - fix worker KDF del Web Terminal
 
 - **Fix**: `web/kdf-worker.js` accetta ora salt da 16 byte (NXS3) e da 32 byte (KRG4). Prima rifiutava il salt KRG4, quindi nel browser (dove il worker e' attivo) i file KRG4 con passphrase non si aprivano. Aggiunti test sul percorso worker con salt da 32 byte.
