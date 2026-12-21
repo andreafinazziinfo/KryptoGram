@@ -158,7 +158,8 @@ Note:
   vulnerabilità note delle dipendenze di runtime.
 - Le variabili d'ambiente `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` sono **ganci di test insicuri**
   (KDF ridotta e YubiKey simulata); sono usate da `run_ci.py` e dai test, non vanno mai usate per dati veri (vedi
-  `KNOWN_ISSUES.md`).
+  `KNOWN_ISSUES.md`, KI-4). Funzionano solo se è impostata anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` (la impostano i test);
+  altrimenti la CLI si rifiuta di proseguire con un errore.
 - Per provare la CLI a mano con parametri KDF reali: `python -m kryptogram encrypt --help`,
   `python -m kryptogram decrypt --help`. L'uso interattivo chiede la passphrase senza mostrarla.
 

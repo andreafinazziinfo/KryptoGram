@@ -187,7 +187,7 @@ le proprietà dichiarate in `THREAT_MODEL.md`, sezione 7?
 
 **Q28. Ganci di test raggiungibili in produzione.** `cli.py` → `_kdf_for_encrypt` (`KRYPTOGRAM_TEST_FAST_KDF=1`:
 m=8192, t=1, p=1), `_get_provider` (`KRYPTOGRAM_TEST_FAKE_FIDO2=1` → `fido2.FakePrfProvider` con seme fisso pubblico,
-`_FAKE_FIDO2_SEED`). Compaiono solo con un avviso su stderr: chi controlla l'ambiente del processo può indebolire una
+`_FAKE_FIDO2_SEED`). Prima compariva solo un avviso su stderr; ora servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` e, senza, la CLI esce con errore (KI-4 corretto). Resta la domanda: chi controlla l'ambiente del processo può indebolire una
 cifratura senza che l'utente se ne accorga in uno script? Va rimosso dal codice di produzione? (KI-4)
 
 **Q29. Catena di fornitura e rilascio.** `.github/workflows/ci.yml`, `release.yml`, `docs/RELEASE.md`, `scripts/release/slhdsa.py`,
