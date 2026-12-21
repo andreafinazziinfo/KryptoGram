@@ -4,6 +4,8 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+- Documentazione: aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
+
 ### Sicurezza: l'MCP non puo' piu' sovrascrivere buste esistenti (AUD-1, KI-11)
 - Rimosso del tutto il parametro `overwrite` dallo strumento MCP `encrypt_file` (firma, docstring, schema JSON). Se la
   destinazione esiste, errore chiaro «il file esiste: scegli un altro nome» e la busta resta intatta byte per byte: un'AI
