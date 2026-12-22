@@ -537,7 +537,7 @@ def encode_passphrase_secret(passphrase: str) -> bytes:
     return frame.ljust(size, b"\x00")
 
 
-def decode_passphrase_secret(seed: bytes) -> str | None:
+def decode_passphrase_secret(seed: bytes | bytearray) -> str | None:
     """Restituisce la passphrase se ``seed`` e' una cornice valida, altrimenti None (segreto binario)."""
     if len(seed) not in PASSPHRASE_FRAME_SIZES or not seed.startswith(PASSPHRASE_MAGIC):
         return None

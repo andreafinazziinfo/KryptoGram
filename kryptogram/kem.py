@@ -28,6 +28,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._memory import join_secret, wipe
 from .pq import PQBackendUnavailableError
 
 __all__ = [
@@ -122,17 +123,17 @@ def validate_ciphertext(ct: bytes) -> None:
         raise KemError("ciphertext KEM: punto P-384 non valido")
 
 
-def _scalar_valid(scalar: bytes) -> bool:
+def _scalar_valid(scalar: bytes | bytearray) -> bool:
     return len(scalar) == SCALAR_LEN and 1 <= int.from_bytes(scalar, "big") < _N
 
 
-def _p384_public(scalar: bytes) -> bytes:
+def _p384_public(scalar: bytes | bytearray) -> bytes:
     ec, _, Encoding, PublicFormat = _backend()
     key = ec.derive_private_key(int.from_bytes(scalar, "big"), ec.SECP384R1())
     return bytes(key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
 
 
-def _hkdf_sha512(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+def _hkdf_sha512(ikm: bytes | bytearray, salt: bytes, info: bytes, length: int) -> bytes:
     prk = hmac.new(salt, ikm, hashlib.sha512).digest()
     okm = b""
     block = b""
@@ -145,7 +146,10 @@ def _hkdf_sha512(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
 
 
 def _combine(ss_pq: bytes, ss_t: bytes, ct_t: bytes, ek_t: bytes) -> bytes:
-    return hashlib.sha3_256(ss_pq + ss_t + ct_t + ek_t + LABEL).digest()
+    h = hashlib.sha3_256()
+    for part in (ss_pq, ss_t, ct_t, ek_t, LABEL):  # a pezzi: nessuna copia concatenata dei segreti condivisi
+        h.update(part)
+    return h.digest()
 
 
 # --------------------------------------------------------------------------------------
@@ -210,7 +214,7 @@ class RecipientSecretKey:
     def __post_init__(self) -> None:
         if not isinstance(self.seed_pq, (bytes, bytearray)) or len(self.seed_pq) != SEED_PQ_LEN:
             raise KemError(f"seed ML-KEM-1024: attesi {SEED_PQ_LEN} byte")
-        if not isinstance(self.scalar, (bytes, bytearray)) or not _scalar_valid(bytes(self.scalar)):
+        if not isinstance(self.scalar, (bytes, bytearray)) or not _scalar_valid(self.scalar):
             raise KemError("scalare P-384 non valido (48 byte, 1..n-1)")
         object.__setattr__(self, "seed_pq", bytearray(self.seed_pq))
         object.__setattr__(self, "scalar", bytearray(self.scalar))
@@ -243,26 +247,36 @@ class RecipientSecretKey:
 
     def to_bytes(self) -> bytes:
         self._live()
-        return bytes([KEM_SUITE_MLKEM1024_P384]) + bytes(self.seed_pq) + bytes(self.scalar)
+        return b"".join((bytes([KEM_SUITE_MLKEM1024_P384]), self.seed_pq, self.scalar))
+
+    def _to_bytearray(self) -> bytearray:
+        """Come :meth:`to_bytes` ma in un ``bytearray``, che il chiamante deve azzerare."""
+        self._live()
+        return join_secret(bytes([KEM_SUITE_MLKEM1024_P384]), self.seed_pq, self.scalar)
 
     encode = to_bytes
 
     @classmethod
     def from_bytes(cls, data: bytes | bytearray | memoryview) -> RecipientSecretKey:
-        raw = bytes(data)
-        if len(raw) != SECRET_KEY_LEN:
-            raise KemError(f"chiave segreta di destinatario: attesi {SECRET_KEY_LEN} byte")
-        if raw[0] != KEM_SUITE_MLKEM1024_P384:
-            raise KemError(f"kem_suite sconosciuta: 0x{raw[0]:02x}")
-        return cls(raw[1 : 1 + SEED_PQ_LEN], raw[1 + SEED_PQ_LEN :])
+        with memoryview(data) as raw:
+            if len(raw) != SECRET_KEY_LEN:
+                raise KemError(f"chiave segreta di destinatario: attesi {SECRET_KEY_LEN} byte")
+            if raw[0] != KEM_SUITE_MLKEM1024_P384:
+                raise KemError(f"kem_suite sconosciuta: 0x{raw[0]:02x}")
+            seed, scalar = bytearray(raw[1 : 1 + SEED_PQ_LEN]), bytearray(raw[1 + SEED_PQ_LEN :])
+        try:
+            return cls(seed, scalar)  # il costruttore ne fa copie proprie
+        finally:
+            wipe(seed)
+            wipe(scalar)
 
     decode = from_bytes
 
     def public_key(self) -> RecipientPublicKey:
         self._live()
         _, mlkem, _, _ = _backend()
-        ek_pq = mlkem.MLKEM1024PrivateKey.from_seed_bytes(bytes(self.seed_pq)).public_key().public_bytes_raw()
-        return RecipientPublicKey(bytes(ek_pq) + _p384_public(bytes(self.scalar)))
+        ek_pq = mlkem.MLKEM1024PrivateKey.from_seed_bytes(self.seed_pq).public_key().public_bytes_raw()
+        return RecipientPublicKey(bytes(ek_pq) + _p384_public(self.scalar))
 
 
 # --------------------------------------------------------------------------------------
@@ -275,8 +289,16 @@ def generate() -> tuple[RecipientSecretKey, RecipientPublicKey]:
         scalar = os.urandom(SCALAR_LEN)
         if _scalar_valid(scalar):
             break
-    sk = RecipientSecretKey(os.urandom(SEED_PQ_LEN), scalar)
-    return sk, sk.public_key()
+    return _with_public(RecipientSecretKey(os.urandom(SEED_PQ_LEN), scalar))
+
+
+def _with_public(sk: RecipientSecretKey) -> tuple[RecipientSecretKey, RecipientPublicKey]:
+    """``(sk, pk)``; se il calcolo della chiave pubblica fallisce la chiave segreta e' azzerata."""
+    try:
+        return sk, sk.public_key()
+    except BaseException:
+        sk.wipe()
+        raise
 
 
 def encapsulate(pk: RecipientPublicKey) -> tuple[bytes, bytes]:
@@ -303,29 +325,27 @@ def decapsulate(sk: RecipientSecretKey, ct: bytes) -> bytes:
     validate_ciphertext(ct)
     ct_pq, ct_t = ct[:CT_PQ_LEN], ct[CT_PQ_LEN:]
     try:
-        pq_priv = mlkem.MLKEM1024PrivateKey.from_seed_bytes(bytes(sk.seed_pq))
+        pq_priv = mlkem.MLKEM1024PrivateKey.from_seed_bytes(sk.seed_pq)
         ss_pq = bytes(pq_priv.decapsulate(ct_pq))
-        t_priv = ec.derive_private_key(int.from_bytes(bytes(sk.scalar), "big"), ec.SECP384R1())
+        t_priv = ec.derive_private_key(int.from_bytes(sk.scalar, "big"), ec.SECP384R1())
         peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP384R1(), ct_t)
         ss_t = bytes(t_priv.exchange(ec.ECDH(), peer))
     except ValueError as exc:  # input gia' validati: difesa in profondita'
         raise KemError("decapsulation non riuscita: ciphertext non valido") from exc
-    return _combine(ss_pq, ss_t, ct_t, _p384_public(bytes(sk.scalar)))
+    return _combine(ss_pq, ss_t, ct_t, _p384_public(sk.scalar))
 
 
-def recovery_keypair(secret: bytes) -> tuple[RecipientSecretKey, RecipientPublicKey]:
+def recovery_keypair(secret: bytes | bytearray) -> tuple[RecipientSecretKey, RecipientPublicKey]:
     """Chiave di destinatario derivata in modo deterministico dal segreto di recupero codex32 (16..64 byte).
 
     ``seed_PQ = HKDF-SHA512(secret, salt="KRYPTOGRAM-RECOVERY-v1", info="mlkem1024", 64)``; scalare P-384 = primo
     candidato valido di ``HKDF-SHA512(secret, salt, info="p384" || u8(i), 48)`` per i = 0, 1, ... (rifiuto se 0 o >= n).
     """
-    secret = bytes(secret)
     if not RECOVERY_SECRET_MIN <= len(secret) <= RECOVERY_SECRET_MAX:
         raise KemError(f"segreto di recupero: servono da {RECOVERY_SECRET_MIN} a {RECOVERY_SECRET_MAX} byte")
     seed_pq = _hkdf_sha512(secret, RECOVERY_SALT, b"mlkem1024", SEED_PQ_LEN)
     for i in range(_RECOVERY_MAX_TRIES):
         candidate = _hkdf_sha512(secret, RECOVERY_SALT, b"p384" + bytes([i]), SCALAR_LEN)
         if _scalar_valid(candidate):
-            sk = RecipientSecretKey(seed_pq, candidate)
-            return sk, sk.public_key()
+            return _with_public(RecipientSecretKey(seed_pq, candidate))
     raise KemError("derivazione dello scalare P-384 non riuscita")  # pragma: no cover - probabilita' ~2^-190*256

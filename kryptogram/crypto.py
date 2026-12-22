@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Literal
 
+from ._memory import join_secret, wipe
 from .fido2 import Credential, Fido2EncryptParams, Fido2Error, Fido2NoDeviceError, PrfProvider
 
 # --------------------------------------------------------------------------------------
@@ -354,7 +355,7 @@ def decrypt_xchacha20(ciphertext: bytes, key: bytes, nonce: bytes, aad: bytes = 
 # --------------------------------------------------------------------------------------
 # HKDF-SHA256 (RFC 5869)
 # --------------------------------------------------------------------------------------
-def hkdf_sha256(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+def hkdf_sha256(ikm: bytes | bytearray, salt: bytes, info: bytes, length: int) -> bytes:
     """HKDF-SHA256 (RFC 5869, extract + expand)."""
     if not 0 < length <= 255 * hashlib.sha256().digest_size:
         raise ValueError("lunghezza HKDF non valida")
@@ -384,8 +385,10 @@ def _check_min_pad(min_pad: int) -> None:
 
 def _build_plaintext(payload: bytes, meta: dict[str, Any], min_pad: int) -> bytes:
     meta_bytes = json.dumps(meta, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    body = struct.pack(">II", len(meta_bytes), len(payload)) + meta_bytes + payload
-    return body + b"\x00" * (_bucket_size(len(body), min_pad) - len(body))
+    body_len = 8 + len(meta_bytes) + len(payload)
+    # un solo join: nessuna copia intermedia del chiaro (il risultato e' bytes perche' lo richiede PyNaCl)
+    return b"".join((struct.pack(">II", len(meta_bytes), len(payload)), meta_bytes, payload,
+                     bytes(_bucket_size(body_len, min_pad) - body_len)))
 
 
 def _signed_message(prefix: bytes, ciphertext: bytes) -> bytes:
@@ -394,7 +397,11 @@ def _signed_message(prefix: bytes, ciphertext: bytes) -> bytes:
 
 def _slot_key(pw_key: bytes, prf_out: bytes, salt: bytes, rp_id: bytes, cred_id: bytes) -> bytes:
     """Chiave di slot: HKDF-SHA256(pw_key || prf_out, salt dell'header, info = contesto || rp_id || cred_id)."""
-    return hkdf_sha256(pw_key + prf_out, salt, FIDO2_SLOT_INFO + rp_id + cred_id, KEY_LEN)
+    ikm = join_secret(pw_key, prf_out)
+    try:
+        return hkdf_sha256(ikm, salt, FIDO2_SLOT_INFO + rp_id + cred_id, KEY_LEN)
+    finally:
+        wipe(ikm)
 
 
 def _validate_fido2_credentials(credentials: list[Credential]) -> None:

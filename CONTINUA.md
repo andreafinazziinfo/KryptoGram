@@ -25,8 +25,8 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
   sui segreti, parziali orfani; AUD-7/8/9 supply chain con SHA e lockfile con hash).
 
 Il piano del miglioramento in cloud è completato. Restano le prove lato locale (PC, telefono, YubiKey, Proxmox) e le voci
-qui sotto. I punti di `docs/review/KNOWN_ISSUES.md` ancora «da correggere» sono KI-5 (copie `bytes` non azzerabili) e KI-7 (prima
-release, quindi da te). Dall'audit restano i finding informativi AUD-10..AUD-16 e la decisione su KI-26 (normalizzazione
+qui sotto. I punti di `docs/review/KNOWN_ISSUES.md` ancora «da correggere» si riducono a KI-7 (prima
+release, quindi da te); KI-5 (copie dei segreti in memoria) è migliorato, con limiti residui accettati e documentati. Dall'audit restano i finding informativi AUD-10..AUD-16 e la decisione su KI-26 (normalizzazione
 Unicode della passphrase: serve una migrazione con ripiego).
 
 ## Cosa resta (cloud)
