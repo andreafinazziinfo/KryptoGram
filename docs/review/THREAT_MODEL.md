@@ -66,8 +66,11 @@ Si **assume** che:
 ## 5. Cosa NON è protetto (dichiarato)
 
 - **Dispositivo compromesso**: malware, keylogger, lettura della RAM, swap, crash dump, estensioni del browser. Annulla
-  qualsiasi protezione. L'azzeramento della memoria in Python è **best effort** (stringhe e `bytes` immutabili, copie
-  del GC); le chiavi segrete di identità sono `bytearray` azzerate dopo l'uso, ma restano copie transitorie.
+  qualsiasi protezione. L'azzeramento della memoria in Python è **best effort**: si azzerano i `bytearray` posseduti
+  da KryptoGram (chiavi segrete di identità, segreto di recupero ricomposto, ingressi concatenati di HKDF, buffer di
+  lavoro del chiaro); non si possono azzerare passphrase e quote (`str`), chiavi derivate e DEK (`bytes` richiesti da
+  PyNaCl e argon2-cffi), chiavi di firma, blocchi di chiaro e stato interno delle librerie. Elenco completo in
+  `SECURITY.md`, «Segreti in memoria» (KI-5).
 - **Coercizione** (obbligo di rivelare passphrase o quote): fuori modello; nessuna negazione plausibile.
 - **Analisi del traffico e della dimensione**: la dimensione rivela solo l'ordine di grandezza (bucket in NXS3, Padmé in
   KRG4, fino a ~12% di sovraccarico, ~3% per file molto grandi), non è protezione da traffic analysis completa. Il

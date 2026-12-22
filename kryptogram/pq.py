@@ -27,7 +27,7 @@ import importlib
 import importlib.util
 import os
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
@@ -361,8 +361,8 @@ class CompositePublicKey:
 class CompositeSecretKey:
     """Chiave segreta composita: ``suite(1)=0x02 || mldsa87_seed(32) || p384_scalare(48)`` = 81 byte."""
 
-    mldsa_seed: bytes
-    p384_scalar: bytes
+    mldsa_seed: bytes = field(repr=False)  # mai in repr: finirebbe in log e traceback
+    p384_scalar: bytes = field(repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mldsa_seed", _need_bytes("seed ML-DSA-87", self.mldsa_seed, MLDSA87_SEED_LEN))
