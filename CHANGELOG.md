@@ -4,6 +4,21 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Sicurezza: meno copie dei segreti in memoria (KI-5)
+- `identity from-recovery` non azzerava la chiave segreta derivata dalle quote: ora lo fa appena ottenuta la chiave
+  pubblica. Se il calcolo della chiave pubblica fallisce, `kem.generate` e `kem.recovery_keypair` azzerano la segreta.
+- `load_identity` legge la chiave dal buffer decifrato senza copiarla in `bytes`; `create_identity` la codifica in un
+  `bytearray` azzerato anche su errore; il segreto di recupero non e' piu' convertito in `bytes`.
+- Azzerati anche: ingressi concatenati di HKDF (slot YubiKey, destinatari), buffer dei blocchi in cifratura KRG4, buffer
+  dei metadati in decifratura, chiaro parziale di `unpack_krg4` se la decifratura fallisce. Meno copie del chiaro
+  in `pack_nxs3_envelope` e nella migrazione a KRG4.
+- `repr` di `CompositeSecretKey` non mostra piu' seed e scalare (potevano finire in log e traceback).
+- **Limiti residui** (Python e librerie): passphrase, chiavi derivate, DEK, chiavi di firma e blocchi di chiaro sono
+  `str`/`bytes` non azzerabili. In KRG4 le chiavi sono rilasciate prima dello streaming, non azzerate. Elenco completo in
+  `SECURITY.md`, «Segreti in memoria».
+- Nuovo modulo interno `kryptogram/_memory.py`, test in `tests/test_memory_wipe.py`. Formati, vettori e firme delle API
+  invariati.
+
 ### Sicurezza: DoS dell'armatura kg32 e eco della quota codex32 (AUD-2, AUD-3)
 - **AUD-2**: `glyphs.dearmor` calcolava le correzioni (~60 ms a riga, 0,9 s per KiB) per OGNI riga errata: un file `.kg` o
   una «chiave pubblica» ostili di pochi KiB bloccavano la CLI per minuti. Ora le correzioni sono cercate solo per le prime

@@ -35,11 +35,12 @@ import struct
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
 from . import kem, pq
+from ._memory import join_secret, wipe, wipe_bytesio
 from .crypto import (
     FIDO2_CRED_ID_MAX,
     FIDO2_MAX_SLOTS,
@@ -169,7 +170,7 @@ def padme(length: int) -> int:
     return (length + mask) & ~mask
 
 
-def hkdf_sha512(ikm: bytes, salt: bytes, info: bytes, length: int) -> bytes:
+def hkdf_sha512(ikm: bytes | bytearray, salt: bytes, info: bytes, length: int) -> bytes:
     """HKDF-SHA-512 (RFC 5869, extract + expand)."""
     digest = hashlib.sha512
     if not 0 < length <= 255 * digest().digest_size:
@@ -462,7 +463,7 @@ def _reject_constant(_: str) -> Any:
     raise ValueError("costante JSON non ammessa")
 
 
-def _parse_meta(raw: bytes) -> dict[str, Any]:
+def _parse_meta(raw: bytes | bytearray) -> dict[str, Any]:
     try:
         parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=_Pairs, parse_constant=_reject_constant)
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:
@@ -554,7 +555,11 @@ def sanitize_restored_name(name: str) -> str:
 # Derivazioni
 # --------------------------------------------------------------------------------------
 def _slot_key(pw_key: bytes, prf_out: bytes, salt: bytes, rp_id: bytes, cred_id: bytes) -> bytes:
-    return hkdf_sha512(pw_key + prf_out, salt, KEY_INFO_SLOT + rp_id + cred_id, KEY_LEN)
+    ikm = join_secret(pw_key, prf_out)
+    try:
+        return hkdf_sha512(ikm, salt, KEY_INFO_SLOT + rp_id + cred_id, KEY_LEN)
+    finally:
+        wipe(ikm)
 
 
 def _content_key(ikm: bytes, salt: bytes, prefix0: bytes) -> bytes:
@@ -585,7 +590,7 @@ class _PendingSlot:
     cred_id: bytes
     prf_input: bytes
     wrap_nonce: bytes
-    slot_key: bytes
+    slot_key: bytes = field(repr=False)
 
     def block_len(self) -> int:
         return 1 + len(self.rp_id) + 2 + len(self.cred_id) + FIDO2_PRF_INPUT_LEN + FIDO2_WRAP_NONCE_LEN + (
@@ -636,21 +641,27 @@ def _plain_blocks(src: BinaryIO, size: int, head: bytes, total: int, chunk_size:
     buf = bytearray(head)
     left = size
     emitted = 0
-    while emitted < total:
-        want = min(chunk_size, total - emitted)
-        while len(buf) < want and left > 0:
-            piece = src.read(min(want - len(buf), left))
-            if not piece:
-                raise ValueError("la sorgente e' piu' corta della dimensione dichiarata")
-            buf += piece
-            left -= len(piece)
-        if len(buf) < want:
-            buf += bytes(want - len(buf))
-        yield bytes(buf[:want])
-        del buf[:want]
-        emitted += want
-    if src.read(1):
-        raise ValueError("la sorgente e' piu' lunga della dimensione dichiarata")
+    try:
+        while emitted < total:
+            want = min(chunk_size, total - emitted)
+            while len(buf) < want and left > 0:
+                piece = src.read(min(want - len(buf), left))
+                if not piece:
+                    raise ValueError("la sorgente e' piu' corta della dimensione dichiarata")
+                buf += piece
+                left -= len(piece)
+            if len(buf) < want:
+                buf += bytes(want - len(buf))
+            with memoryview(buf) as view:
+                block = bytes(view[:want])  # bytes: lo richiede secretstream_push
+                view[:want] = bytes(want)  # il chiaro non resta nel buffer di lavoro
+            del buf[:want]
+            yield block
+            emitted += want
+        if src.read(1):
+            raise ValueError("la sorgente e' piu' lunga della dimensione dichiarata")
+    finally:
+        wipe(buf)
 
 
 def _reject_psk_with_fido2(psk: bool, fido2: Fido2EncryptParams | None) -> None:
@@ -662,7 +673,11 @@ def _reject_psk_with_fido2(psk: bool, fido2: Fido2EncryptParams | None) -> None:
 
 
 def _recipient_key(ss: bytes, psk_key: bytes, salt: bytes, ct: bytes) -> bytes:
-    return hkdf_sha512(ss + psk_key, salt, KEY_INFO_RECIPIENT + ct, KEY_LEN)
+    ikm = join_secret(ss, psk_key)
+    try:
+        return hkdf_sha512(ikm, salt, KEY_INFO_RECIPIENT + ct, KEY_LEN)
+    finally:
+        wipe(ikm)
 
 
 def _pass_slot_key(pw_key: bytes, salt: bytes) -> bytes:
@@ -793,6 +808,10 @@ def encrypt_stream(
 
     state = _nb.crypto_secretstream_xchacha20poly1305_state()
     ss_header = bytes(_nb.crypto_secretstream_xchacha20poly1305_init_push(state, _content_key(ikm, salt, prefix0)))
+    # Chiavi ``bytes`` (richieste da PyNaCl/argon2-cffi): non azzerabili, ma non servono piu' durante lo streaming.
+    pw_key = ikm = dek = psk_key = ss = b""
+    pending.clear()
+    encapsulated.clear()
     prefix = prefix0 + ss_header
     chunk_ad = hashlib.sha512(prefix).digest()
 
@@ -870,7 +889,7 @@ def _unwrap_dek(
 
 @dataclass(frozen=True)
 class _Opened:
-    ikm: bytes
+    ikm: bytes = field(repr=False)
     how: str  # "passphrase", "fido2", "identity", "pass-slot"
     cred_id: bytes | None = None
     identity_index: int | None = None
@@ -1049,7 +1068,7 @@ class _PlainParser:
                     self._stage = 1
             elif self._stage == 1:
                 take = min(self._meta_len - len(self._buf), n - pos)
-                self._buf += block[pos : pos + take]
+                self._buf += memoryview(block)[pos : pos + take]
                 pos += take
                 if len(self._buf) == self._meta_len:
                     self._finish_meta()
@@ -1066,7 +1085,10 @@ class _PlainParser:
                 pos = n
 
     def _finish_meta(self) -> None:
-        meta = _parse_meta(bytes(self._buf))
+        try:
+            meta = _parse_meta(self._buf)
+        finally:
+            wipe(self._buf)  # nome del file e testo originale (``orig``)
         self._buf.clear()
         if 4 + self._meta_len + meta["size"] > self._total:
             raise EnvelopeError("Plaintext interno corrotto: lunghezze incoerenti")
@@ -1075,6 +1097,10 @@ class _PlainParser:
         self._stage = 2 if self._data_left else 3
         if self._on_meta is not None:
             self._on_meta(meta)
+
+    def close(self) -> None:
+        """Azzera i metadati parziali se il flusso si interrompe prima della loro fine."""
+        wipe(self._buf)
 
     def finish(self) -> dict[str, Any]:
         if self.meta is None or self._stage != 3:
@@ -1177,31 +1203,35 @@ def decrypt_stream(
         _nb.crypto_secretstream_xchacha20poly1305_init_pull(state, ss_header, key)
     except Exception as exc:  # noqa: BLE001 - qualunque errore di init e' un errore di autenticazione generico
         raise AuthenticationError(_GENERIC_AUTH) from exc
+    # Chiavi ``bytes`` (richieste da PyNaCl): non azzerabili, ma non servono piu' durante lo streaming.
+    key = ikm = b""
+    opened = replace(opened, ikm=b"")
 
     parser = _PlainParser(layout.plain_len, dst, on_meta)
     check_hash = hashlib.sha512() if stream_hash is not None else None
     src.seek(info.prefix_len)
     full = info.chunk_size + SS_ABYTES
     left = layout.cipher_len
-    for index in range(layout.n_chunks):
-        piece = _read_exact(src, min(full, left), "blocco")
-        left -= len(piece)
-        if check_hash is not None:
-            check_hash.update(piece)
-        try:
-            block, tag = _nb.crypto_secretstream_xchacha20poly1305_pull(state, piece, chunk_ad)
-        except (_nexc.RuntimeError, _nexc.CryptoError, _nexc.ValueError) as exc:
-            raise AuthenticationError(_GENERIC_AUTH) from exc
-        is_last = index == layout.n_chunks - 1
-        if tag == _nb.crypto_secretstream_xchacha20poly1305_TAG_FINAL:
-            if not is_last:
-                raise EnvelopeError("Stream KRG4 terminato prima della fine del file (FINAL anticipato)")
-        elif tag == _nb.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE:
-            if is_last:
-                raise EnvelopeError("Stream KRG4 troncato: manca il blocco FINAL")
-        else:
-            raise EnvelopeError("Tag di blocco KRG4 non ammesso")
-        parser.feed(bytes(block))
+    with contextlib.closing(parser):
+        for index in range(layout.n_chunks):
+            piece = _read_exact(src, min(full, left), "blocco")
+            left -= len(piece)
+            if check_hash is not None:
+                check_hash.update(piece)
+            try:
+                block, tag = _nb.crypto_secretstream_xchacha20poly1305_pull(state, piece, chunk_ad)
+            except (_nexc.RuntimeError, _nexc.CryptoError, _nexc.ValueError) as exc:
+                raise AuthenticationError(_GENERIC_AUTH) from exc
+            is_last = index == layout.n_chunks - 1
+            if tag == _nb.crypto_secretstream_xchacha20poly1305_TAG_FINAL:
+                if not is_last:
+                    raise EnvelopeError("Stream KRG4 terminato prima della fine del file (FINAL anticipato)")
+            elif tag == _nb.crypto_secretstream_xchacha20poly1305_TAG_MESSAGE:
+                if is_last:
+                    raise EnvelopeError("Stream KRG4 troncato: manca il blocco FINAL")
+            else:
+                raise EnvelopeError("Tag di blocco KRG4 non ammesso")
+            parser.feed(bytes(block))
     meta = parser.finish()
     if check_hash is not None and not hmac.compare_digest(check_hash.digest(), stream_hash or b""):
         raise EnvelopeError("Il file e' cambiato durante la lettura")
@@ -1420,7 +1450,11 @@ def unpack_krg4(
 ) -> DecryptResult:
     """Decifra una busta KRG4 in memoria; restituisce un :class:`~kryptogram.crypto.DecryptResult` (format "KRG4")."""
     out = io.BytesIO()
-    res = decrypt_stream(io.BytesIO(envelope), out, passphrase, expected_signer=expected_signer,
-                         require_signature=require_signature, prf_provider=prf_provider, identities=identities)
+    try:
+        res = decrypt_stream(io.BytesIO(envelope), out, passphrase, expected_signer=expected_signer,
+                             require_signature=require_signature, prf_provider=prf_provider, identities=identities)
+    except BaseException:
+        wipe_bytesio(out)  # chiaro parziale, scritto prima della verifica di FINAL
+        raise
     return DecryptResult(out.getvalue(), res.meta, "KRG4", res.signed, res.signer_pk, res.fido2_cred_id)
 

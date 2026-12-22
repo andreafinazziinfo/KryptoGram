@@ -91,11 +91,42 @@ esistono solo per i test. Funzionano soltanto se e' impostata anche `KRYPTOGRAM_
 impostato senza consenso, la CLI si rifiuta di proseguire (errore, exit code diverso da 0): nessuna cifratura debole
 o FIDO2 finto in silenzio. Non impostare mai queste variabili per dati reali.
 
+## Segreti in memoria: cosa si azzera e cosa no
+
+Un oggetto `bytes`/`str` di Python e' immutabile: KryptoGram puo' solo smettere di usarlo. CPython di norma ne libera
+subito la memoria, ma **non la cancella**: il contenuto resta finche' non viene sovrascritto, e puo' finire in swap o in
+un crash dump. Si azzerano solo i `bytearray` posseduti da KryptoGram.
+
+**Azzerati dopo l'uso, anche in caso di errore:**
+
+- la chiave segreta di identita' (`RecipientSecretKey`): dalla CLI alla fine della decifratura, in `identity new` prima
+  di cifrarla, in `identity from-recovery` appena ricavata la chiave pubblica. Chi usa l'API Python deve chiamare
+  `wipe()` (o usare `with`);
+- la sua codifica in chiaro durante `identity new` e il buffer in cui viene decifrato il file `.krgid`;
+- il segreto di recupero ricomposto dalle quote, nella copia `bytearray` tenuta dalla CLI;
+- il materiale concatenato in ingresso a HKDF per slot YubiKey e destinatari;
+- la copia di lavoro del chiaro nella migrazione a KRG4, il buffer dei blocchi in cifratura KRG4 e quello dei metadati in
+  decifratura; il chiaro parziale di `unpack_krg4` se la decifratura fallisce.
+
+**Non azzerabili (limite accettato):**
+
+- passphrase, PIN della YubiKey e quote digitate: `getpass` e `stdin` restituiscono `str`; `argon2-cffi` accetta solo
+  `bytes`, quindi serve anche la copia UTF-8;
+- chiave da Argon2id, DEK, chiavi di slot e chiave del contenuto: `argon2-cffi`, `hashlib`/`hmac` e `os.urandom` le
+  restituiscono come `bytes`, e PyNaCl accetta solo `bytes`. In KRG4 i riferimenti sono rilasciati prima di elaborare i
+  blocchi, ma **rilasciato non vuol dire azzerato**; una seconda copia `bytearray` non eliminerebbe l'originale;
+- il chiaro: i blocchi passati a PyNaCl e quelli che restituisce, il contenuto intero in NXS3/NXS2/NEXA1 (anche nella
+  migrazione), i metadati come `str` e il risultato restituito a chi chiama;
+- le chiavi di firma (Ed25519 e composita ML-DSA-87 + P-384): campi `bytes` dell'API pubblica, lette da file esadecimali;
+- gli oggetti interni di libsodium, OpenSSL e PyNaCl (lo stato di `secretstream` contiene la chiave), gli scalari P-384
+  convertiti in `int`, il segreto prodotto da `recovery` e le copie fatte dal sistema operativo.
+
+Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considerato in grado di ottenere i segreti in uso.
+
 ## Limiti noti
 
-- Azzeramento della memoria **best effort**: Python non puo' azzerare la memoria in modo affidabile (stringhe/bytes
-  immutabili, copie del GC); le chiavi segrete di identita' sono `bytearray` azzerate dopo l'uso, ma segreti possono
-  restare in RAM, swap o crash dump. `MemoryLock` e' best effort.
+- Azzeramento della memoria **best effort** (KI-5): Python non puo' azzerare la memoria in modo affidabile. Dettaglio in
+  «Segreti in memoria» qui sotto. `MemoryLock` e' best effort.
 - La **Web Terminal non e' stata provata in browser reali** (solo test automatici con jsdom e interoperabilita' con i
   vettori Python): le prove su Chrome/Edge/Firefox, su telefono e con YubiKey reale sono in `LOCAL_TODO.md`. Apre e
   verifica KRG4 ma non cifra in KRG4, non firma mai e non apre le buste per destinatari.
