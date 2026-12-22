@@ -115,6 +115,8 @@ P_MIN, P_MAX = 1, 16
 MIN_PAD_FLOOR = 256
 
 _HEADER_STRUCT = struct.Struct(">4sBBBBII16s24s")
+# `meta.ts` deve essere un intero sicuro per JavaScript (KI-16 / AUD-11), come nel Web Terminal.
+META_TS_MAX = 2**53 - 1
 _ALLOWED_META_KEYS = frozenset({"v", "ts", "p", "orig"})
 _ALLOWED_PROFILES = frozenset({"desktop", "mobile", "custom"})
 
@@ -492,6 +494,8 @@ def pack_nxs3_envelope(
         meta["ts"] = int(time.time())
     elif timestamp is not None:
         meta["ts"] = int(timestamp)
+    if "ts" in meta and abs(meta["ts"]) > META_TS_MAX:
+        raise ValueError(f"timestamp fuori intervallo (|ts| <= {META_TS_MAX}, 2^53-1)")
     meta["p"] = "custom" if kdf_params is not None else profile.value
     if lossless_orig_text is not None:
         meta["orig"] = lossless_orig_text
@@ -650,7 +654,7 @@ def _validate_meta(meta: Any) -> None:
     if isinstance(version, bool) or version != NXS3_VERSION:
         raise EnvelopeError("Metadata non validi: versione")
     ts = meta.get("ts")
-    if "ts" in meta and (isinstance(ts, bool) or not isinstance(ts, int)):
+    if "ts" in meta and (isinstance(ts, bool) or not isinstance(ts, int) or abs(ts) > META_TS_MAX):
         raise EnvelopeError("Metadata non validi: ts")
     if "p" in meta and meta["p"] not in _ALLOWED_PROFILES:
         raise EnvelopeError("Metadata non validi: p")

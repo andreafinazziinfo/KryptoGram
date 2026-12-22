@@ -125,6 +125,10 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
   il profilo `mobile`.
 - [ ] Durante Argon2id la pagina resta reattiva; aprendo da `file://` compare la nota gialla del ripiego.
 - [ ] I glifi (⊕ ≋ ∿ ⌁ ⟦ ⟧) si vedono senza quadratini.
+- [ ] **Header HTTP se pubblichi la pagina su un'origine web** (AUD-15): la CSP e' solo nel `<meta>`, quindi
+  `frame-ancestors`, `X-Frame-Options` e `Cross-Origin-*` vanno impostati sul server (esempi nginx/Caddy in
+  `docs/MANUALE.md` sez. 8). Verifica con `curl -sI https://<host>/` e con la console (F12, nessun errore CSP). **GitHub
+  Pages non permette header personalizzati**: per la protezione completa usa un host che li consente o un proxy davanti.
 
 ## 6. Fase C: chiave pubblica e AI cieca
 

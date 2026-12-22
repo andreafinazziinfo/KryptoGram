@@ -68,12 +68,23 @@ jobs:
   test-matrix:
     name: Test (py${{ matrix.python-version }}, ${{ matrix.os }})
     needs: [lint]
-    runs-on: ${{ matrix.os }}
+    # macOS: etichetta esplicita (macos-latest a volte non riceve nessun runner e il job resta in coda
+    # fino all'annullamento); il nome del job in matrice resta invariato.
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15' || matrix.os }}
+    timeout-minutes: 30
+    # macOS non blocca: se GitHub non assegna il runner il job viene annullato senza aver eseguito nulla.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # macOS: solo la versione minima (3.10) (la capacita' dei runner macOS e' scarsa e i job
+        # restano spesso senza runner); Linux e Windows coprono tutte le versioni.
+        exclude:
+          - {os: macos-latest, python-version: "3.11"}
+          - {os: macos-latest, python-version: "3.12"}
+          - {os: macos-latest, python-version: "3.13"}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -101,7 +112,8 @@ jobs:
 
   interop:
     name: Interop Python <-> Web (vettori NXS3)
-    needs: [test-matrix, web]
+    # Non dipende piu' da test-matrix: un runner macOS mancante non deve bloccare i controlli di interoperabilita'.
+    needs: [web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

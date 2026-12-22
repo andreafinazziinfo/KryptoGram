@@ -140,6 +140,9 @@ KEY_INFO_SLOT = b"KRYPTOGRAM-KRG4-FIDO2-SLOT\x00"
 KEY_INFO_RECIPIENT = b"KRYPTOGRAM-KRG4-RECIPIENT\x00"
 KEY_INFO_PASS_SLOT = b"KRYPTOGRAM-KRG4-PASS-SLOT\x00"
 _HEADER_STRUCT = struct.Struct(">4sBBHBBII32sII")
+# `meta.ts` deve essere un intero sicuro per JavaScript (|ts| <= 2^53-1): il Web Terminal rifiuta valori maggiori
+# (KI-16 / AUD-11); Python e JS devono accettare e rifiutare le stesse buste.
+META_TS_MAX = 2**53 - 1
 _META_ORDER = ("v", "size", "name", "ts", "p", "orig")
 _ALLOWED_PROFILES = frozenset({"desktop", "mobile", "custom"})
 _READ_BLOCK = 1 << 20
@@ -488,7 +491,7 @@ def _parse_meta(raw: bytes | bytearray) -> dict[str, Any]:
     if "name" in meta:
         _check_text(meta["name"], "name")
     ts = meta.get("ts")
-    if "ts" in meta and (isinstance(ts, bool) or not isinstance(ts, int)):
+    if "ts" in meta and (isinstance(ts, bool) or not isinstance(ts, int) or abs(ts) > META_TS_MAX):
         raise EnvelopeError("Metadata non validi: ts")
     if "p" in meta and (not isinstance(meta["p"], str) or meta["p"] not in _ALLOWED_PROFILES):
         raise EnvelopeError("Metadata non validi: p")
@@ -509,6 +512,8 @@ def _build_meta(
         meta["ts"] = int(time.time())
     elif timestamp is not None:
         meta["ts"] = int(timestamp)
+    if "ts" in meta and abs(meta["ts"]) > META_TS_MAX:
+        raise ValueError(f"timestamp fuori intervallo (|ts| <= {META_TS_MAX}, 2^53-1)")
     meta["p"] = profile_tag
     if orig is not None:
         meta["orig"] = orig

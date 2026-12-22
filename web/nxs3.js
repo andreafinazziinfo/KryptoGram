@@ -323,7 +323,7 @@
       if (!['v', 'ts', 'p', 'orig'].includes(k)) fail('E_META', 'Metadati: chiave non ammessa');
     }
     if (obj.v !== 3) fail('E_META', 'Metadati: versione errata');
-    if ('ts' in obj && !(Number.isInteger(obj.ts) && obj.ts >= 0)) fail('E_META', 'Metadati: ts non valido');
+    if ('ts' in obj && !(Number.isSafeInteger(obj.ts) && obj.ts >= 0)) fail('E_META', 'Metadati: ts non valido');
     if ('p' in obj && !PROFILE_NAMES.includes(obj.p)) fail('E_META', 'Metadati: profilo non valido');
     if ('orig' in obj && typeof obj.orig !== 'string') fail('E_META', 'Metadati: orig non valido');
     return obj;

@@ -59,7 +59,7 @@ FIDO2 è impostato (vedi `docs/spec-nxs3-fido2.md`; senza il flag il formato è 
 u32 meta_len || u32 payload_len || meta (JSON UTF-8, meta_len byte) || payload || padding (0x00)
 ```
 
-- `meta` JSON, chiavi ammesse: `v` (=3, obbligatorio), `ts` (int secondi Unix, opzionale),
+- `meta` JSON, chiavi ammesse: `v` (=3, obbligatorio), `ts` (int secondi Unix, opzionale, `|ts| <= 2^53-1`: valori maggiori sono rifiutati da cifratore e lettore, Python e JS),
   `p` (`"desktop"` | `"mobile"` | `"custom"`), `orig` (stringa, opzionale: testo originale per ripristino lossless).
   JSON compatto (`separators=(",", ":")`), chiavi in ordine di inserimento come sopra, caratteri non ASCII scritti
   direttamente in UTF-8 senza escape `\uXXXX` (Python `ensure_ascii=False`, equivalente a `JSON.stringify`).

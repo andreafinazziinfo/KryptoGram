@@ -9,6 +9,46 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   non offre ML-KEM-1024 e ML-DSA-87 (`PQBackendUnavailableError`, 78 test falliti in un ambiente pulito); con 48.0.0 i test KEM, destinatari e
   firma passano. I lockfile (51.0.1) non cambiano.
 
+### Allineamento `meta.ts`, nota del worker KDF, header HTTP e test (AUD-11, AUD-15, AUD-16, KI-16)
+- **AUD-11 / KI-16**: `meta.ts` oltre 2^53-1 era accettato da Python e rifiutato dal Web Terminal. Ora Python rifiuta
+  `|ts| > 2^53-1` sia in cifratura (`ValueError`) sia in lettura (`EnvelopeError`), per KRG4 e NXS3; `web/nxs3.js` richiede
+  un intero sicuro (prima `JSON.parse` poteva dare un float arrotondato). Nessun vettore ne' busta legittima usa valori
+  simili (verificato: i `ts` dei vettori sono ~1,7·10^9): vettori e formato invariati. Specifiche e `web/README.md` aggiornati;
+  test su entrambi i lati.
+- **AUD-15**: dopo un errore del worker Argon2id in esercizio, le derivazioni successive passavano al thread principale
+  senza la nota visibile, contro il commento di testa di `web/kdf-client.js`. Il codice era sbagliato (non il commento,
+  che descrive l'intento di non ricadere in silenzio): ora il passaggio emette la nota (una sola volta) e termina il worker;
+  la derivazione in corso continua a fallire con l'errore. Test in `web/test/kdf-worker.test.js`.
+- **AUD-15 (header)**: documentati in `docs/MANUALE.md` (sez. 8), `SECURITY.md` e `web/README.md` gli header HTTP
+  (`Content-Security-Policy` con `frame-ancestors`, `X-Frame-Options`, `Cross-Origin-*`) per quando la pagina e' servita
+  da un'origine web, con esempi nginx/Caddy; GitHub Pages non permette header personalizzati. Voce in `LOCAL_TODO.md`.
+  La CSP in `index.html` non e' stata modificata.
+- **AUD-16**: rimosso `test_scan_krg4_without_phase_c_attributes_has_no_extra_keys` (sempre saltato: `inspect_header`
+  espone gia' gli attributi Fase C, quindi era codice morto); `test_mcp_server.py` non imposta piu'
+  `KRYPTOGRAM_TEST_FAST_KDF` all'import ma con una fixture di modulo (che imposta anche
+  `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` e ripristina l'ambiente); nuovo test che enumera gli strumenti realmente registrati
+  nel server MCP (via SDK), verifica che nessuno decifri/legga contenuti (`test_no_decrypt_surface` resta).
+
+### CI: macOS non bloccante
+- Il job macOS (`continue-on-error`) e' informativo: il job di interoperabilita' non dipende piu' da `test-matrix`, cosi' un runner macOS mai assegnato non lo fa saltare. Linux e Windows restano bloccanti.
+
+### Server MCP: filtri per nome, metadati e impronta del destinatario (AUD-12, AUD-13, AUD-14)
+- **AUD-12**: i filtri per nome non si aggirano piu' con i flussi alternativi NTFS (`file.krgid::$DATA`): ogni nome con
+  `:` e' rifiutato (anche su Linux). Il confronto e' normalizzato (NFKC, minuscole, senza spazi/punti finali) e per
+  parole, non per sottostringa: `aliquota.pdf` e `quotazioni.xlsx` ora si cifrano; restano bloccati `*.krgid` (anche
+  `io.krgid.bak`), `quota-<id>-<NN>-<indice>.txt`, `quote`, `shares`, `ms1...`, i nomi riservati di Windows (`CON`, `NUL`,
+  `COM1`...) e gli alias 8.3 (`~1`), in modo «fail closed». Allowlist, realpath, `O_NOFOLLOW`, destinazioni `.krg` e
+  assenza di sovrascrittura invariati.
+- **AUD-13**: `encrypt_file` (`bytes_in`, `bytes_out`) e le dimensioni di `list_files`/`scan`/`verify_file` sono arrotondate
+  alla potenza di 2 per eccesso (minimo 1 KiB); `scan` dell'MCP non riporta piu' la percentuale di glifi
+  (`tools.scan_file(..., show_glyph_ratio=False)`; la CLI locale e' invariata).
+- **AUD-14**: nuovo campo opzionale `recipient_rid` (64 esadecimali) nella configurazione: se presente e diverso dal `rid`
+  della chiave `recipient` caricata, il server non parte. `kryptogram identity list --full` mostra il rid completo.
+  Senza il campo nulla cambia. Documentato in `docs/mcp.md` e `docs/MANUALE.md`.
+
+### CI: runner macOS esplicito e timeout
+- I job `Test (..., macos-latest)` restavano senza runner e venivano annullati dopo 15-30 minuti, rendendo rossa la CI senza errori di codice. La matrice mantiene il nome `macos-latest`, ma ora usa il runner `macos-15`; aggiunto `timeout-minutes: 30` ai test. Su macOS resta solo Python 3.10 (capacita' dei runner scarsa); Linux e Windows coprono tutte le versioni.
+
 ### Sicurezza: meno copie dei segreti in memoria (KI-5)
 - `identity from-recovery` non azzerava la chiave segreta derivata dalle quote: ora lo fa appena ottenuta la chiave
   pubblica. Se il calcolo della chiave pubblica fallisce, `kem.generate` e `kem.recovery_keypair` azzerano la segreta.

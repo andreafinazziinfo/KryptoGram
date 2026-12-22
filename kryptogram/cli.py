@@ -1013,7 +1013,8 @@ def cmd_identity(args: argparse.Namespace) -> int:
             return 0
         print(f"Identita' in {kryptogram_identity.identities_dir()}:")
         for item in items:
-            rid = item.rid.hex()[:16] + "..." if item.rid else "(chiave pubblica mancante)"
+            rid = ((item.rid.hex() if getattr(args, "full", False) else item.rid.hex()[:16] + "...")
+                   if item.rid else "(chiave pubblica mancante)")
             print(f"  {item.name:<24} rid {rid}{'  YubiKey' if item.fido2 else ''}")
         return 0
     if sub == "export":
@@ -1458,7 +1459,9 @@ def build_parser() -> argparse.ArgumentParser:
     inew.add_argument("--profile", default="desktop", metavar="NOME", help="Profilo KDF Argon2id")
     inew.add_argument("--new-passphrase", action="store_true", help="Chiede conferma anche da stdin")
     _add_stdin_arg(inew)
-    isub.add_parser("list", help="Elenca le identita' (nome, rid, YubiKey)")
+    ilist = isub.add_parser("list", help="Elenca le identita' (nome, rid, YubiKey)")
+    ilist.add_argument("--full", action="store_true",
+                       help="Mostra il rid completo (64 esadecimali), da usare come 'recipient_rid' nel server MCP")
     iex = isub.add_parser("export", help="Esporta la chiave pubblica di un'identita'")
     iex.add_argument("--name", required=True, help="Nome dell'identita'")
     iex.add_argument("--armor", nargs="?", const="kg32", choices=["kg32"], default=None,

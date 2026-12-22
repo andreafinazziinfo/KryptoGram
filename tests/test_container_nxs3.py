@@ -101,3 +101,16 @@ def test_legacy_nexa1_read_only(monkeypatch: pytest.MonkeyPatch) -> None:
         unpack_envelope(legacy, "sbagliata")
     with pytest.raises(nc.SignatureError):
         unpack_envelope(legacy, passphrase, require_signature=True)
+
+
+def test_nxs3_meta_ts_limit_is_js_safe_integer() -> None:
+    """KI-16 / AUD-11: |ts| <= 2^53-1 (come il Web Terminal) sia in cifratura sia nella validazione dei metadati."""
+    top = 2**53 - 1
+    env = pack_nxs3_envelope(b"x", "PasswordDifficile2026!", kdf_params=FAST, timestamp=top)
+    assert unpack_envelope(env, "PasswordDifficile2026!").metadata["ts"] == top
+    for bad in (top + 1, 2**64):
+        with pytest.raises(ValueError, match="timestamp fuori intervallo"):
+            pack_nxs3_envelope(b"x", "PasswordDifficile2026!", kdf_params=FAST, timestamp=bad)
+        with pytest.raises(nc.EnvelopeError, match="ts"):
+            nc._validate_meta({"v": nc.NXS3_VERSION, "ts": bad})
+    nc._validate_meta({"v": nc.NXS3_VERSION, "ts": top})

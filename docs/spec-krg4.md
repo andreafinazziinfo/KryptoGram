@@ -99,7 +99,8 @@ u32 meta_len || meta (JSON UTF-8) || data || padding (0x00)
 ```
 
 - `meta`, chiavi ammesse nell'ordine: `v` (=4, obbligatoria), `size` (int, byte di `data`, obbligatoria), `name`
-  (stringa, nome originale del file, opzionale), `ts` (int, opzionale), `p` (profilo), `orig` (testo originale per il
+  (stringa, nome originale del file, opzionale), `ts` (int, opzionale, `|ts| <= 2^53-1`: valori maggiori sono
+  rifiutati sia dal cifratore sia dal lettore, come nel Web Terminal), `p` (profilo), `orig` (testo originale per il
   ripristino lossless della traslitterazione, opzionale). JSON compatto, `ensure_ascii=False`. Chiavi sconosciute →
   rifiuto. `meta_len` ≤ 65536. Il lettore rifiuta anche chiavi duplicate e chiavi fuori dall'ordine indicato, valori
   di tipo errato (interi non booleani né decimali: `v`, `size`, `ts`; `p` ∈ {`desktop`, `mobile`, `custom`}; `name` e

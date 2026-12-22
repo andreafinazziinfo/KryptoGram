@@ -6,7 +6,9 @@
  *   mainKdf:       (password, salt, {m,t,p}) => Promise<Uint8Array>   (fallback sul thread principale)
  *   onNote:        (testo) => void   (messaggio VISIBILE all'utente quando si ricade sul thread principale)
  * Il fallback avviene SOLO se il worker non si avvia (costruzione che fallisce, errore di caricamento o timeout):
- * un errore di derivazione dentro il worker (es. memoria insufficiente) NON ricade in silenzio sul thread principale.
+ * un errore di derivazione dentro il worker (es. memoria insufficiente) NON ricade in silenzio sul thread principale:
+ * la derivazione in corso fallisce e, se il worker poi cade del tutto (evento error), quelle successive passano al
+ * thread principale mostrando comunque la nota visibile (AUD-15).
  * Nessun worker blob:, nessuna rete.
  */
 (function (root, factory) {
@@ -85,9 +87,11 @@
             toMain('errore di caricamento del worker');
             resolve();
           } else {
+            // Errore del worker in esercizio (AUD-15): le derivazioni IN CORSO falliscono con l'errore (nessuna
+            // ricaduta silenziosa); quelle SUCCESSIVE passano al thread principale, ma con la nota VISIBILE
+            // (toMain la emette una sola volta e termina il worker).
             const err = new Error('Errore del Web Worker Argon2id');
-            worker = null;
-            mode = 'main';
+            toMain('errore del worker in esercizio');
             settleAll(err);
           }
         };
