@@ -180,6 +180,14 @@ _HRP_TO_KIND = {v: k for k, v in KINDS.items()}
 LINE_BYTES = 40  # 320 bit = 64 simboli esatti: nessun padding tranne l'ultima riga
 MAX_LINES = 999_999
 INTEGRITY_BYTES = 16
+MAX_ARMOR_PAYLOAD = 8 * 1024 * 1024  # stesso limite di `cli._KG32_ARMOR_LIMIT`: l'armatura lavora in memoria
+MAX_ARMOR_LINES = -(-MAX_ARMOR_PAYLOAD // LINE_BYTES) + 1  # righe dati + riga di integrita'
+# Massimo teorico di byte UTF-8 per riga: HRP kgenv999999of999999 + separatore + (64 dati + 6 checksum) glifi da
+# 3 byte + a capo CRLF.
+_MAX_LINE_UTF8 = 19 + 1 + 70 * 3 + 2
+MAX_ARMOR_BYTES = MAX_ARMOR_LINES * _MAX_LINE_UTF8
+MAX_SUGGESTED_LINES = 3  # solo le prime righe errate ricevono la ricerca (costosa) di una correzione
+_MAX_DESCRIBED_PROBLEMS = 10  # il messaggio di ArmorError elenca al massimo queste righe (``problems`` le ha tutte)
 _HRP_RE = re.compile(r"^(kgenv|kgpk|kgsh)(?:([1-9][0-9]{0,5})of([1-9][0-9]{0,5})|(sum))$")
 
 
@@ -188,7 +196,10 @@ class ArmorError(ValueError):
 
     def __init__(self, problems: list[LineProblem]) -> None:
         self.problems = problems
-        super().__init__("; ".join(p.describe() for p in problems))
+        text = "; ".join(p.describe() for p in problems[:_MAX_DESCRIBED_PROBLEMS])
+        if len(problems) > _MAX_DESCRIBED_PROBLEMS:
+            text += f"; ... e altri {len(problems) - _MAX_DESCRIBED_PROBLEMS} problemi"
+        super().__init__(text)
 
 
 @dataclass(frozen=True)
@@ -238,6 +249,7 @@ def _correct_line(line: str) -> list[str]:
     hrp = line[:pos].lower()
     if _HRP_RE.match(hrp) is None:
         return []
+    secret_kind = hrp.startswith("kgsh")
     tail = line[pos + 1 :]
     glyph_mode = any(c in _GLYPH_TO_CHAR for c in tail)
     syms: list[int | None] = []
@@ -264,7 +276,10 @@ def _correct_line(line: str) -> list[str]:
                     continue
                 cand = [*syms[:i], v, *syms[i + 1 :]]
                 if polymod([*prefix, *(int(x) for x in cand if x is not None)]) == BECH32M_CONST:
-                    found.append(f"simbolo {i + 1} dopo il separatore: {tail[i]!r} -> {show(v)!r}")
+                    if secret_kind:  # righe di quote: mai il carattere sostitutivo, solo la posizione
+                        found.append(f"simbolo {i + 1} dopo il separatore sospetto")
+                    else:
+                        found.append(f"simbolo {i + 1} dopo il separatore: {tail[i]!r} -> {show(v)!r}")
     if not unknown:
         for i in range(len(syms) - 1):
             a, b = syms[i], syms[i + 1]
@@ -272,30 +287,45 @@ def _correct_line(line: str) -> list[str]:
                 continue
             swapped = [*syms[:i], b, a, *syms[i + 2 :]]
             if polymod([*prefix, *(int(x) for x in swapped if x is not None)]) == BECH32M_CONST:
-                found.append(f"simboli {i + 1} e {i + 2} scambiati: {tail[i]}{tail[i + 1]} -> {tail[i + 1]}{tail[i]}")
+                if secret_kind:
+                    found.append(f"simboli {i + 1} e {i + 2} forse scambiati")
+                else:
+                    pair = f"{tail[i]}{tail[i + 1]} -> {tail[i + 1]}{tail[i]}"
+                    found.append(f"simboli {i + 1} e {i + 2} scambiati: {pair}")
     return found
 
 
-def dearmor(text: str) -> tuple[str, bytes]:
+def dearmor(text: str, max_lines: int = MAX_ARMOR_LINES) -> tuple[str, bytes]:
     """Decodifica un'armatura kg32 (glifi o ASCII). Restituisce (kind, payload).
 
     Valida ogni riga e riporta in ``ArmorError.problems`` tutte le righe sbagliate (con correzione
-    suggerita se basta un simbolo); poi controlla indici, conteggio e riga di integrita'.
+    suggerita se basta un simbolo, ma solo per le prime ``MAX_SUGGESTED_LINES``: la ricerca costa ~60 ms a riga);
+    poi controlla indici, conteggio e riga di integrita'. Un'armatura con piu' di ``max_lines`` righe non vuote
+    (o oltre ``MAX_ARMOR_BYTES`` caratteri) e' rifiutata subito, prima di qualsiasi decodifica (difesa DoS).
     """
+    if len(text) > MAX_ARMOR_BYTES:
+        raise ArmorError([LineProblem(0, "armatura troppo grande")])
     raw = [(i + 1, ln.strip()) for i, ln in enumerate(text.splitlines()) if ln.strip()]
     if not raw:
         raise ArmorError([LineProblem(0, "armatura vuota")])
+    if len(raw) > max_lines:
+        raise ArmorError([LineProblem(0, f"armatura troppo lunga ({len(raw)} righe, massimo {max_lines})")])
     problems: list[LineProblem] = []
     data_lines: dict[int, tuple[int, bytes]] = {}  # indice -> (riga testo, byte)
     kinds: set[str] = set()
     totals: set[int] = set()
     integrity: tuple[int, bytes] | None = None
+    n_suggested = 0
 
     for line_no, line in raw:
         try:
             hrp, data = bech_decode(to_ascii(line))
         except Bech32Error as exc:
-            problems.append(LineProblem(line_no, str(exc), tuple(_correct_line(line))))
+            suggestions: tuple[str, ...] = ()
+            if n_suggested < MAX_SUGGESTED_LINES:
+                n_suggested += 1
+                suggestions = tuple(_correct_line(line))
+            problems.append(LineProblem(line_no, str(exc), suggestions))
             continue
         m = _HRP_RE.match(hrp)
         if m is None:

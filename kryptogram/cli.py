@@ -129,7 +129,9 @@ ENV_FAKE_FIDO2_PRESENT = "KRYPTOGRAM_TEST_FAKE_FIDO2_PRESENT"
 _FAKE_FIDO2_SEED = hashlib.sha256(b"KRYPTOGRAM-TEST-FAKE-FIDO2-INSECURE").digest()
 MAGIC_KRG4 = kryptogram_v4.MAGIC_KRG4
 _RAW_MAGICS = (MAGIC_NXS3, MAGIC_NXS2, MAGIC_LEGACY, MAGIC_KRG4)
-_KG32_ARMOR_LIMIT = 8 * 1024 * 1024  # l'armatura kg32 lavora in memoria: oltre si usa il binario o Base64url
+# 8 MiB: l'armatura kg32 lavora in memoria, oltre si usa il binario o Base64url
+_KG32_ARMOR_LIMIT = kryptogram_glyphs.MAX_ARMOR_PAYLOAD
+_ARMOR_SNIFF = 64  # byte iniziali per riconoscere un'armatura kg32 prima di leggere tutto il file
 _B64_HEAD_RE = re.compile(rb"[A-Za-z0-9_+/-]{8}")
 
 
@@ -266,6 +268,8 @@ def decode_envelope_bytes(raw: bytes) -> bytes:
     if raw.startswith(_RAW_MAGICS):
         return raw
     if raw.lstrip().startswith(b"kgenv"):  # armatura kg32 (HRP in chiaro anche con i glifi)
+        if len(raw) > kryptogram_glyphs.MAX_ARMOR_BYTES:
+            raise CliError("Armatura kg32 troppo grande (oltre il limite di 8 MiB di busta)")
         try:
             kind, payload = kryptogram_glyphs.dearmor(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
@@ -299,7 +303,14 @@ def _read_input(path_str: str) -> bytes:
     if not path.is_file():
         raise CliError(f"il file di input '{path}' non esiste")
     try:
-        return path.read_bytes()
+        with path.open("rb") as fh:
+            head = fh.read(_ARMOR_SNIFF)
+            if head.lstrip().startswith(b"kgenv"):  # armatura kg32: dimensione limitata (difesa DoS, AUD-2)
+                rest = fh.read(kryptogram_glyphs.MAX_ARMOR_BYTES + 1 - len(head))
+                if len(head) + len(rest) > kryptogram_glyphs.MAX_ARMOR_BYTES:
+                    raise CliError(f"'{path}': armatura kg32 troppo grande (oltre il limite di 8 MiB di busta)")
+                return head + rest
+            return head + fh.read()
     except OSError as exc:
         raise CliError(f"Impossibile leggere '{path}': {exc.strerror or exc}") from exc
 

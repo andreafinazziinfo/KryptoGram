@@ -154,7 +154,7 @@ chiavi diverse. È un rischio di perdita di dati, e va corretto con una normaliz
 aperto con `O_NOFOLLOW` (solo sull'ultimo componente): tra `realpath` e `open` un componente intermedio può diventare un
 symlink? `verify_file` riapre per nome con `tools.scan_file(real)` dopo aver aperto il descrittore, e `_entries` /
 `tools.scan_file` aprono senza `O_NOFOLLOW`: c'è un'esposizione (anche solo di tipo/dimensione/nota di file fuori
-dall'allowlist)? Hard link verso file esterni? `overwrite=true` e `os.replace` su destinazioni create da altri? Su Windows
+dall'allowlist)? Hard link verso file esterni? `os.replace` su destinazioni create da altri (l'MCP non ha più `overwrite`: AUD-1)? Su Windows
 mancano `O_NOFOLLOW` e `O_NONBLOCK`: i controlli bastano?
 
 **Q23. Server MCP: perimetro dell'«AI cieca».** `mcp_server.py` → `TOOL_NAMES`, `build_server`, `_guarded`,

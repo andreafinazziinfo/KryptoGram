@@ -10,7 +10,7 @@ Strumenti esposti (solo questi):
 
 | Strumento | Cosa fa |
 |---|---|
-| `encrypt_file(path, out_path?, overwrite=false, anonymize=false)` | Cifra in KRG4 (`--v4`) verso il destinatario configurato e l'eventuale recupero. Nessuna passphrase, PSK o FIDO2 (`kdf_id` 0). Scrittura atomica (`.partial` poi rinomina), nessuna sovrascrittura salvo `overwrite=true`, l'originale non viene mai toccato. `out_path` è una cartella o un file con estensione `.krg` (così `overwrite=true` non può toccare altri file); con `anonymize=true` il nome è casuale (`<hex>.krg`) e il nome originale non entra nei metadati. |
+| `encrypt_file(path, out_path?, anonymize=false)` | Cifra in KRG4 (`--v4`) verso il destinatario configurato e l'eventuale recupero. Nessuna passphrase, PSK o FIDO2 (`kdf_id` 0). Scrittura atomica (`.partial` poi rinomina), **mai** sovrascrittura (se la destinazione esiste: errore «il file esiste: scegli un altro nome»; non esiste alcun parametro `overwrite`), l'originale non viene mai toccato. `out_path` è una cartella o un file con estensione `.krg` (l'AI non può creare file di altro tipo); con `anonymize=true` il nome è casuale (`<hex>.krg`) e il nome originale non entra nei metadati. |
 | `list_files(dir, recursive=false)` | Elenco di nome, dimensione, tipo di busta e rischio. |
 | `scan(dir, recursive=true)` | Stato delle buste (come `kryptogram scan`): solo metadati in chiaro dell'intestazione. |
 | `verify_file(path)` | Controllo della struttura e, se la busta KRG4 è firmata, verifica della firma ibrida ML-DSA-87 + ECDSA P-384 (con la chiave `signer_public_key` della configurazione, se presente). Nessuna decifratura. |
@@ -22,9 +22,9 @@ contenuto di un file (in chiaro **o** cifrato).
 ## Modello di minaccia
 
 L'AI **può**: cifrare file dentro le cartelle autorizzate verso le tue chiavi pubbliche; creare nuovi file `.krg`
-(mai sovrascrivere senza `overwrite=true`); vedere nomi, dimensioni e metadati di intestazione delle buste; conoscere le
-tue impronte pubbliche. Chi controlla l'AI può quindi **riempire il disco** di buste o, con `overwrite=true`,
-**sostituire** un file `.krg` con un'altra cifratura: i permessi della cartella e i backup restano la tua difesa.
+(mai sovrascrivere: nessun parametro `overwrite`, AUD-1/KI-11); vedere nomi, dimensioni e metadati di intestazione delle buste; conoscere le
+tue impronte pubbliche. Chi controlla l'AI può quindi **riempire il disco** di buste; **non può** sostituire né sovrascrivere
+una busta esistente (corretto in AUD-1/KI-11): i permessi della cartella e i backup restano la tua difesa.
 
 L'AI **non può**: decifrare, leggere il contenuto di file, leggere `.krgid`, quote o passphrase, uscire dalle cartelle
 autorizzate, cancellare o modificare i file originali.

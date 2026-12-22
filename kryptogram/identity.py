@@ -52,7 +52,8 @@ __all__ = [
 KRGID_SUFFIX = ".krgid"
 KRGPUB_SUFFIX = ".krgpub"
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-_PUBLIC_TEXT_LIMIT = 1 << 20  # una chiave pubblica armata e' ~3 KiB
+_PUBLIC_TEXT_LIMIT = 16 * 1024  # una chiave pubblica armata: ~3,4 KiB in ASCII, ~9 KiB con i glifi (43 righe)
+_PUBLIC_MAX_LINES = 64  # righe dell'armatura kgpk: 43 reali (1666 byte / 40 + riga di integrita')
 
 
 class IdentityError(ValueError):
@@ -113,12 +114,14 @@ def parse_public(data: bytes | str) -> kem.RecipientPublicKey:
             return kem.RecipientPublicKey.from_bytes(raw)
         except kem.KemError as exc:
             raise IdentityError(f"chiave pubblica non valida: {exc}") from exc
+    if len(raw) > _PUBLIC_TEXT_LIMIT:
+        raise IdentityError("chiave pubblica non riconosciuta (testo troppo grande per essere una chiave pubblica)")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise IdentityError("chiave pubblica non riconosciuta (ne' binaria di 1666 byte, ne' armatura kg32)") from None
     try:
-        kind, payload = glyphs.dearmor(text)
+        kind, payload = glyphs.dearmor(text, max_lines=_PUBLIC_MAX_LINES)
     except glyphs.ArmorError as exc:
         raise IdentityError(f"chiave pubblica non riconosciuta (ne' binaria, ne' armatura kg32 valida): "
                             f"{'; '.join(p.describe() for p in exc.problems[:3])}") from exc

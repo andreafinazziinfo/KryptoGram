@@ -12,9 +12,9 @@ Stati:
 - **corretto in PR #N**: difetto già sistemato in `main`; resta qui perché chiediamo di controllare che la correzione
   sia sufficiente.
 
-Riepilogo (29 voci): **corretto** 5 (KI-2, KI-4, KI-18, KI-19, KI-28); **da correggere** 3 (KI-5, KI-6, KI-7);
-**da verificare** 9 (KI-1, KI-8, KI-14, KI-21, KI-23, KI-25, KI-26, KI-27, KI-29); **accettato** 12 (KI-3, KI-9, KI-10,
-KI-11, KI-12, KI-13, KI-15, KI-16, KI-17, KI-20, KI-22, KI-24).
+Riepilogo (29 voci): **corretto** 6 (KI-2, KI-4, KI-11, KI-18, KI-19, KI-28); **da correggere** 3 (KI-5, KI-6, KI-7);
+**da verificare** 9 (KI-1, KI-8, KI-14, KI-21, KI-23, KI-25, KI-26, KI-27, KI-29); **accettato** 11 (KI-3, KI-9, KI-10,
+KI-12, KI-13, KI-15, KI-16, KI-17, KI-20, KI-22, KI-24).
 
 Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto: è un'informazione preziosa.
 
@@ -32,7 +32,7 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
 | KI-8 | **Web Terminal non provata in browser reali** (solo test automatici con jsdom e interoperabilità con i vettori Python); mancano prove su Chrome/Edge/Firefox, su telefono e con YubiKey reale (inclusa la verifica di `https`/WebCrypto). Apre e verifica KRG4 ma non cifra in KRG4, non firma e non apre le buste per destinatari | da verificare | `SECURITY.md`, `LOCAL_TODO.md` sez. 5, `web/` |
 | KI-9 | **Nessuna forward secrecy**; la sicurezza dipende dalla forza della passphrase; la dimensione rivela solo l'ordine di grandezza | accettato | `SECURITY.md` |
 | KI-10 | **NXS3 è simmetrico**: nessun KEM; firma Ed25519 falsificabile da un computer quantistico (segnalata, mai rifiutata automaticamente; `require_pq` opt-in) | accettato | `SECURITY.md`, `pq.classify_signature` |
-| KI-11 | **Chi controlla l'AI** può riempire il disco, creare nuove buste o (con `overwrite=true`) sostituire un `.krg` nelle cartelle autorizzate; chi ha root sul server vede i file in chiaro durante la cifratura | accettato | `docs/mcp.md`, `SECURITY.md` |
+| KI-11 | **Chi controlla l'AI** può riempire il disco e creare nuove buste nelle cartelle autorizzate; chi ha root sul server vede i file in chiaro durante la cifratura. La sostituzione di un `.krg` esistente via `overwrite=true` (AUD-1) è stata rimossa | **corretto in questa PR** (sovrascrittura, AUD-1); resta accettato il solo riempimento disco | `docs/mcp.md`, `SECURITY.md` |
 | KI-12 | **Sovrascrittura dei temporanei di `view`/`open` non garantita** su SSD o filesystem con journaling/snapshot; l'estensione VS Code passa il testo in un file temporaneo privato in `os.tmpdir()`; il plugin Obsidian non cifra | accettato | `viewer.py`, `SECURITY.md` |
 | KI-13 | **Migrazione da NXS3/NXS2/NEXA1 a KRG4 richiede RAM ≈ 2× la dimensione del sorgente** (AEAD a file intero nei formati vecchi); l'uscita KRG4 è in streaming | accettato | `tools.migrate_to_v4_stream` |
 | KI-14 | **Padding Padmé non controllato in lettura** (`min_pad` non è nel file; si controlla solo `L ≤ P` e padding a zero) | da verificare | `docs/spec-krg4.md`, `v4._PlainParser` |

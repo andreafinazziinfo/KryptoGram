@@ -61,14 +61,14 @@ class RecoveryError(ValueError):
 
 
 class Codex32Error(RecoveryError):
-    """Stringa codex32 non valida; ``suggestions`` elenca eventuali correzioni di un solo carattere."""
+    """Stringa codex32 non valida; ``suggestions`` elenca le posizioni sospette (mai caratteri ne' quota corretta)."""
 
     def __init__(self, message: str, suggestions: tuple[str, ...] = ()) -> None:
         self.message = message
         self.suggestions = suggestions
         text = message
         if suggestions:
-            text += " [correzione suggerita: " + " | ".join(suggestions) + "]"
+            text += " [da controllare: " + " | ".join(suggestions) + "]"
         super().__init__(text)
 
 
@@ -262,7 +262,11 @@ def normalize(text: str) -> str:
 
 
 def _suggest(ascii_lower: str) -> tuple[str, ...]:
-    """Correzioni di UN carattere (sostituzione nella parte dati): prova tutte le 31 alternative per posizione."""
+    """Posizioni sospette per UN carattere errato (sostituzione nella parte dati).
+
+    Una quota e' un segreto: il messaggio indica SOLO la posizione (es. «carattere 11 sospetto»), mai il carattere
+    sostitutivo ne' la quota corretta ne' frammenti del segreto (AUD-3). Si confronta la posizione con l'originale.
+    """
     pos = ascii_lower.rfind("1")
     if pos != 2 or ascii_lower[:2] != HRP or len(ascii_lower) not in VALID_LENGTHS:
         return ()
@@ -277,9 +281,8 @@ def _suggest(ascii_lower: str) -> tuple[str, ...]:
                 continue
             cand = [*data[:i], v, *data[i + 1 :]]
             if _structure_ok(cand) and ms32_verify_checksum(cand):
-                fixed = ascii_lower[: pos + 1 + i] + CHARSET[v] + ascii_lower[pos + 2 + i :]
-                found.append(f"carattere {pos + 2 + i} '{CHARSET[old]}' -> '{CHARSET[v]}': {fixed}")
-    return tuple(found[:3])
+                found.append(f"carattere {pos + 2 + i} sospetto")
+    return tuple(dict.fromkeys(found))[:3]
 
 
 def _structure_ok(data: list[int]) -> bool:

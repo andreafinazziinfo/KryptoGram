@@ -160,7 +160,7 @@ Guida completa: [docs/mcp.md](./docs/mcp.md).
   `kryptogram decrypt --identity` (e con `--recovery --shares-file` se hai configurato il recupero).
 - [ ] Percorsi vietati (`/etc/passwd`, `../`, un symlink verso fuori, un `.krgid`, una destinazione non `.krg`): tutti
   rifiutati con messaggio in italiano, senza percorsi esterni nel testo.
-- [ ] Riprova a cifrare lo stesso file: rifiuta senza `overwrite`; l'originale resta.
+- [ ] Riprova a cifrare lo stesso file: rifiuta (il file esiste: scegli un altro nome); l'originale resta. Anche con `overwrite=true` extra: busta intatta.
 - [ ] Permessi: `krgmcp` legge solo la cartella autorizzata e i `.krgpub`; nessuna porta in ascolto; nei log
   (`journalctl`/stderr) nessun contenuto né percorso.
 

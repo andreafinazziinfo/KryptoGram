@@ -106,7 +106,10 @@ mancanti, lunghezza 40 byte per le righe non finali, presenza e correttezza dell
 **Correzione suggerita.** Se una riga ha checksum errata, il decoder prova (a) ogni sostituzione di un solo
 simbolo dei dati/checksum con ciascuno dei 31 altri, (b) lo scambio di due simboli adiacenti, e propone quelle
 per cui il checksum torna valido. Un simbolo che non appartiene all'alfabeto e' trattato come l'errore. La
-correzione e' solo un *suggerimento* mostrato all'utente: non viene mai applicata in automatico. Per righe di
+correzione e' solo un *suggerimento* mostrato all'utente: non viene mai applicata in automatico. La ricerca costa ~60 ms a riga: il decoder la fa solo per le prime 3 righe errate
+(le altre sono segnalate senza correzione) e rifiuta subito un'armatura con piu' di 209 717 righe (8 MiB di payload) o,
+per una chiave pubblica `kgpk`, con piu' di 64 righe / 16 KiB. Per le righe `kgsh` (quote) il suggerimento indica
+solo la posizione, mai il simbolo sostitutivo. Per righe di
 al piu' 89 caratteri la distanza minima del codice BCH (>= 5) rende unica la correzione di una sostituzione.
 
 ## 2. Sigillo KryptoGram

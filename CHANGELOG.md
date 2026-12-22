@@ -4,6 +4,23 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Sicurezza: DoS dell'armatura kg32 e eco della quota codex32 (AUD-2, AUD-3)
+- **AUD-2**: `glyphs.dearmor` calcolava le correzioni (~60 ms a riga, 0,9 s per KiB) per OGNI riga errata: un file `.kg` o
+  una «chiave pubblica» ostili di pochi KiB bloccavano la CLI per minuti. Ora le correzioni sono cercate solo per le prime
+  3 righe errate (le altre sono segnalate senza correzione) e il messaggio d'errore elenca al massimo 10 righe. Un'armatura
+  oltre 209 717 righe / 8 MiB di payload e' rifiutata subito; `_read_input` (CLI e viewer) legge al massimo
+  `MAX_ARMOR_BYTES` per i file che iniziano con `kgenv`; le chiavi pubbliche armate sono limitate a 16 KiB / 64 righe
+  (reali: ~9 KiB con i glifi, 43 righe; prima il limite era 1 MiB). Formato e vettori invariati: le armature valide
+  funzionano come prima.
+- **AUD-3**: un errore su una quota codex32 non ristampa piu' la quota corretta: il messaggio dice solo la quota e la
+  posizione («quota 2: checksum non valida [da controllare: carattere 11 sospetto]»), mai il carattere sostitutivo ne' la
+  stringa. Vale anche per `recovery combine/check`, `identity from-recovery` e per i suggerimenti delle righe `kgsh`.
+- Test di regressione in `tests/test_glyphs.py`, `tests/test_recovery.py`, `tests/test_cli_v2.py`; documentazione allineata
+  (`docs/MANUALE.md`, `docs/spec-kg32.md`, `docs/spec-recovery.md`).
+
+### Documentazione: rapporto di audit
+- Aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
+
 ### Catena di fornitura e CI (KI-6, AUD-7, AUD-8, AUD-9)
 - Tutte le GitHub Actions fissate per SHA di commit con commento di versione; `pypa/gh-action-pypi-publish` (era il ramo
   `release/v1`) fissata su `v1.14.3`. Dependabot `github-actions` aggiorna SHA e commento.
@@ -36,6 +53,16 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - Test di regressione in `tests/test_recipients.py`, `tests/test_cli_v2.py`, `tests/test_recovery.py`, `tests/test_v4.py`.
   Aggiornati `docs/spec-krg4-recipients.md`, `docs/spec-krg4.md`, `docs/spec-recovery.md`, `docs/MANUALE.md`,
   `README.md`, `SECURITY.md`, `docs/review/QUESTIONS.md`.
+
+### Sicurezza: l'MCP non puo' piu' sovrascrivere buste esistenti (AUD-1, KI-11)
+- Rimosso del tutto il parametro `overwrite` dallo strumento MCP `encrypt_file` (firma, docstring, schema JSON). Se la
+  destinazione esiste, errore chiaro «il file esiste: scegli un altro nome» e la busta resta intatta byte per byte: un'AI
+  compromessa non puo' piu' distruggere l'unica copia di un file cifrato. Nessun suffisso automatico (il nome derivato
+  `<file>.krg` che esiste gia' da' errore). La CLI non cambia (`encrypt --force` resta per l'utente).
+- Un eventuale `overwrite=true` passato comunque da un client non ha effetto: la destinazione esistente e' rifiutata.
+- Documentazione allineata (`docs/mcp.md`, `SECURITY.md`, `THREAT_MODEL.md`, `QUESTIONS.md`, `LOCAL_TODO.md`);
+  KI-11 ora «corretto in questa PR» (resta accettato solo il riempimento del disco).
+- Nuovi test: PoC AUD-1, `overwrite` extra via SDK MCP, percorsi in stile Windows.
 
 ### Ganci di test protetti da consenso esplicito (KI-4, PR #36)
 - `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`
