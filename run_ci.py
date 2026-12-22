@@ -47,7 +47,7 @@ def cli_fast(*args: str, stdin: str | None = None) -> subprocess.CompletedProces
 
 
 def pq_signing_available() -> bool:
-    """True se il backend ML-DSA-87 (cryptography>=47) puo' firmare in questo ambiente."""
+    """True se il backend ML-DSA-87 (cryptography>=48) puo' firmare in questo ambiente."""
     probe = run([sys.executable, "-c",
                  "from kryptogram import pq; pq.generate_keypair()"])
     return probe.returncode == 0
@@ -153,7 +153,7 @@ def stage_krg4() -> str | None:
             return f"nome originale non ripristinato o contenuto diverso: {[f.name for f in restored.iterdir()]}"
 
         if not pq_signing_available():
-            print("   | NOTA: backend post-quantum ML-DSA-87 non disponibile (serve cryptography>=47): "
+            print("   | NOTA: backend post-quantum ML-DSA-87 non disponibile (serve cryptography>=48): "
                   "parte firmata di KRG4 SALTATA")
             return None
         for name in ("a", "b"):

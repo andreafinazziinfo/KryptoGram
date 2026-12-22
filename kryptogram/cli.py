@@ -1493,7 +1493,7 @@ def build_parser() -> argparse.ArgumentParser:
     kg = sub.add_parser("keygen", help="Genera una coppia di chiavi: Ed25519 (PREFIX.sk / PREFIX.pk, NXS3) o con "
                                        "--pq composita ML-DSA-87 + ECDSA P-384 (PREFIX.pqsk / PREFIX.pqpk, KRG4)")
     kg.add_argument("--pq", action="store_true",
-                    help="Chiavi composite post-quantum ML-DSA-87 + ECDSA P-384 per KRG4 (richiede cryptography>=47)")
+                    help="Chiavi composite post-quantum ML-DSA-87 + ECDSA P-384 per KRG4 (richiede cryptography>=48)")
     kg.add_argument("--out", dest="outp", required=True, help="Prefisso dei file di chiave")
     kg.add_argument("--force", action="store_true", help="Sovrascrive chiavi esistenti")
 

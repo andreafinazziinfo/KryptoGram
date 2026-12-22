@@ -79,7 +79,7 @@ _N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB24
 
 _MISSING = (
     "Il KEM ibrido ML-KEM-1024 + P-384 richiede il backend post-quantum (extra opzionale 'pq'): "
-    'pip install "cryptography>=47" (oppure pip install kryptogram[pq]). Non esiste un fallback.'
+    'pip install "cryptography>=48" (oppure pip install kryptogram[pq]). Non esiste un fallback.'
 )
 
 
@@ -88,7 +88,7 @@ class KemError(ValueError):
 
 
 # --------------------------------------------------------------------------------------
-# Backend (cryptography >= 47)
+# Backend (cryptography>=48)
 # --------------------------------------------------------------------------------------
 def _backend() -> Any:
     try:

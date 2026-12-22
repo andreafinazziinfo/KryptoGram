@@ -48,7 +48,7 @@ kryptogram --help
 ```
 
 - Extra `yubikey`: pacchetto `fido2`, serve per `kryptogram fido2 ...` e per `--fido2`.
-- Extra `pq`: `cryptography >= 47`, serve per KRG4 (firma ibrida, destinatari, `identity`).
+- Extra `pq`: `cryptography>=48`, serve per KRG4 (firma ibrida, destinatari, `identity`).
 - Senza extra funziona solo NXS3 senza YubiKey.
 - Le configurazioni (identità, YubiKey registrate, profili KDF) stanno in `%APPDATA%\kryptogram`
   (cartella `identities` per le identità); si sposta con la variabile `KRYPTOGRAM_CONFIG_DIR`.
@@ -64,7 +64,7 @@ python3 -m venv /opt/krg-mcp/venv
 /opt/krg-mcp/venv/bin/pip install '/percorso/del/clone[mcp]'
 ```
 
-Extra `mcp`: pacchetto `mcp` e `cryptography >= 47`.
+Extra `mcp`: pacchetto `mcp` e `cryptography>=48`.
 
 ### Sviluppo (facoltativo)
 

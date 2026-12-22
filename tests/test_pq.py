@@ -10,7 +10,7 @@ import pytest
 from kryptogram import pq
 
 HAVE_BACKEND = bool(pq.available_backends())
-needs_backend = pytest.mark.skipif(not HAVE_BACKEND, reason="nessun backend ML-DSA-87 (pip install 'cryptography>=47')")
+needs_backend = pytest.mark.skipif(not HAVE_BACKEND, reason="nessun backend ML-DSA-87 (pip install 'cryptography>=48')")
 
 PREFIX = b"KRG4" + bytes(range(60))
 CIPHERTEXT = b"\x01\x02\x03" * 100
