@@ -18,6 +18,9 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - Test di regressione in `tests/test_glyphs.py`, `tests/test_recovery.py`, `tests/test_cli_v2.py`; documentazione allineata
   (`docs/MANUALE.md`, `docs/spec-kg32.md`, `docs/spec-recovery.md`).
 
+### Documentazione: rapporto di audit
+- Aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
+
 ### Ganci di test protetti da consenso esplicito (KI-4, PR #36)
 - `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`
   (impostata dalla suite di test, da `conftest.py`, e da `run_ci.py`). Se un hook e' attivo senza consenso la CLI termina
