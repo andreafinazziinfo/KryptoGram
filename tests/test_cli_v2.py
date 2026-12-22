@@ -586,3 +586,16 @@ def test_recipient_option_errors(tmp_path: Path, plain: Path, cfg: dict[str, str
     r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "o"), "--identity", "nessuna", "--passphrase-stdin",
             stdin="x\n", env=cfg)
     assert r.returncode == 1 and "non trovata" in r.stderr
+
+
+def test_aud3_cli_does_not_echo_share(cfg: dict[str, str]) -> None:
+    """AUD-3: una quota digitata con un carattere errato non e' ristampata (ne' corretta) su stderr/stdout."""
+    good = recovery_shares()[0]
+    bad = good[:10] + ("q" if good[10] != "q" else "p") + good[11:]
+    r = krg("identity", "from-recovery", "--passphrase-stdin", stdin=f"{bad}\n", env=cfg)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0
+    assert "carattere 11 sospetto" in out
+    for secret in (good, bad, good[3:], bad[3:]):
+        assert secret.lower() not in out.lower()
+    assert good[3:][:12] not in out

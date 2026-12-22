@@ -154,7 +154,17 @@ def test_single_char_error_gives_suggestion(key: str) -> None:
         with pytest.raises(rec.Codex32Error) as ei:
             rec.parse_share(bad)
         assert "checksum non valida" in str(ei.value)
-        assert any(good in s for s in ei.value.suggestions), ei.value.suggestions
+        assert any(f"carattere {pos + 1} sospetto" in s for s in ei.value.suggestions), ei.value.suggestions
+        _assert_no_share_leak(str(ei.value), good, bad)
+
+
+def _assert_no_share_leak(text: str, good: str, bad: str) -> None:
+    """AUD-3: il messaggio d'errore non contiene la quota (errata o corretta) ne' frammenti lunghi di essa."""
+    low = text.lower()
+    assert good.lower() not in low and bad.lower() not in low
+    body = good.lower()[3:]
+    assert not any(body[i : i + 8] in low for i in range(len(body) - 7))
+    assert "->" not in text
 
 
 def test_two_errors_no_false_suggestion() -> None:
@@ -193,8 +203,8 @@ def test_glyph_error_position_and_suggestion() -> None:
     glyph_bad = kg.to_glyphs(_corrupt(good, 25))
     with pytest.raises(rec.Codex32Error) as ei:
         rec.parse_share(glyph_bad)
-    assert any(good in s for s in ei.value.suggestions)
-    assert any("carattere 26" in s for s in ei.value.suggestions)
+    assert any("carattere 26 sospetto" in s for s in ei.value.suggestions)
+    _assert_no_share_leak(str(ei.value), good, _corrupt(good, 25))
 
 
 # --------------------------------------------------------------------------------------
@@ -264,7 +274,8 @@ def test_combine_strings_names_bad_share() -> None:
     bad = _corrupt(shares[1], 15)
     with pytest.raises(rec.RecoveryError) as ei:
         rec.combine_strings([shares[0], bad])
-    assert "quota 2:" in str(ei.value) and shares[1] in str(ei.value)
+    assert "quota 2:" in str(ei.value) and "carattere 16 sospetto" in str(ei.value)
+    assert shares[1] not in str(ei.value)  # AUD-3
 
 
 def test_parameter_validation() -> None:
@@ -583,7 +594,8 @@ def test_cli_combine_file_reports_which_share_is_bad(tmp_path: Path) -> None:
     with pytest.raises(rec.RecoveryError) as ei:
         run("recovery", "combine", "--allow-non-tty", "--shares-file", str(f))
     msg = str(ei.value)
-    assert "quota 2:" in msg and "checksum non valida" in msg and shares[1] in msg
+    assert "quota 2:" in msg and "checksum non valida" in msg and "carattere 23 sospetto" in msg
+    assert shares[1] not in msg  # AUD-3: la quota corretta non e' mai ristampata
     f.write_text(shares[0] + "\n", encoding="utf-8")
     with pytest.raises(rec.RecoveryError, match="insufficienti"):
         run("recovery", "combine", "--allow-non-tty", "--shares-file", str(f))
@@ -671,3 +683,25 @@ def test_cli_check_interactive_blank_line_ends(term: Terminal, capsys: pytest.Ca
     term.answers = [shares[0], shares[2], shares[2], ""]
     with pytest.raises(rec.RecoveryError, match="duplicata"):
         run("recovery", "check")
+
+
+# --------------------------------------------------------------------------------------
+# AUD-3: la quota (o la sua correzione) non finisce mai nei messaggi d'errore
+# --------------------------------------------------------------------------------------
+def test_aud3_error_text_has_position_only() -> None:
+    good = V["3"]["share_a"]
+    bad = _corrupt(good, 10)
+    with pytest.raises(rec.Codex32Error) as ei:
+        rec.parse_share(bad)
+    assert "carattere 11 sospetto" in str(ei.value)
+    _assert_no_share_leak(str(ei.value), good, bad)
+    assert all(good[3:].lower() not in s for s in ei.value.suggestions)
+
+
+def test_aud3_combine_strings_message_has_no_share() -> None:
+    good = V["3"]["share_a"]
+    bad = _corrupt(good, 10)
+    with pytest.raises(rec.RecoveryError) as ei:
+        rec.combine_strings([bad, V["3"]["share_c"]])
+    assert "quota 1" in str(ei.value) and "carattere 11 sospetto" in str(ei.value)
+    _assert_no_share_leak(str(ei.value), good, bad)
