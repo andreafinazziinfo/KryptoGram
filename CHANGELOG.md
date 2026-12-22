@@ -4,6 +4,26 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Allineamento `meta.ts`, nota del worker KDF, header HTTP e test (AUD-11, AUD-15, AUD-16, KI-16)
+- **AUD-11 / KI-16**: `meta.ts` oltre 2^53-1 era accettato da Python e rifiutato dal Web Terminal. Ora Python rifiuta
+  `|ts| > 2^53-1` sia in cifratura (`ValueError`) sia in lettura (`EnvelopeError`), per KRG4 e NXS3; `web/nxs3.js` richiede
+  un intero sicuro (prima `JSON.parse` poteva dare un float arrotondato). Nessun vettore ne' busta legittima usa valori
+  simili (verificato: i `ts` dei vettori sono ~1,7·10^9): vettori e formato invariati. Specifiche e `web/README.md` aggiornati;
+  test su entrambi i lati.
+- **AUD-15**: dopo un errore del worker Argon2id in esercizio, le derivazioni successive passavano al thread principale
+  senza la nota visibile, contro il commento di testa di `web/kdf-client.js`. Il codice era sbagliato (non il commento,
+  che descrive l'intento di non ricadere in silenzio): ora il passaggio emette la nota (una sola volta) e termina il worker;
+  la derivazione in corso continua a fallire con l'errore. Test in `web/test/kdf-worker.test.js`.
+- **AUD-15 (header)**: documentati in `docs/MANUALE.md` (sez. 8), `SECURITY.md` e `web/README.md` gli header HTTP
+  (`Content-Security-Policy` con `frame-ancestors`, `X-Frame-Options`, `Cross-Origin-*`) per quando la pagina e' servita
+  da un'origine web, con esempi nginx/Caddy; GitHub Pages non permette header personalizzati. Voce in `LOCAL_TODO.md`.
+  La CSP in `index.html` non e' stata modificata.
+- **AUD-16**: rimosso `test_scan_krg4_without_phase_c_attributes_has_no_extra_keys` (sempre saltato: `inspect_header`
+  espone gia' gli attributi Fase C, quindi era codice morto); `test_mcp_server.py` non imposta piu'
+  `KRYPTOGRAM_TEST_FAST_KDF` all'import ma con una fixture di modulo (che imposta anche
+  `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` e ripristina l'ambiente); nuovo test che enumera gli strumenti realmente registrati
+  nel server MCP (via SDK), verifica che nessuno decifri/legga contenuti (`test_no_decrypt_surface` resta).
+
 ### Sicurezza: DoS dell'armatura kg32 e eco della quota codex32 (AUD-2, AUD-3)
 - **AUD-2**: `glyphs.dearmor` calcolava le correzioni (~60 ms a riga, 0,9 s per KiB) per OGNI riga errata: un file `.kg` o
   una «chiave pubblica» ostili di pochi KiB bloccavano la CLI per minuti. Ora le correzioni sono cercate solo per le prime

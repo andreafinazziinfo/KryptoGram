@@ -1462,3 +1462,18 @@ def test_restore_name_decrypt_removes_crash_leftovers(tmp_path: Path) -> None:
                               partial_dir=out_dir)
     assert final.read_bytes() == b"contenuto" and not leftover.exists()
     assert [p.name for p in out_dir.iterdir()] == ["originale.txt"]
+
+
+def test_meta_ts_limit_is_js_safe_integer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """KI-16 / AUD-11: |ts| <= 2^53-1 (come il Web Terminal) sia in cifratura sia in lettura."""
+    top = 2**53 - 1
+    assert kv4.META_TS_MAX == top
+    assert unpack(pack(b"abc", timestamp=top)).metadata["ts"] == top
+    assert unpack(pack(b"abc", timestamp=-top)).metadata["ts"] == -top
+    for bad in (top + 1, 2**64, -(top + 1)):
+        with pytest.raises(ValueError, match="timestamp fuori intervallo"):
+            pack(b"abc", timestamp=bad)
+        raw = b'{"v":4,"size":3,"ts":%d,"p":"custom"}' % bad
+        rejects(_with_meta(monkeypatch, raw), match="ts")
+    ok = b'{"v":4,"size":3,"ts":%d,"p":"custom"}' % top
+    assert unpack(_with_meta(monkeypatch, ok)).metadata["ts"] == top

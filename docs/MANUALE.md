@@ -351,6 +351,62 @@ esempio GitHub Pages), registra lì la YubiKey, importa il descrittore nella CLI
 apri la pagina e avvicina la YubiKey all'antenna NFC. Per i file da aprire sul telefono usa il profilo `mobile`
 (`encrypt --profile mobile`).
 
+### Header HTTP quando la pagina e' servita da un'origine web (AUD-15)
+
+La CSP in `index.html` e' dichiarata in un `<meta http-equiv>`: il browser ne applica la maggior parte, **ma
+`frame-ancestors`, `sandbox` e `report-uri` non funzionano via `<meta>`**, e `X-Frame-Options` e i `Cross-Origin-*`
+esistono solo come header HTTP. Con `python -m http.server` su `localhost` non serve nulla; se invece pubblichi la
+pagina su un'origine web (host https), imposta **sul server** gli header seguenti (la CSP qui riprende quella del
+`<meta>`, senza modificarla, e aggiunge `frame-ancestors`):
+
+```
+Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+X-Frame-Options: DENY
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+```
+
+`Cross-Origin-Embedder-Policy: require-corp` e' un di piu' facoltativo (la pagina carica solo risorse della propria
+origine): attivalo solo dopo averla provata nei browser, perche' un errore lascia la pagina inutilizzabile. Se la
+pagina deve poter essere incorniciata da un tuo sito, sostituisci `'none'`/`DENY` con `'self'`/`SAMEORIGIN`.
+
+**nginx** (nel blocco `server` o `location /`; `always` li aggiunge anche alle risposte di errore):
+
+```nginx
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+add_header X-Frame-Options "DENY" always;
+add_header Cross-Origin-Opener-Policy "same-origin" always;
+add_header Cross-Origin-Resource-Policy "same-origin" always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header Referrer-Policy "no-referrer" always;
+```
+
+**Caddy** (`Caddyfile`):
+
+```caddyfile
+example.org {
+    root * /srv/kryptogram
+    file_server
+    header {
+        Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        X-Frame-Options "DENY"
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Resource-Policy "same-origin"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+    }
+}
+```
+
+**GitHub Pages: non e' possibile impostare header HTTP personalizzati.** Restano solo la CSP nel `<meta>` (senza
+`frame-ancestors`) e nessun `X-Frame-Options`/`Cross-Origin-*`: la pagina potrebbe quindi essere incorniciata da un
+altro sito (clickjacking). Se ti serve la protezione completa usa un host che permette gli header (nginx/Caddy su un
+tuo server, oppure un host statico con file di header come Cloudflare Pages o Netlify, che usano un file `_headers`),
+oppure un proxy davanti a GitHub Pages. Dopo la configurazione verifica con `curl -sI https://<host>/` e con la
+console del browser (F12) che non compaiano errori CSP.
+
 ## 9. Release e verifica delle firme
 
 Le release hanno attestazioni Sigstore, checksum, SBOM e una firma offline **SLH-DSA-SHA2-256s** su `SHA512SUMS`.

@@ -458,6 +458,15 @@ test('RECIPIENTS: flag bit 2 e TLV 0x0003 -> errore chiaro "apribile solo con la
 });
 
 /* ------------------------------------------------------------------ meta, nomi, limiti */
+test('KI-16/AUD-11: meta.ts oltre 2^53-1 rifiutato (come in Python), 2^53-1 e -(2^53-1) accettati', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  assert.equal(KRG4.parseMeta(enc('{"v":4,"size":1,"ts":' + max + '}')).ts, max);
+  assert.equal(KRG4.parseMeta(enc('{"v":4,"size":1,"ts":-' + max + '}')).ts, -max);
+  for (const t of [String(max + 1), '9007199254740993', '99999999999999999999', '-' + (max + 1)]) {
+    assert.throws(() => KRG4.parseMeta(enc('{"v":4,"size":1,"ts":' + t + '}')), (e) => e.code === 'E_META', t);
+  }
+});
+
 test('meta: parser rigoroso (chiavi duplicate/sconosciute/fuori ordine, tipi, costanti, testo extra, BOM, surrogati)', () => {
   const ok = (s) => KRG4.parseMeta(enc(s));
   const bad = (s) => assert.throws(() => KRG4.parseMeta(typeof s === 'string' ? enc(s) : s), (e) => e.code === 'E_META', String(s));

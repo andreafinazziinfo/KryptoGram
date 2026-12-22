@@ -112,6 +112,9 @@ o FIDO2 finto in silenzio. Non impostare mai queste variabili per dati reali.
   le chiavi con slot e non c'e' altro modo di aprire (passphrase non basta), la busta e' irrecuperabile.
 - Un endpoint compromesso (malware, keylogger) annulla qualsiasi protezione.
 - La Web Terminal e' cifratura lato client in JavaScript: la sicurezza dipende dal browser e dall'origine della pagina.
+  La CSP e' solo in un `<meta>` (`frame-ancestors`, `X-Frame-Options` e i `Cross-Origin-*` non si possono impostare
+  cosi'): se la pagina e' servita da un'origine web, imposta gli header HTTP come in `docs/MANUALE.md` (sez. 8, «Header
+  HTTP»; esempi nginx/Caddy). **GitHub Pages non permette header personalizzati** (AUD-15).
 - Estensione VS Code: il testo in chiaro transita brevemente in un file temporaneo privato in `os.tmpdir()`.
 - Il plugin Obsidian non esegue crittografia.
 - `open` e `view` non danno garanzie sul disco: la sovrascrittura dei temporanei non e' garantita su SSD.

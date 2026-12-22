@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,8 +17,17 @@ from kryptogram import mcp_server as ms
 from kryptogram import v4 as kv4
 from kryptogram.crypto import KDFParams
 
-os.environ.setdefault("KRYPTOGRAM_TEST_FAST_KDF", "1")
 FAST = KDFParams(8192, 1, 1)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _hook_test_solo_per_questo_modulo() -> Iterator[None]:
+    """KDF veloce di test (e consenso agli hook, KI-4) SOLO per i test di questo modulo (AUD-16): niente
+    ``os.environ.setdefault`` all'import, che varrebbe per tutta la sessione pytest e per i sottoprocessi."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("KRYPTOGRAM_ALLOW_TEST_HOOKS", "1")
+        mp.setenv("KRYPTOGRAM_TEST_FAST_KDF", "1")
+        yield
 
 
 @pytest.fixture(scope="module")
@@ -344,6 +354,47 @@ def test_wrapper_lists_only_allowed_tools(env: dict[str, Any]) -> None:
     server = ms.build_server(env["policy"])
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert names == set(ms.TOOL_NAMES)
+
+
+def test_registered_tools_cannot_decrypt_or_read_contents(env: dict[str, Any]) -> None:
+    """AUD-16: oltre al grep sul sorgente, enumera gli strumenti REALMENTE registrati nel server (via SDK):
+    nessun nome/parametro ammette segreti o decifratura e nessuna risposta contiene il contenuto dei file."""
+    pytest.importorskip("mcp")
+    server = ms.build_server(env["policy"])
+    tools = asyncio.run(server.list_tools())
+    assert {t.name for t in tools} == set(ms.TOOL_NAMES)
+    suspicious = ("decrypt", "decifr", "open", "read", "view", "show", "cat", "get_content", "reveal", "export")
+    secret_params = ("pass", "secret", "identity", "key", "pin", "seed", "mnemonic", "psk", "recover", "restore")
+    for t in tools:
+        assert not any(w in t.name.lower() for w in suspicious), t.name
+        props = (getattr(t, "inputSchema", None) or {}).get("properties", {})
+        for pname in props:
+            assert not any(w in pname.lower() for w in secret_params), (t.name, pname)
+    marker = "CONTENUTO-SEGRETO-7Q3Z-MARKER"
+    (env["root"] / "m.txt").write_text(marker * 3)
+    (env["root"] / "sub").mkdir()
+    (env["root"] / "sub" / "n.txt").write_text(marker)
+    root = str(env["root"])
+    calls: list[tuple[str, dict[str, Any]]] = [
+        ("list_files", {"dir": root, "recursive": True}),
+        ("scan", {"dir": root, "recursive": True}),
+        ("verify_file", {"path": str(env["root"] / "m.txt")}),
+        ("public_identity", {}),
+        ("encrypt_file", {"path": str(env["root"] / "m.txt")}),
+        ("encrypt_file", {"path": str(env["root"] / "m.txt"), "anonymize": True}),
+    ]
+
+    async def go() -> list[str]:
+        outs = []
+        for name, args in calls:
+            try:
+                outs.append(repr(await server.call_tool(name, args)))
+            except Exception as exc:  # un errore (es. verify su file non-busta) non deve comunque rivelare il contenuto
+                outs.append(repr(exc))
+        return outs
+
+    for out in asyncio.run(go()):
+        assert marker not in out and marker.lower() not in out.lower()
 
 
 def test_wrapper_call_encrypts_and_errors_are_italian(env: dict[str, Any]) -> None:
