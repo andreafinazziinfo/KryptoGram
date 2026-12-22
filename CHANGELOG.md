@@ -24,6 +24,26 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` e ripristina l'ambiente); nuovo test che enumera gli strumenti realmente registrati
   nel server MCP (via SDK), verifica che nessuno decifri/legga contenuti (`test_no_decrypt_surface` resta).
 
+### CI: macOS non bloccante
+- Il job macOS (`continue-on-error`) e' informativo: il job di interoperabilita' non dipende piu' da `test-matrix`, cosi' un runner macOS mai assegnato non lo fa saltare. Linux e Windows restano bloccanti.
+
+### Server MCP: filtri per nome, metadati e impronta del destinatario (AUD-12, AUD-13, AUD-14)
+- **AUD-12**: i filtri per nome non si aggirano piu' con i flussi alternativi NTFS (`file.krgid::$DATA`): ogni nome con
+  `:` e' rifiutato (anche su Linux). Il confronto e' normalizzato (NFKC, minuscole, senza spazi/punti finali) e per
+  parole, non per sottostringa: `aliquota.pdf` e `quotazioni.xlsx` ora si cifrano; restano bloccati `*.krgid` (anche
+  `io.krgid.bak`), `quota-<id>-<NN>-<indice>.txt`, `quote`, `shares`, `ms1...`, i nomi riservati di Windows (`CON`, `NUL`,
+  `COM1`...) e gli alias 8.3 (`~1`), in modo «fail closed». Allowlist, realpath, `O_NOFOLLOW`, destinazioni `.krg` e
+  assenza di sovrascrittura invariati.
+- **AUD-13**: `encrypt_file` (`bytes_in`, `bytes_out`) e le dimensioni di `list_files`/`scan`/`verify_file` sono arrotondate
+  alla potenza di 2 per eccesso (minimo 1 KiB); `scan` dell'MCP non riporta piu' la percentuale di glifi
+  (`tools.scan_file(..., show_glyph_ratio=False)`; la CLI locale e' invariata).
+- **AUD-14**: nuovo campo opzionale `recipient_rid` (64 esadecimali) nella configurazione: se presente e diverso dal `rid`
+  della chiave `recipient` caricata, il server non parte. `kryptogram identity list --full` mostra il rid completo.
+  Senza il campo nulla cambia. Documentato in `docs/mcp.md` e `docs/MANUALE.md`.
+
+### CI: runner macOS esplicito e timeout
+- I job `Test (..., macos-latest)` restavano senza runner e venivano annullati dopo 15-30 minuti, rendendo rossa la CI senza errori di codice. La matrice mantiene il nome `macos-latest`, ma ora usa il runner `macos-15`; aggiunto `timeout-minutes: 30` ai test. Su macOS resta solo Python 3.10 (capacita' dei runner scarsa); Linux e Windows coprono tutte le versioni.
+
 ### Sicurezza: meno copie dei segreti in memoria (KI-5)
 - `identity from-recovery` non azzerava la chiave segreta derivata dalle quote: ora lo fa appena ottenuta la chiave
   pubblica. Se il calcolo della chiave pubblica fallisce, `kem.generate` e `kem.recovery_keypair` azzerano la segreta.

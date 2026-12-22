@@ -320,6 +320,10 @@ Il server `python -m kryptogram.mcp_server` (comando `kryptogram-mcp`, extra `mc
 le tue chiavi pubbliche e di elencarli, scansionarli e verificarli, ma **mai decifrare**. Installazione, `mcp.toml`, utente
 dedicato, configurazione del client e modello di minaccia: **[mcp.md](./mcp.md)**.
 
+Consigliato: fissa nella configurazione l'impronta del destinatario, così il server non parte se qualcuno sostituisce il
+`.krgpub`. Dal PC dove hai creato l'identità: `kryptogram identity list --full` (rid completo, 64 esadecimali) e poi
+`recipient_rid = "<rid>"` in `mcp.toml`. Verifica con `--check`.
+
 ```bash
 python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check     # stampa le impronte ed esce
 python -m kryptogram.mcp_server --help

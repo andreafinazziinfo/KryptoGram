@@ -198,7 +198,7 @@ def test_symlink_escape_rejected(env: dict[str, Any]) -> None:
     # un symlink che resta nell'allowlist e' ammesso
     (env["root"] / "vero.txt").write_bytes(b"1")
     (env["root"] / "interno.txt").symlink_to(env["root"] / "vero.txt")
-    assert env["policy"].encrypt_file("interno.txt")["bytes_in"] == 1
+    assert env["policy"].encrypt_file("interno.txt")["bytes_in"] == 1024  # AUD-13: arrotondato
     entries = env["policy"].list_files(".")["files"]
     assert all(e["path"] != "link.txt" for e in entries)  # i symlink non si elencano
 
@@ -426,3 +426,126 @@ def test_output_must_be_krg_so_other_files_cannot_be_clobbered(env: dict[str, An
     with pytest.raises(ms.McpError, match=r"\.krg"):
         env["policy"].encrypt_file(str(src), out_path=str(victim))
     assert victim.read_bytes() == b"dati"
+
+
+# --------------------------------------------------------------------------------------
+# AUD-12: filtri per nome
+# --------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", [
+    "io.krgid", "IO.KRGID", "io.krgid.", "io.krgid ", "io.krgid. .", "io.krgid.bak", "io.krgid::$DATA",
+    "io.krgid:ads", "file.txt:nascosto", "nota:1.txt", "io.krgid\uff1a\uff1a$DATA",  # ':' a larghezza piena
+    "quota-ab12-01-a.txt", "QUOTA-AB12-01-A.TXT", "quote-recupero.txt", "le_quote.docx", "quote.", "shares.txt",
+    "set.shares", "quota1.txt", "ms1qpzry9x8gf2tvdw0s3jn54khce6mua7l.txt", "MS1abc", "quote_",
+    "con", "CON.txt", "nul.txt", "COM1", "lpt9.log", "com\u00b9.txt", "aux .txt",  # nomi riservati Windows
+    "QUOTA-~1.TXT", "KRGID~1", "relazione~2.pdf",  # alias 8.3
+    "...", " ",
+])
+def test_forbidden_names(name: str) -> None:
+    assert ms._is_forbidden_name(name), name
+
+
+@pytest.mark.parametrize("name", [
+    "aliquota.pdf", "Aliquota.PDF", "quotazioni.xlsx", "quotidiano.txt", "equote.txt", "sharesheet.txt",
+    "share.txt", "nota.txt", "relazione.pdf", "chiave.krgpub", "p.txt.krg", "conto.txt", "console.log",
+    "ms2.txt", "misura1.txt", "foto 2026-12.jpg", "a.b.c", "x.krgidx", "",
+])
+def test_allowed_names(name: str) -> None:
+    assert not ms._is_forbidden_name(name), name
+
+
+def test_ads_and_colon_rejected_on_any_os(env: dict[str, Any]) -> None:
+    """Su Linux ':' e' valido nei nomi: lo si rifiuta comunque (su Windows e' un flusso alternato NTFS)."""
+    root = env["root"]
+    for name in ("io.krgid::$DATA", "dati:flusso.txt"):
+        try:
+            (root / name).write_bytes(b"x")
+        except OSError:  # Windows: ':' non e' creabile come nome normale
+            continue
+        with pytest.raises(ms.McpError):
+            env["policy"].verify_file(name)
+        with pytest.raises(ms.McpError):
+            env["policy"].encrypt_file(name)
+        assert name not in {e["path"] for e in env["policy"].list_files(".")["files"]}
+        assert name not in {e["path"] for e in env["policy"].scan(".")["entries"]}
+    (root / "ok.txt").write_bytes(b"x")
+    for out in ("o:1.krg", "io.krgid::$DATA.krg"):
+        with pytest.raises(ms.McpError):
+            env["policy"].encrypt_file("ok.txt", out_path=out)
+
+
+def test_false_positive_aliquota_now_encryptable(env: dict[str, Any]) -> None:
+    (env["root"] / "aliquota.pdf").write_bytes(b"%PDF-1.7 finto")
+    res = env["policy"].encrypt_file("aliquota.pdf")
+    assert Path(res["out_path"]).name == "aliquota.pdf.krg"
+    assert "aliquota.pdf" in {e["path"] for e in env["policy"].list_files(".")["files"]}
+    # i veri file di quota prodotti da KryptoGram restano bloccati (nome e prefisso ms1 del contenuto)
+    (env["root"] / "quota-ab12-01-a.txt").write_text("qualunque")
+    (env["root"] / "ignoto.txt").write_text("ms1testxxxxxx")
+    for name in ("quota-ab12-01-a.txt", "ignoto.txt"):
+        with pytest.raises(ms.McpError):
+            env["policy"].encrypt_file(name)
+
+
+# --------------------------------------------------------------------------------------
+# AUD-13: metadati arrotondati
+# --------------------------------------------------------------------------------------
+def test_bucket_rounding() -> None:
+    assert [ms._bucket(n) for n in (0, 1, 1024, 1025, 3000, 4096, 4097, 10**6)] == [
+        1024, 1024, 1024, 2048, 4096, 4096, 8192, 1 << 20]
+
+
+def test_encrypt_sizes_rounded(env: dict[str, Any]) -> None:
+    (env["root"] / "tre.txt").write_bytes(b"a" * 3000)
+    res = env["policy"].encrypt_file("tre.txt")
+    assert res["bytes_in"] == 4096 and res["bytes_out"] == ms._bucket((env["root"] / "tre.txt.krg").stat().st_size)
+    assert res["bytes_out"] & (res["bytes_out"] - 1) == 0
+    listing = env["policy"].list_files(".")["files"]
+    assert {e["size"] for e in listing} <= {1 << k for k in range(10, 31)}
+    assert all(e["size"] & (e["size"] - 1) == 0 for e in env["policy"].scan(".")["entries"])
+    assert env["policy"].verify_file("tre.txt")["size"] == 4096
+
+
+def test_scan_hides_glyph_percentage(env: dict[str, Any]) -> None:
+    from kryptogram import tools
+
+    (env["root"] / "g.txt").write_text("\u2295\u224b\u223f\u2299\u222a " * 20, encoding="utf-8")
+    assert "%" in tools.scan_file(env["root"] / "g.txt").note  # la CLI locale continua a mostrarla
+    for entry in env["policy"].scan(".")["entries"]:
+        assert "%" not in entry["note"]
+    entry = next(e for e in env["policy"].scan(".")["entries"] if e["path"] == "g.txt")
+    assert entry["kind"] == tools.KIND_GLYPH and "glifi" not in entry["note"]
+    assert "%" not in env["policy"].verify_file("g.txt")["note"]
+
+
+# --------------------------------------------------------------------------------------
+# AUD-14: impronta del destinatario
+# --------------------------------------------------------------------------------------
+def test_recipient_rid_ok_wrong_and_absent(env: dict[str, Any]) -> None:
+    tmp, cfg = env["tmp"], env["cfg"]
+    rid = env["keys"][0][1].rid.hex()
+
+    def load(**extra: Any) -> ms.McpConfig:
+        p = tmp / "rid.json"
+        p.write_text(json.dumps({**cfg, **extra}))
+        return ms.load_config(p)
+
+    assert load().recipient.rid.hex() == rid  # retrocompatibile: senza campo
+    assert load(recipient_rid=rid).recipient.rid.hex() == rid
+    assert load(recipient_rid=rid.upper()).recipient.rid.hex() == rid
+    wrong = env["keys"][1][1].rid.hex()  # rid valido ma di un'altra chiave
+    for bad in (wrong, "0" * 64):
+        with pytest.raises(ms.ConfigError, match="rid atteso"):
+            load(recipient_rid=bad)
+    for malformed in (rid[:16], rid + "00", "zz" * 32, 12, True, ["x"], ""):
+        with pytest.raises(ms.ConfigError, match="recipient_rid"):
+            load(recipient_rid=malformed)
+
+
+def test_recipient_replaced_keypub_refuses_start(env: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = dict(env["cfg"], recipient_rid=env["keys"][0][1].rid.hex())
+    env["cfg_path"].write_text(json.dumps(cfg))
+    assert ms.main(["--config", str(env["cfg_path"]), "--check"]) == 0
+    capsys.readouterr()
+    (env["tmp"] / "main.krgpub").write_bytes(env["keys"][1][1].to_bytes())  # sostituzione del file
+    assert ms.main(["--config", str(env["cfg_path"]), "--check"]) == 2
+    assert "rid atteso" in capsys.readouterr().err

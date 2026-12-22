@@ -275,7 +275,7 @@ def _decode_text_envelope(head: bytes, complete: bool = False) -> tuple[bytes, s
     return raw, "base64" if std else "base64url"
 
 
-def _classify_glyphs(head: bytes, size: int) -> ScanEntry | None:
+def _classify_glyphs(head: bytes, size: int, show_ratio: bool = True) -> ScanEntry | None:
     text = head.decode("utf-8", errors="ignore")
     visible = [c for c in text if not c.isspace()]
     if not visible:
@@ -284,20 +284,21 @@ def _classify_glyphs(head: bytes, size: int) -> ScanEntry | None:
     count = sum(1 for c in visible if c in glyphs)
     ratio = count / len(visible)
     if count >= 4 and ratio >= 0.5:
-        return ScanEntry("", size, KIND_GLYPH, "testo", RISK_EXPOSED,
-                         f"LEGGIBILE: solo offuscamento, nessuna cifratura ({ratio:.0%} glifi)")
+        note = "LEGGIBILE: solo offuscamento, nessuna cifratura" + (f" ({ratio:.0%} glifi)" if show_ratio else "")
+        return ScanEntry("", size, KIND_GLYPH, "testo", RISK_EXPOSED, note)
     return None
 
 
-def classify_head(head: bytes, size: int) -> ScanEntry:
-    """Classifica un file dai suoi primi byte (``size`` = dimensione reale del file)."""
+def classify_head(head: bytes, size: int, show_glyph_ratio: bool = True) -> ScanEntry:
+    """Classifica un file dai suoi primi byte (``size`` = dimensione reale del file). ``show_glyph_ratio=False``
+    omette la percentuale di glifi dalla nota (usato dal server MCP, AUD-13)."""
     entry = _classify_binary(head, "raw", size)
     if entry is None:
         decoded = _decode_text_envelope(head)
         if decoded is not None:
             entry = _classify_binary(decoded[0], decoded[1], size)
     if entry is None:
-        entry = _classify_glyphs(head, size)
+        entry = _classify_glyphs(head, size, show_glyph_ratio)
     if entry is None:
         entry = ScanEntry("", size, KIND_UNKNOWN, "raw", None, "formato non riconosciuto")
     return entry
@@ -320,14 +321,14 @@ def iter_files(paths: Sequence[str | Path]) -> Iterator[Path]:
             yield root
 
 
-def scan_file(path: Path) -> ScanEntry:
+def scan_file(path: Path, show_glyph_ratio: bool = True) -> ScanEntry:
     try:
         size = path.stat().st_size
         with path.open("rb") as fh:
             head = fh.read(SCAN_READ_LIMIT)
     except OSError as exc:
         return ScanEntry(str(path), 0, KIND_ERROR, "raw", None, exc.strerror or str(exc))
-    entry = classify_head(head, size)
+    entry = classify_head(head, size, show_glyph_ratio)
     entry.path = str(path)
     return entry
 
