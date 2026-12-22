@@ -4,6 +4,11 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Dipendenze: `cryptography` minimo 48
+- Il minimo dichiarato passa da 47 a 48 (`pyproject.toml`, `requirements-dev.txt`, messaggi d'errore, documenti). Con 47.0.0 il backend
+  non offre ML-KEM-1024 e ML-DSA-87 (`PQBackendUnavailableError`, 78 test falliti in un ambiente pulito); con 48.0.0 i test KEM, destinatari e
+  firma passano. I lockfile (51.0.1) non cambiano.
+
 ### Allineamento `meta.ts`, nota del worker KDF, header HTTP e test (AUD-11, AUD-15, AUD-16, KI-16)
 - **AUD-11 / KI-16**: `meta.ts` oltre 2^53-1 era accettato da Python e rifiutato dal Web Terminal. Ora Python rifiuta
   `|ts| > 2^53-1` sia in cifratura (`ValueError`) sia in lettura (`EnvelopeError`), per KRG4 e NXS3; `web/nxs3.js` richiede

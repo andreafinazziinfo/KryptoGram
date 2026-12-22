@@ -167,7 +167,7 @@ formato predefinito e tutti i formati restano leggibili.
 - File di qualsiasi dimensione cifrati **a blocchi** in streaming (memoria costante), padding **Padmé** (al massimo
   ~12% in più), nome del file e metadati sempre cifrati, derivazioni **HKDF-SHA-512**.
 - Firma ibrida post-quantum **ML-DSA-87 + ECDSA P-384**, verificata prima di derivare la chiave. Richiede
-  `pip install ".[pq]"` (`cryptography >= 47`).
+  `pip install ".[pq]"` (`cryptography >= 48`).
 - YubiKey come in NXS3; file decifrato rinominato solo dopo la verifica dell'ultimo blocco.
 
 ```bash

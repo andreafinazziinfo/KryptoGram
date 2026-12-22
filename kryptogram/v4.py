@@ -724,7 +724,7 @@ def encrypt_stream(
     piu' o di meno si solleva ``ValueError`` (``dst`` puo' contenere un parziale: usare :func:`encrypt_file`).
     ``kdf_params`` sostituisce il profilo (meta ``p`` = "custom"). ``fido2``: secondo fattore YubiKey (slot
     LUKS-style); le credenziali senza slot finiscono in ``fido2.skipped``. ``signing_key``: chiave composita
-    ML-DSA-87 + ECDSA P-384 (richiede ``cryptography>=47``). La memoria usata e' O(``chunk_size``).
+    ML-DSA-87 + ECDSA P-384 (richiede ``cryptography>=48``). La memoria usata e' O(``chunk_size``).
 
     ``recipients`` (1..16 :class:`~kryptogram.kem.RecipientPublicKey`): la busta usa una DEK casuale avvolta per ogni
     destinatario (KEM ibrido ML-KEM-1024 + P-384). ``passphrase`` diventa facoltativa: senza passphrase, FIDO2 e PSK

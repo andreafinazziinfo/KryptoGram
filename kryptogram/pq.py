@@ -11,7 +11,7 @@ sullo stesso messaggio composito ``M'`` che lega tag di dominio, hash della chia
 ciphertext. Nessun fallback: senza backend PQ si solleva ``PQBackendUnavailableError``.
 
 Backend ML-DSA, in ordine di preferenza:
-  1. ``cryptography`` >= 47 (wheel PyPI, anche Windows): ``pip install "cryptography>=47"``
+  1. ``cryptography`` >= 47 (wheel PyPI, anche Windows): ``pip install "cryptography>=48"``
   2. ``liboqs-python`` (richiede la libreria nativa liboqs): ``pip install liboqs-python``
 ECDSA P-384 (SHA-384, nonce deterministico RFC 6979) usa sempre ``cryptography``. La suite 0x01 (ML-DSA-87 + Ed25519)
 e' ritirata (decisione 2026-12-03): nessun percorso Ed25519 in questo modulo. Le vecchie firme NXS3 (solo Ed25519)
@@ -101,7 +101,7 @@ class _MLDSA87Backend(Protocol):
 
 
 class _CryptographyBackend:
-    """pyca/cryptography >= 47 (OpenSSL 3.5+/4.x incluso nelle wheel PyPI). Tempo costante a cura di OpenSSL."""
+    """pyca/cryptography>=48 (OpenSSL 3.5+/4.x incluso nelle wheel PyPI). Tempo costante a cura di OpenSSL."""
 
     name = "cryptography"
     can_sign = True
@@ -160,10 +160,10 @@ class _LiboqsBackend:
                 raise RuntimeError("liboqs senza supporto al contesto FIPS 204")
 
     def public_from_seed(self, seed: bytes) -> bytes:
-        raise PQBackendUnavailableError("Il backend liboqs e' solo di verifica: per firmare serve cryptography>=47.")
+        raise PQBackendUnavailableError("Il backend liboqs e' solo di verifica: per firmare serve cryptography>=48.")
 
     def sign(self, seed: bytes, message: bytes, context: bytes) -> bytes:
-        raise PQBackendUnavailableError("Il backend liboqs e' solo di verifica: per firmare serve cryptography>=47.")
+        raise PQBackendUnavailableError("Il backend liboqs e' solo di verifica: per firmare serve cryptography>=48.")
 
     def verify(self, public_key: bytes, signature: bytes, message: bytes, context: bytes) -> bool:
         with self._oqs.Signature(self._ALG) as sig:
@@ -202,11 +202,11 @@ def _get_backend(*, need_sign: bool = False) -> _MLDSA87Backend:
     if _backend_cache:
         raise PQBackendUnavailableError(
             "Il backend post-quantum disponibile e' solo di verifica. "
-            'Per firmare installa: pip install "cryptography>=47".'
+            'Per firmare installa: pip install "cryptography>=48".'
         )
     raise PQBackendUnavailableError(
         "Nessun backend post-quantum disponibile (ML-DSA-87). Installa l'extra opzionale: "
-        'pip install "cryptography>=47" (consigliato) oppure pip install liboqs-python (solo verifica). '
+        'pip install "cryptography>=48" (consigliato) oppure pip install liboqs-python (solo verifica). '
         "La firma ibrida non ha fallback."
     )
 
@@ -224,7 +224,7 @@ def _p384_modules() -> Any:
         from cryptography.hazmat.primitives import hashes
         from cryptography.hazmat.primitives.asymmetric import ec, utils
     except ImportError as exc:  # pragma: no cover - dipende dall'ambiente
-        raise PQBackendUnavailableError('ECDSA P-384 richiede cryptography: pip install "cryptography>=47".') from exc
+        raise PQBackendUnavailableError('ECDSA P-384 richiede cryptography: pip install "cryptography>=48".') from exc
     return hashes, ec, utils
 
 

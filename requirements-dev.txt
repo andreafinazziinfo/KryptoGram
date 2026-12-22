@@ -7,4 +7,4 @@ mypy>=1.5
 bandit>=1.7
 pip-audit>=2.10.1
 fido2>=2.0,<3
-cryptography>=47,<52
+cryptography>=48,<52
