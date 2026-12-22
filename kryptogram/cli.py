@@ -62,6 +62,7 @@ from . import kem, pq
 from . import recovery as kryptogram_recovery
 from . import v4 as kryptogram_v4
 from . import viewer as kryptogram_viewer
+from ._memory import wipe
 from .alphabet import glyphs_to_italian, italian_to_glyphs
 from .crypto import (
     FLAG_FIDO2,
@@ -948,9 +949,9 @@ def _collect_decrypt_secrets(
         if use_recovery:
             secret = _collect_recovery_secret(args)
             try:
-                identities.append(kem.recovery_keypair(bytes(secret))[0])
+                identities.append(kem.recovery_keypair(secret)[0])
             finally:
-                secret[:] = bytes(len(secret))
+                wipe(secret)
             labels.append("recupero (quote codex32)")
         passphrase = read_passphrase(args) if info.psk else None
     except BaseException:
@@ -1023,11 +1024,11 @@ def cmd_identity(args: argparse.Namespace) -> int:
     if sub == "from-recovery":
         secret = _collect_recovery_secret(args)
         try:
-            pk = kryptogram_identity.public_from_recovery(bytes(secret))
+            pk = kryptogram_identity.public_from_recovery(secret)
         except kryptogram_identity.IdentityError as exc:
             raise CliError(str(exc)) from exc
         finally:
-            secret[:] = bytes(len(secret))
+            wipe(secret)
         if args.outp:
             _public_output(pk, args)
         else:

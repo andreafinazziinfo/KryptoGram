@@ -25,6 +25,7 @@ from pathlib import Path
 from . import glyphs, kem
 from . import recovery as krecovery
 from . import v4 as kv4
+from ._memory import MemoryReader, wipe, wipe_bytesio
 from .crypto import KDFParams, KDFProfile
 from .fido2 import Fido2EncryptParams, PrfProvider, config_dir
 
@@ -146,12 +147,12 @@ def read_public_file(path: str | os.PathLike[str]) -> kem.RecipientPublicKey:
     return parse_public(data)
 
 
-def is_passphrase_recovery_secret(secret: bytes) -> bool:
+def is_passphrase_recovery_secret(secret: bytes | bytearray) -> bool:
     """True se ``secret`` e' la cornice di passphrase di ``recovery split --passphrase`` (segreto a bassa entropia)."""
-    return krecovery.decode_passphrase_secret(bytes(secret)) is not None
+    return krecovery.decode_passphrase_secret(secret) is not None
 
 
-def public_from_recovery(secret: bytes) -> kem.RecipientPublicKey:
+def public_from_recovery(secret: bytes | bytearray) -> kem.RecipientPublicKey:
     """Chiave pubblica del destinatario di recupero (derivata dal segreto codex32; il segreto non e' conservato).
 
     Rifiuta un segreto-passphrase: la derivazione (HKDF, nessuna KDF lenta) renderebbe la chiave pubblica, che finisce
@@ -164,7 +165,9 @@ def public_from_recovery(secret: bytes) -> kem.RecipientPublicKey:
             "destinatario di recupero, perche' dalla chiave pubblica si potrebbe indovinare la passphrase offline. "
             "Crea un segreto casuale con 'kryptogram recovery new' e ricava da quelle quote la chiave di recupero"
         )
-    return kem.recovery_keypair(secret)[1]
+    sk, pk = kem.recovery_keypair(secret)
+    sk.wipe()  # serve solo la chiave pubblica
+    return pk
 
 
 def describe_public(pk: kem.RecipientPublicKey, ascii_mode: bool = False) -> str:
@@ -175,12 +178,6 @@ def describe_public(pk: kem.RecipientPublicKey, ascii_mode: bool = False) -> str
 # --------------------------------------------------------------------------------------
 # Identita' su disco
 # --------------------------------------------------------------------------------------
-def _zero(buf: io.BytesIO) -> None:
-    """Azzera in place il contenuto di un ``BytesIO`` che ha ospitato un segreto (best effort)."""
-    with contextlib.suppress(ValueError, BufferError), buf.getbuffer() as view:
-        view[:] = bytes(len(view))
-
-
 def _write_new(path: Path, data: bytes, mode: int) -> None:
     """Scrive ``data`` in un file nuovo (mai sovrascrive), con i permessi ``mode``, passando da ``.partial``."""
     with kv4.atomic_write(path, overwrite=False) as out:
@@ -206,14 +203,14 @@ def create_identity(
     if krgid.exists() or krgpub.exists():
         raise IdentityError(f"l'identita' '{name}' esiste gia' (non si sovrascrive)")
     sk, pk = kem.generate()
-    secret = io.BytesIO(sk.to_bytes())
+    secret = sk._to_bytearray()
+    sk.wipe()
     envelope = io.BytesIO()
     try:
-        kv4.encrypt_stream(secret, kem.SECRET_KEY_LEN, envelope, passphrase, profile=profile, kdf_params=kdf_params,
-                           min_pad=256, name=name, fido2=fido2_params)
+        kv4.encrypt_stream(MemoryReader(memoryview(secret)), len(secret), envelope, passphrase,  # type: ignore[arg-type]
+                           profile=profile, kdf_params=kdf_params, min_pad=256, name=name, fido2=fido2_params)
     finally:
-        _zero(secret)
-        sk.wipe()
+        wipe(secret)
     _ensure_private_dir(krgid.parent)
     _write_new(krgid, envelope.getvalue(), 0o600)
     try:
@@ -255,11 +252,12 @@ def load_identity(
             raise IdentityError(f"il file {krgid.name} contiene l'identita' '{result.meta.get('name')}', non "
                                 f"'{name}' (file rinominato o scambiato)")
         try:
-            sk = kem.RecipientSecretKey.from_bytes(out.getvalue())
+            with out.getbuffer() as view:  # vista sul buffer, non la copia ``bytes`` di getvalue()
+                sk = kem.RecipientSecretKey.from_bytes(view)
         except kem.KemError as exc:
             raise IdentityError(f"il file {krgid.name} non contiene una chiave segreta valida: {exc}") from exc
     finally:
-        _zero(out)  # il testo in chiaro della chiave segreta non resta nel buffer
+        wipe_bytesio(out)  # il testo in chiaro della chiave segreta non resta nel buffer
     if krgpub.is_file():
         try:
             mismatch = sk.public_key() != read_public_file(krgpub)

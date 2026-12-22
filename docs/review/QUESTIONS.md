@@ -139,10 +139,10 @@ Ci sono condizioni di gara (cartella scrivibile da altri), problemi su Windows/S
 perdita di dati su crash, o esposizione del chiaro parziale?
 
 **Q20. Gestione dei segreti in memoria.** `kem.py` → `RecipientSecretKey` (`wipe`), `identity.py` → `load_identity`,
-`create_identity`, `_zero`; `tools.py` → `migrate_to_v4_stream`, `_wipe`; `cli.py` → `_collect_recovery_secret`,
-`read_passphrase`; `v4.py` → `pw_key`/`dek` in `encrypt_stream`/`decrypt_stream` (bytes immutabili mai azzerati). L'azzeramento è
-dichiarato «best effort»; ci sono copie evitabili (`out.getvalue()`, `bytes(old.payload)`, `combine_strings(...).seed`) che
-renderebbero il controllo significativo in modo semplice? (KI-5)
+`create_identity`; `_memory.py` → `wipe`, `join_secret`, `MemoryReader`; `tools.py` → `migrate_to_v4_stream`; `cli.py` →
+`_collect_recovery_secret`, `read_passphrase`; `v4.py` → `pw_key`/`dek` in `encrypt_stream`/`decrypt_stream` (`bytes`
+richiesti da PyNaCl: rilasciati prima dello streaming, non azzerati). L'azzeramento è dichiarato «best effort» e i residui
+sono elencati in `SECURITY.md`; restano copie evitabili in modo semplice (es. `combine_strings(...).seed`)? (KI-5)
 
 **Q21. Normalizzazione e codifica della passphrase.** `cli.py` → `read_passphrase`; `crypto.py`/`v4.py` →
 `passphrase.encode("utf-8")` prima di Argon2id; `web/*.js` → passphrase da UTF-8 (`TextEncoder`). Nessuna normalizzazione

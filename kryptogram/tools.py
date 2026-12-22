@@ -34,6 +34,8 @@ from typing import Any, BinaryIO
 
 from . import alphabet, pq
 from . import v4 as kryptogram_v4
+from ._memory import MemoryReader as _MemoryReader
+from ._memory import wipe as _wipe
 from .crypto import (
     FLAG_FIDO2,
     FLAG_SIGNED,
@@ -405,7 +407,8 @@ def migrate_to_v4_stream(
     ``dst`` deve essere un file ricercabile in lettura/scrittura (``w+b``) vuoto e posizionato a 0: dopo la
     scrittura viene riletto da ``decrypt_stream`` in un sink che calcola SHA-512 (nessuna copia in memoria) e
     confrontato con l'hash del testo originale. Il chiaro intermedio resta solo in RAM (``bytearray``
-    azzerato alla fine, anche in caso di errore): non viene mai scritto su disco.
+    azzerato alla fine, anche in caso di errore): non viene mai scritto su disco. Il ``bytes`` restituito dalla
+    libreria e' rilasciato subito ma non e' azzerabile (KI-5, ``SECURITY.md``).
 
     Limite residuo: NXS3/NXS2/NEXA1 sono AEAD a file intero, quindi la busta sorgente e il suo chiaro devono stare
     in memoria (RAM ~ 2x la dimensione del sorgente); l'uscita KRG4 invece e' in streaming O(``chunk_size``).
@@ -444,43 +447,6 @@ def migrate_to_v4_stream(
         return written
     finally:
         _wipe(plain)
-
-
-def _wipe(buf: bytearray) -> None:
-    """Azzera ``buf`` (best effort: copie fatte altrove dall'interprete non sono raggiungibili)."""
-    with contextlib.suppress(Exception):
-        buf[:] = bytes(len(buf))
-
-
-class _MemoryReader:
-    """Lettore sequenziale su una ``memoryview`` (nessuna copia dell'intero chiaro)."""
-
-    def __init__(self, view: memoryview) -> None:
-        self._view: memoryview | None = view
-        self._pos = 0
-
-    def read(self, n: int = -1) -> bytes:
-        view = self._view
-        if view is None:
-            raise ValueError("lettore chiuso")
-        end = len(view) if n is None or n < 0 else min(len(view), self._pos + n)
-        out = bytes(view[self._pos:end])
-        self._pos = end
-        return out
-
-    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
-        view = self._view
-        if view is None:
-            raise ValueError("lettore chiuso")
-        base = {os.SEEK_SET: 0, os.SEEK_CUR: self._pos, os.SEEK_END: len(view)}[whence]
-        self._pos = max(0, min(len(view), base + offset))
-        return self._pos
-
-    def tell(self) -> int:
-        return self._pos
-
-    def close(self) -> None:
-        self._view = None
 
 
 class _HashSink:
