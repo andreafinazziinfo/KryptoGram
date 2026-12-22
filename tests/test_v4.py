@@ -1416,7 +1416,7 @@ def test_cleanup_orphan_partials_only_touches_krg4_leftovers(tmp_path: Path) -> 
     orphan = _orphan(tmp_path, ".krg4-0123456789abcdef.partial")
     fresh = _orphan(tmp_path, ".krg4-fedcba9876543210.partial", age=0)  # decifratura forse ancora in corso
     keep = [
-        _orphan(tmp_path, ".krg4-0123456789ABCDEF.partial"),  # maiuscole: non e' un nome di KryptoGram
+        _orphan(tmp_path, ".krg4-ABCDEF9876543210.partial"),  # maiuscole (cifre diverse: su Windows i nomi non distinguono le maiuscole): non e' un nome di KryptoGram
         _orphan(tmp_path, ".krg4-0123456789abcde.partial"),  # 15 cifre
         _orphan(tmp_path, ".krg4-0123456789abcdef"),  # senza suffisso
         _orphan(tmp_path, "documento.krg4-0123456789abcdef.partial"),
