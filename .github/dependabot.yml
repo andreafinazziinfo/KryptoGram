@@ -1,5 +1,19 @@
 version: 2
 updates:
+  # Le GitHub Actions sono fissate per SHA completo con commento di versione (`@<sha40> # v7.0.1`):
+  # Dependabot aggiorna sia lo SHA sia il commento.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      github-actions:
+        patterns: ["*"]
+  # Dipendenze Python: pyproject.toml e requirements.txt. I lockfile con hash (requirements*.lock) si rigenerano
+  # a mano con scripts/update_locks.sh nello stesso PR (vedi docs/RELEASE.md).
   - package-ecosystem: pip
     directory: "/"
     schedule:
@@ -10,7 +24,3 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
-  - package-ecosystem: github-actions
-    directory: "/"
-    schedule:
-      interval: weekly

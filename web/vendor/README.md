@@ -15,7 +15,9 @@ Note:
 - `libsodium-sumo.js` contiene il WebAssembly in linea (base64): richiede `'wasm-unsafe-eval'` nella CSP, non `'unsafe-eval'`.
 - `hash-wasm` e' usato per Argon2id perche' `crypto_pwhash` di libsodium supporta solo parallelismo p=1.
 - Aggiornamento: `cd web && npm update`, ricopiare i file, ricalcolare gli hash (`sha256sum vendor/*.js`).
-  Il test `web/test/vendor.test.js` verifica che gli hash in questo file coincidano con i file presenti.
+  Il test `web/test/vendor.test.js` verifica che gli hash in questo file coincidano con i file presenti **e** che
+  `libsodium-sumo.js`, `libsodium-wrappers.js` e `hashwasm-argon2.umd.min.js` siano identici byte per byte ai file
+  corrispondenti in `web/node_modules` (installati da `package-lock.json` con `npm ci`): aggiornare solo il README non basta.
 
 ## `noble-pq.min.js` (KRG4: solo verifica)
 
