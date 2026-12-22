@@ -33,6 +33,16 @@ repository che puoi cambiare tu.
   `web/vendor/` siano aggiornate insieme (vedi `web/vendor/README.md`), altrimenti fai aggiornare tutto in una PR unica.
 - [ ] Settings → Code security: **Private vulnerability reporting**, **Dependabot alerts** e **security updates**.
 - [ ] Settings → Actions → General: permessi del workflow in **sola lettura**.
+- [ ] Settings → Rules → Rulesets: **regola sui tag `v*`** (nessuna cancellazione o riscrittura dei tag di release);
+  e **solo chi ha i permessi** puo' creare tag `v*` (le attestazioni vincolano `--source-ref refs/tags/vX.Y.Z`).
+- [ ] Settings → Environments → `pypi`: **Required reviewers** (tu) e deploy limitato ai tag `v*`. Serve prima di
+  impostare `KRYPTOGRAM_PUBLISH_PYPI=true` (docs/RELEASE.md sez. 5).
+- [ ] Dopo il merge del PR sulla catena di fornitura: controlla che i PR di Dependabot per `github-actions` aggiornino
+  sia lo SHA sia il commento di versione; i lockfile Python (`requirements*.lock`) si rigenerano con
+  `scripts/update_locks.sh` (serve `uv`) quando cambi `pyproject.toml`.
+- [ ] Alla prima release reale: verifica `gh attestation verify ... --source-ref refs/tags/vX.Y.Z --signer-workflow
+  andreafinazziinfo/KryptoGram/.github/workflows/release.yml` (docs/RELEASE.md sez. 3). Il job `release` non gira
+  sulle PR e non e' stato provato prima di un tag.
 - [ ] Facoltativo: un job macOS a volte viene annullato perché GitHub non assegna una macchina in tempo (non è un
   errore del codice). Se succede spesso, riduci la matrice macOS a due versioni di Python.
 

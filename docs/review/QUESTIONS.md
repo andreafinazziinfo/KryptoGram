@@ -191,8 +191,8 @@ m=8192, t=1, p=1), `_get_provider` (`KRYPTOGRAM_TEST_FAKE_FIDO2=1` → `fido2.Fa
 cifratura senza che l'utente se ne accorga in uno script? Va rimosso dal codice di produzione? (KI-4)
 
 **Q29. Catena di fornitura e rilascio.** `.github/workflows/ci.yml`, `release.yml`, `docs/RELEASE.md`, `scripts/release/slhdsa.py`,
-`requirements*.txt`, `web/package-lock.json`. Le azioni GitHub sono indicate per versione (`@v7`), non per SHA; le
-dipendenze Python per intervallo, senza hash; la firma SLH-DSA delle release si verifica con una chiave pubblica da
+`requirements*.txt`, `web/package-lock.json`. Le azioni GitHub sono ora fissate per SHA (commento di versione) e le
+dipendenze Python di release/sicurezza hanno lockfile con hash (restano per intervallo nei job di test); la firma SLH-DSA delle release si verifica con una chiave pubblica da
 pubblicare. Il processo è sufficiente per un progetto di un solo utente che distribuisce solo a sé stesso e a un piccolo
 pubblico? (KI-6, KI-7)
 
