@@ -22,6 +22,7 @@ Questo documento è il punto d'ingresso per chi non conosce il progetto. Tutto i
 | `THREAT_MODEL.md` | Avversari, risorse, ipotesi di fiducia, cosa non è protetto |
 | `QUESTIONS.md` | Domande mirate, ciascuna con file e funzione da guardare |
 | `KNOWN_ISSUES.md` | Limiti e rischi già noti (per non riscoprirli), con stato |
+| `AUDIT_2026-12.md` | Audit interno indipendente (dicembre 2026, commit 484e52c): voti, finding AUD-1..16, verifica dei punti corretti |
 
 ## 1. Cos'è KryptoGram
 

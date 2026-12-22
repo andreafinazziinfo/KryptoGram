@@ -13,6 +13,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   `lint`, `type-check`, `security`. `pip-audit` controlla runtime + extra, sviluppo e strumenti di release.
 - Release: `attest` solo per i tag `refs/tags/v*`; verifica documentata con `--source-ref` e `--signer-workflow`.
 - `web/test/vendor.test.js` confronta libsodium e hash-wasm con `node_modules` (da `npm ci`), non solo col README.
+- Documentazione: aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
 
 ### Ganci di test protetti da consenso esplicito (KI-4, PR #36)
 - `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`
