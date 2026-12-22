@@ -4,6 +4,8 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+- Documentazione: aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
+
 ### Sicurezza: PSK senza FIDO2, avviso sui segreti di recupero forniti a mano, parziali orfani (AUD-4, AUD-5, AUD-6)
 - **AUD-4**: `encrypt_stream(psk=True, fido2=...)` e `encrypt --v4 --psk --fido2` sono ora rifiutati con un errore
   chiaro: gli slot FIDO2 aprono la DEK con passphrase + YubiKey senza identita', quindi «identita' E passphrase» non
