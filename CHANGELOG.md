@@ -4,6 +4,20 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Server MCP: filtri per nome, metadati e impronta del destinatario (AUD-12, AUD-13, AUD-14)
+- **AUD-12**: i filtri per nome non si aggirano piu' con i flussi alternativi NTFS (`file.krgid::$DATA`): ogni nome con
+  `:` e' rifiutato (anche su Linux). Il confronto e' normalizzato (NFKC, minuscole, senza spazi/punti finali) e per
+  parole, non per sottostringa: `aliquota.pdf` e `quotazioni.xlsx` ora si cifrano; restano bloccati `*.krgid` (anche
+  `io.krgid.bak`), `quota-<id>-<NN>-<indice>.txt`, `quote`, `shares`, `ms1...`, i nomi riservati di Windows (`CON`, `NUL`,
+  `COM1`...) e gli alias 8.3 (`~1`), in modo «fail closed». Allowlist, realpath, `O_NOFOLLOW`, destinazioni `.krg` e
+  assenza di sovrascrittura invariati.
+- **AUD-13**: `encrypt_file` (`bytes_in`, `bytes_out`) e le dimensioni di `list_files`/`scan`/`verify_file` sono arrotondate
+  alla potenza di 2 per eccesso (minimo 1 KiB); `scan` dell'MCP non riporta piu' la percentuale di glifi
+  (`tools.scan_file(..., show_glyph_ratio=False)`; la CLI locale e' invariata).
+- **AUD-14**: nuovo campo opzionale `recipient_rid` (64 esadecimali) nella configurazione: se presente e diverso dal `rid`
+  della chiave `recipient` caricata, il server non parte. `kryptogram identity list --full` mostra il rid completo.
+  Senza il campo nulla cambia. Documentato in `docs/mcp.md` e `docs/MANUALE.md`.
+
 ### Sicurezza: DoS dell'armatura kg32 e eco della quota codex32 (AUD-2, AUD-3)
 - **AUD-2**: `glyphs.dearmor` calcolava le correzioni (~60 ms a riga, 0,9 s per KiB) per OGNI riga errata: un file `.kg` o
   una «chiave pubblica» ostili di pochi KiB bloccavano la CLI per minuti. Ora le correzioni sono cercate solo per le prime

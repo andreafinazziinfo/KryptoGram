@@ -20,13 +20,16 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hmac
 import importlib
 import json
 import logging
 import os
+import re
 import secrets
 import stat
 import sys
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,11 +50,27 @@ ENV_CONFIG = "KRYPTOGRAM_MCP_CONFIG"
 DEFAULT_MAX_MIB = 512
 MAX_LIST_ENTRIES = 1000
 TOOL_NAMES = ("encrypt_file", "list_files", "scan", "verify_file", "public_identity")
-_CONFIG_KEYS = {"recipient", "recovery", "allowed_roots", "max_file_size_mib", "signer_public_key"}
-_FORBIDDEN_SUFFIXES = (".krgid",)
-_FORBIDDEN_NAME_WORDS = ("quote", "quota", "shares")
+_CONFIG_KEYS = {"recipient", "recovery", "allowed_roots", "max_file_size_mib", "signer_public_key", "recipient_rid"}
+# Nomi dei file sensibili (AUD-12). I nomi reali prodotti da KryptoGram: identita' ``NOME.krgid``; quote codex32
+# ``quota-<id>-<NN>-<indice>.txt`` (``recovery split --print``), ``*.shares`` negli esempi, stringhe che iniziano con
+# ``ms1``. Il confronto e' per PAROLE (spezzando su tutto cio' che non e' lettera/cifra), non per sottostringa:
+# «aliquota.pdf» passa, «quota-ab12-01-a.txt», «le_quote.docx» e «io.krgid.bak» no.
+_FORBIDDEN_WORDS = frozenset({"krgid", "quota", "quote", "shares", "ms1"})
+_WORD_SPLIT = re.compile(r"[^0-9a-z]+")
+_WORD_NUMBERED = re.compile(r"^(?:quota|quote|shares)[0-9]+$")  # es. «quota1.txt»
+_WINDOWS_RESERVED = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$",
+                               *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))})
+_RID_HEX = re.compile(r"[0-9a-fA-F]{64}")
+_SHORT_ALIAS = re.compile(r"~[0-9]")  # alias 8.3 di Windows (es. QUOTA-~1.TXT): non verificabili, si rifiutano
 _PATH_LIMIT = 4096
 _SECRET_PREFIXES = (b"ms1", b"MS1")  # codex32: quote/segreto di recupero
+
+
+def _bucket(n: int) -> int:
+    """Dimensione arrotondata per eccesso alla potenza di 2 (minimo 1 KiB). AUD-13: all'AI si danno solo ordini di
+    grandezza, non la lunghezza esatta del file (che puo' rivelare contenuto o tipo). La potenza di 2 e' piu' grossolana
+    del KiB (un file da 3 000 o da 4 000 byte danno lo stesso valore) e ha al piu' ~40 valori possibili."""
+    return 1024 if n <= 1024 else 1 << (n - 1).bit_length()
 
 
 class McpError(Exception):
@@ -74,9 +93,28 @@ class McpConfig:
     signer_pk: pq.CompositePublicKey | None = None
 
 
+def _normalize_name(name: str) -> str:
+    """Forma di confronto di un nome: NFKC (include i due punti a larghezza piena), minuscole (casefold), senza
+    spazi e punti finali (Windows li ignora: ``x.krgid.`` e ``x.krgid `` sono lo stesso file di ``x.krgid``)."""
+    return unicodedata.normalize("NFKC", name).casefold().rstrip(" .")
+
+
 def _is_forbidden_name(name: str) -> bool:
-    low = name.lower()
-    return low.endswith(_FORBIDDEN_SUFFIXES) or any(w in low for w in _FORBIDDEN_NAME_WORDS)
+    """True se il nome di un file e' da rifiutare (fail closed nei casi dubbi): identita'/quote di recupero, flussi
+    alternativi NTFS (``:``), nomi riservati e alias brevi 8.3 di Windows. Vale su ogni sistema operativo."""
+    if not name:
+        return False
+    if ":" in name or "\0" in name:  # ADS «file.krgid::$DATA»: su Linux il nome e' valido ma lo si rifiuta comunque
+        return True
+    norm = _normalize_name(name)
+    if not norm or _SHORT_ALIAS.search(norm):  # nome fatto solo di spazi/punti, o alias 8.3
+        return True
+    if norm.split(".", 1)[0].rstrip(" ") in _WINDOWS_RESERVED:
+        return True
+    if norm.startswith("ms1"):  # codex32: «ms1...» anche senza separatore
+        return True
+    words = [w for w in _WORD_SPLIT.split(norm) if w]
+    return any(w in _FORBIDDEN_WORDS or _WORD_NUMBERED.match(w) for w in words)
 
 
 def _read_config_file(path: Path) -> dict[str, Any]:
@@ -117,6 +155,20 @@ def _load_public(path: Path, what: str) -> kem.RecipientPublicKey:
         raise ConfigError(f"configurazione: chiave pubblica '{what}' non valida: {exc}") from exc
 
 
+def _check_recipient_rid(expected: Any, recipient: kem.RecipientPublicKey) -> None:
+    """AUD-14: se la configurazione fissa l'impronta attesa del destinatario, il ``.krgpub`` caricato deve coincidere
+    (chi sostituisce il file non puo' piu' redirigere la cifratura senza che il server rifiuti di partire).
+    Servono tutti i 64 caratteri esadecimali del ``rid`` (SHA3-256): niente prefissi."""
+    if expected is None:
+        return
+    if not isinstance(expected, str) or not _RID_HEX.fullmatch(expected.strip()):
+        raise ConfigError("configurazione: 'recipient_rid' deve essere il rid completo (64 caratteri esadecimali, "
+                          "da 'kryptogram identity list --full')")
+    if not hmac.compare_digest(bytes.fromhex(expected.strip()), recipient.rid):
+        raise ConfigError("configurazione: la chiave pubblica 'recipient' NON ha il rid atteso ('recipient_rid'): "
+                          "il file e' stato sostituito o la configurazione e' sbagliata. Il server non parte")
+
+
 def load_config(path: str | os.PathLike[str]) -> McpConfig:
     """Legge e valida la configurazione (TOML o JSON). Solleva :class:`ConfigError` a ogni anomalia."""
     cfg_path = Path(path)
@@ -128,6 +180,7 @@ def load_config(path: str | os.PathLike[str]) -> McpConfig:
     if "recipient" not in data:
         raise ConfigError("configurazione: manca 'recipient' (percorso del .krgpub del destinatario principale)")
     recipient = _load_public(_config_path(data["recipient"], "recipient", base), "recipient")
+    _check_recipient_rid(data.get("recipient_rid"), recipient)
     recovery: kem.RecipientPublicKey | None = None
     if data.get("recovery") is not None:
         recovery = _load_public(_config_path(data["recovery"], "recovery", base), "recovery")
@@ -302,7 +355,8 @@ class BlindPolicy:
             if fd >= 0:
                 os.close(fd)
         log.info("encrypt_file: ok (%d byte in, %d byte out)", size, written)
-        return {"out_path": str(out), "bytes_in": size, "bytes_out": written, "format": "KRG4",
+        return {"out_path": str(out), "bytes_in": _bucket(size), "bytes_out": _bucket(written),
+                "sizes_rounded": "potenza di 2 per eccesso (minimo 1 KiB)", "format": "KRG4",
                 "recipients": len(self.recipients), "original_kept": True, "anonymized": bool(anonymize)}
 
     def _entries(self, directory: str, recursive: bool) -> tuple[list[tools.ScanEntry], bool]:
@@ -327,7 +381,7 @@ class BlindPolicy:
         truncated = len(files) > MAX_LIST_ENTRIES
         entries = []
         for f in files[:MAX_LIST_ENTRIES]:
-            entry = tools.scan_file(f)
+            entry = tools.scan_file(f, show_glyph_ratio=False)
             entry.path = str(f.relative_to(root))
             entries.append(entry)
         return entries, truncated
@@ -335,20 +389,20 @@ class BlindPolicy:
     def list_files(self, dir: str, recursive: bool = False) -> dict[str, Any]:
         """Elenco dei file (nome, dimensione, tipo di busta, rischio): solo metadati in chiaro dell'header."""
         entries, truncated = self._entries(dir, recursive)
-        return {"files": [{"path": e.path, "size": e.size, "kind": e.kind, "risk": e.risk} for e in entries],
+        return {"files": [{"path": e.path, "size": _bucket(e.size), "kind": e.kind, "risk": e.risk} for e in entries],
                 "truncated": truncated}
 
     def scan(self, dir: str, recursive: bool = True) -> dict[str, Any]:
         """Stato delle buste in ``dir`` (come ``kryptogram scan``): solo metadati dell'header, nessuna decifratura."""
         entries, truncated = self._entries(dir, recursive)
-        return {"entries": [e.to_dict() for e in entries], "truncated": truncated}
+        return {"entries": [{**e.to_dict(), "size": _bucket(e.size)} for e in entries], "truncated": truncated}
 
     def verify_file(self, path: str) -> dict[str, Any]:
         """Controllo di struttura e, se la busta KRG4 e' firmata, verifica della firma. Nessuna decifratura."""
         real, fd, size = self._open_source(path)
         with os.fdopen(fd, "rb") as fh:
-            entry = tools.scan_file(real)
-            out: dict[str, Any] = {"kind": entry.kind, "size": size, "structure_ok": entry.risk is not None,
+            entry = tools.scan_file(real, show_glyph_ratio=False)
+            out: dict[str, Any] = {"kind": entry.kind, "size": _bucket(size), "structure_ok": entry.risk is not None,
                                    "note": entry.note, "signed": entry.signed}
             if entry.kind != tools.KIND_KRG4 or entry.container != "raw" or entry.risk is None:
                 out["signature"] = "non applicabile"
