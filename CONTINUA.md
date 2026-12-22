@@ -20,12 +20,14 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 - PR #36: i ganci di test `KRYPTOGRAM_TEST_FAST_KDF` / `KRYPTOGRAM_TEST_FAKE_FIDO2` richiedono anche
   `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` (KI-4).
 - PR #37: `identity from-recovery` rifiuta il segreto-passphrase di `recovery split --passphrase` (KI-2, KI-19).
-- Una PR di allineamento della documentazione (README, manuale, CHANGELOG, `docs/review/`, questo file e `LOCAL_TODO.md`)
-  chiude il giro.
+- PR #38: allineamento della documentazione. PR #39: rapporto dell'audit indipendente (`docs/review/AUDIT_2026-12.md`).
+- PR #40-#43: correzioni dell'audit (AUD-1 MCP senza `overwrite`; AUD-2/3 armatura e quota; AUD-4/5/6 PSK+FIDO2, avviso
+  sui segreti, parziali orfani; AUD-7/8/9 supply chain con SHA e lockfile con hash).
 
 Il piano del miglioramento in cloud è completato. Restano le prove lato locale (PC, telefono, YubiKey, Proxmox) e le voci
-qui sotto. I punti di `docs/review/KNOWN_ISSUES.md` ancora «da correggere» sono KI-5, KI-6 e KI-7 (priorità bassa; KI-7
-dipende dalla prima release, quindi da te).
+qui sotto. I punti di `docs/review/KNOWN_ISSUES.md` ancora «da correggere» sono KI-5 (copie `bytes` non azzerabili) e KI-7 (prima
+release, quindi da te). Dall'audit restano i finding informativi AUD-10..AUD-16 e la decisione su KI-26 (normalizzazione
+Unicode della passphrase: serve una migrazione con ripiego).
 
 ## Cosa resta (cloud)
 
@@ -36,8 +38,8 @@ dipende dalla prima release, quindi da te).
    commit di `main`. I passi che spettano a te (scegliere il revisore, consegnare il pacchetto, confermare la finestra
    di divulgazione di 90 giorni, ricevere il rapporto) sono in `LOCAL_TODO.md`, sezione 10. Quando arriva il rapporto: una
    PR dedicata per ogni segnalazione.
-3. **Nuovo audit completo con un agente indipendente** (contesto nuovo, senza la storia di questa chat): da fare dopo
-   questa PR di documentazione, partendo da `docs/review/` e dal codice di `main`; ogni punto trovato diventa un lavoro
+3. **Nuovo audit completo con un agente indipendente**: fatto a dicembre 2026 (`docs/review/AUDIT_2026-12.md`); da ripetere
+   dopo le correzioni più grandi o prima di una release, partendo da `docs/review/` e dal codice di `main`; ogni punto trovato diventa un lavoro
    dedicato. È un controllo in più, non sostituisce la revisione esterna umana del punto 2.
 
 ## Regole da rispettare (non negoziabili)
