@@ -26,6 +26,22 @@ Le release sono firmate offline con SLH-DSA-SHA2-256s (FIPS 205) e attestate con
 `docs/RELEASE.md`. L'impronta della chiave pubblica di release va verificata anche su un canale indipendente dal
 repository. Se la chiave di release venisse compromessa o sostituita, lo annunceremo qui.
 
+L'attestazione Sigstore va verificata vincolando tag e workflow, non solo il repository:
+
+```bash
+gh attestation verify kryptogram-X.Y.Z-py3-none-any.whl --repo andreafinazziinfo/KryptoGram \
+    --source-ref refs/tags/vX.Y.Z \
+    --signer-workflow andreafinazziinfo/KryptoGram/.github/workflows/release.yml
+```
+
+### Catena di fornitura
+
+- Le GitHub Actions sono fissate per SHA di commit; le dipendenze Python di release e CI di sicurezza sono installate
+  da lockfile con hash (`requirements*.lock`, `pip install --require-hashes`); `pip-audit` controlla anche
+  `cryptography`, `fido2`, `mcp` e le dipendenze transitive. Dettagli: `docs/RELEASE.md`, sezione 1.6.
+- **Da fare a mano su GitHub** (impostazioni non modificabili dal codice; elenco in `LOCAL_TODO.md`, sezioni 1 e 9):
+  protezione del ramo `main`, regola sui tag `v*`, ambiente `pypi` con revisore obbligatorio, Dependabot alerts.
+
 ## Revisione esterna
 
 KRG4 resta in anteprima finche' non e' stato sottoposto a una revisione crittografica **esterna e indipendente**. Il
