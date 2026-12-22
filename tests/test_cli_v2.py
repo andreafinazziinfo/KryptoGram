@@ -413,7 +413,12 @@ def test_identity_new_list_export(tmp_path: Path, cfg: dict[str, str]) -> None:
     r = krg("identity", "new", "--name", "../x", "--passphrase-stdin", stdin=f"{IDPW}\n", env=cfg)
     assert r.returncode == 1 and "nome identita' non valido" in r.stderr
     r = krg("identity", "list", env=cfg)
-    assert r.returncode == 0 and "pc" in r.stdout and "rid" in r.stdout
+    assert r.returncode == 0 and "pc" in r.stdout and "rid" in r.stdout and "..." in r.stdout
+    from kryptogram import identity as kid
+
+    full = krg("identity", "list", "--full", env=cfg)  # AUD-14: rid completo per 'recipient_rid' dell'MCP
+    assert full.returncode == 0 and "..." not in full.stdout
+    assert kid.read_public_file(pub).rid.hex() in full.stdout
     out = tmp_path / "pc.pub"
     assert krg("identity", "export", "--name", "pc", "--out", str(out), env=cfg).returncode == 0
     assert out.read_bytes() == pub.read_bytes()
