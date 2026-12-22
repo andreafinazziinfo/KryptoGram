@@ -234,7 +234,14 @@ def _read_input(path_str: str) -> bytes:
     if not path.is_file():
         raise ViewerError(f"il file '{path}' non esiste")
     try:
-        return path.read_bytes()
+        with path.open("rb") as fh:
+            head = fh.read(64)
+            if head.lstrip().startswith(b"kgenv"):  # armatura kg32: dimensione limitata (difesa DoS, AUD-2)
+                rest = fh.read(kg.MAX_ARMOR_BYTES + 1 - len(head))
+                if len(head) + len(rest) > kg.MAX_ARMOR_BYTES:
+                    raise ViewerError(f"'{path}': armatura kg32 troppo grande")
+                return head + rest
+            return head + fh.read()
     except OSError as exc:
         raise ViewerError(f"impossibile leggere '{path}': {exc.strerror or exc}") from exc
 

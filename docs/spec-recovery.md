@@ -39,8 +39,10 @@ maiuscolo per la scrittura a mano).
 
 Il checksum e' il codice BCH del BIP (rileva qualunque errore su al massimo 8 caratteri; corregge fino a 4
 sostituzioni). Una stringa con checksum sbagliato **non si usa mai**: `combine` indica quale quota e' sbagliata e,
-se un solo carattere basta, ne propone la correzione (da verificare a mano sull'originale: il BIP vieta di
-procedere in automatico con la stringa corretta).
+se un solo carattere basta, ne indica la posizione sospetta («carattere 11 sospetto»). Non ristampa mai la quota,
+ne' il carattere sostitutivo ne' la stringa corretta (la quota e' un segreto: un terminale registrato o uno stderr
+catturato la rivelerebbe); si confronta la posizione con l'originale. Il BIP vieta comunque di procedere in
+automatico con la stringa corretta.
 
 Le quote derivano da interpolazione di Lagrange su GF(32): le stesse quote funzionano per qualunque scelta di *k* tra
 quelle esistenti. `recovery new` e `recovery split` assegnano gli indici `a, c, d, e, f, g, h, j, ...` (lettere in
@@ -111,8 +113,8 @@ kryptogram recovery check [--shares-file FILE]     # controlla le quote senza mo
 ### Validazione rigorosa
 
 `combine` rifiuta, con messaggio per quota: identificativi diversi, soglie diverse, lunghezze diverse, indici duplicati,
-meno di *k* quote, checksum errate (con numero d'ordine della quota, posizione del carattere e correzione suggerita se
-un solo carattere basta), lunghezze non ammesse, maiuscole e minuscole mescolate, prefisso diverso da `ms1`. Limite
+meno di *k* quote, checksum errate (con numero d'ordine della quota, posizione sospetta del carattere se
+un solo carattere basta, mai la quota ne' la correzione), lunghezze non ammesse, maiuscole e minuscole mescolate, prefisso diverso da `ms1`. Limite
 noto del BIP: il checksum rileva errori casuali, **non** quote costruite ad arte da un malintenzionato; le quote vanno
 custodite da persone fidate e il test periodico (par. 7) serve proprio a scoprire quote danneggiate.
 
@@ -142,7 +144,7 @@ di emergenza.
 2. Verificare che l'identificativo mostrato sia quello atteso e che il segreto (o la passphrase) sia corretto:
    per una passphrase, controllare che apra un file di prova.
 3. Controllare a vista ogni quota: leggibile, senza macchie, senza correzioni dubbie; se un carattere e' incerto,
-   `combine` indica la quota e propone la correzione.
+   `combine` indica la quota e la posizione sospetta.
 4. Se una quota e' danneggiata o perduta: ricostruire il segreto con le altre, generare un **nuovo set** (nuovo
    identificativo) con `split`, distribuirlo e distruggere le quote vecchie. Non si "ripara" una quota singola
    mescolandola a un set diverso.

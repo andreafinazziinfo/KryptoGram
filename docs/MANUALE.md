@@ -134,7 +134,7 @@ Per stampare o ricopiare a mano una busta, una chiave pubblica o una quota:
 
 ```bash
 kryptogram armor   --in busta.nxs3 --out busta.kg32 --kind env     # glifi; aggiungi --ascii per testo ASCII
-kryptogram dearmor --in busta.kg32 --out busta.nxs3                # indica la riga sbagliata e propone la correzione
+kryptogram dearmor --in busta.kg32 --out busta.nxs3                # indica le righe sbagliate (e, per le prime 3, la correzione)
 kryptogram sigil   --pubkey chiave_firma.pk                        # impronta visiva di una chiave Ed25519 (esadecimale)
 kryptogram sigil   --in busta.nxs3                                 # sigillo di chi ha firmato una busta NXS3
 ```
@@ -236,8 +236,8 @@ kryptogram recovery check                                                      #
 - `--print DIR` scrive una pagina per quota (file 0600): stampala, poi **cancella i file**. Conserva le quote in
   **luoghi fisici diversi**, su carta, mai fotografate né nel cloud, né per e-mail o chat.
 - `combine` e `check` chiedono le quote una alla volta (nascoste); con `--shares-file FILE` leggono un file con una quota
-  per riga (permessi 0600), da cancellare subito dopo. Se hai sbagliato un carattere, il programma indica la quota e propone
-  la correzione.
+  per riga (permessi 0600), da cancellare subito dopo. Se hai sbagliato un carattere, il programma indica la quota e la posizione sospetta («carattere 11 sospetto»),
+  ma non ristampa mai la quota né la sua correzione: confronta la posizione con l'originale su carta.
 - Per il destinatario di recupero (sezione 6) usa `recovery new`: le quote di `split --passphrase` non sono accettate
   da `identity from-recovery`.
 - **Prova ogni 3 mesi**: `kryptogram recovery check` con un sottoinsieme diverso di K quote, controllando a vista che ogni
@@ -373,7 +373,7 @@ release resta offline e non va mai in CI o su GitHub.
 | Firma «ambra» nella Web Terminal | Firma valida ma firmatario non verificato, oppure solo Ed25519: indica il firmatario atteso (`.pqpk`). |
 | «WebCrypto non disponibile» nella Web Terminal | Apri la pagina da `https` o `http://localhost`, non da `file://`. |
 | WebAuthn/YubiKey non funziona nel browser | Serve https o `localhost`; la credenziale vale solo per quel sito. Usa `localhost`, non `127.0.0.1`. |
-| `recovery combine` segnala una quota sbagliata | Ricopia la quota: il programma indica posizione e correzione; controlla di usare quote dello stesso set (stesso identificativo). |
+| `recovery combine` segnala una quota sbagliata | Ricopia la quota: il programma indica quota e posizione sospetta (mai la quota corretta); controlla di usare quote dello stesso set (stesso identificativo). |
 | Il server MCP non parte | Esegui `--check`: la configurazione è rifiutata se manca la chiave, punta a un `.krgid`, o una cartella non esiste. |
 | Su Python 3.10 `mcp.toml` non funziona | Per Python 3.10 la configurazione deve essere `.json` (TOML richiede 3.11+). |
 | Altro | Ripeti il comando con `--help`; in caso di dubbio non cancellare gli originali e annota il messaggio esatto. |

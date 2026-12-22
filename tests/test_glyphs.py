@@ -506,3 +506,93 @@ def test_cli_sigil_rejects(tmp_path: Path) -> None:
         args.func(args)
     with pytest.raises(SystemExit):
         _parser().parse_args(["sigil"])
+
+
+# --------------------------------------------------------------------------------------
+# AUD-2: DoS della correzione automatica (costo limitato)
+# --------------------------------------------------------------------------------------
+def _hostile_lines(n: int) -> str:
+    """``n`` righe kgenv valide per forma ma con checksum errata (caso peggiore per la ricerca di correzioni)."""
+    good = kg.armor(b"\x00" * kg.LINE_BYTES, "env", True).splitlines()[0]
+    sep = good.rfind("1")
+    bad = good[: sep + 3] + ("q" if good[sep + 3] != "q" else "p") + good[sep + 4 :]
+    bad = bad[: sep + 9] + ("p" if bad[sep + 9] != "p" else "q") + bad[sep + 10 :]  # due errori: nessuna correzione
+    return "\n".join([bad] * n)
+
+
+def test_aud2_hostile_armor_fails_fast() -> None:
+    """Prima: ~60 ms per riga errata (100 righe = 6 s). Ora le correzioni sono calcolate solo per le prime righe."""
+    import time
+
+    text = _hostile_lines(2000)
+    t0 = time.perf_counter()
+    with pytest.raises(kg.ArmorError) as ei:
+        kg.dearmor(text)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 5.0, f"dearmor ostile troppo lento: {elapsed:.2f} s"  # limite largo per la CI Windows
+    assert len(ei.value.problems) >= 2000
+    with_suggestions = [p for p in ei.value.problems if p.suggestions]
+    assert len(with_suggestions) <= kg.MAX_SUGGESTED_LINES
+    assert len(str(ei.value)) < 4000  # il messaggio non cresce con il numero di righe
+
+
+def test_aud2_correction_count_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    real = kg._correct_line
+    monkeypatch.setattr(kg, "_correct_line", lambda ln: calls.append(ln) or real(ln))
+    with pytest.raises(kg.ArmorError):
+        kg.dearmor(_hostile_lines(300))
+    assert len(calls) == kg.MAX_SUGGESTED_LINES
+
+
+def test_aud2_first_wrong_lines_still_get_suggestions() -> None:
+    lines = kg.armor(random.Random(1).randbytes(200), "env", True).splitlines()
+    bad = [*lines]
+    for li in (0, 1):
+        sep = lines[li].rfind("1")
+        bad[li] = _corrupt(lines[li], sep + 5, "q" if lines[li][sep + 5] != "q" else "p")
+    with pytest.raises(kg.ArmorError) as ei:
+        kg.dearmor("\n".join(bad))
+    assert all(p.suggestions for p in ei.value.problems)
+
+
+def test_aud2_too_many_lines_rejected_immediately() -> None:
+    with pytest.raises(kg.ArmorError, match="troppo lunga"):
+        kg.dearmor("\n".join(["kgenv1of1xxxx"] * 100), max_lines=50)
+    huge = "\n".join(["kgenv1of1xxxx"] * (kg.MAX_ARMOR_LINES + 1))
+    with pytest.raises(kg.ArmorError, match="troppo lunga"):
+        kg.dearmor(huge)
+
+
+def test_aud2_oversized_text_rejected_immediately() -> None:
+    with pytest.raises(kg.ArmorError, match="troppo grande"):
+        kg.dearmor("x" * (kg.MAX_ARMOR_BYTES + 1))
+
+
+def test_aud2_valid_armor_unchanged_and_limits_fit_real_data() -> None:
+    from kryptogram import kem
+
+    sk = kem.generate()
+    pk = (sk.public_key() if hasattr(sk, "public_key") else sk[1]).to_bytes()
+    for ascii_mode in (False, True):
+        text = kg.armor(pk, "pk", ascii_mode)
+        assert kg.dearmor(text) == ("pk", pk)
+        assert kg.dearmor(text, max_lines=64) == ("pk", pk)
+        assert len(text.encode()) < 16 * 1024  # identity._PUBLIC_TEXT_LIMIT
+        assert len(text.splitlines()) <= 64
+    big = random.Random(2).randbytes(40 * 500 + 7)
+    assert kg.dearmor(kg.armor(big, "env")) == ("env", big)
+    assert kg.MAX_ARMOR_PAYLOAD == 8 * 1024 * 1024
+    # il massimo teorico copre una busta da 8 MiB armata con i glifi
+    full = kg.armor(b"\xff" * kg.LINE_BYTES * 3, "env")
+    assert max(len(ln.encode()) + 2 for ln in full.splitlines()) <= kg._MAX_LINE_UTF8
+
+
+def test_aud2_share_armor_suggestions_do_not_reveal_symbols() -> None:
+    lines = kg.armor(b"quota segreta " * 4, "share", True).splitlines()
+    sep = lines[0].rfind("1")
+    bad = _corrupt(lines[0], sep + 7, "q" if lines[0][sep + 7] != "q" else "p")
+    with pytest.raises(kg.ArmorError) as ei:
+        kg.dearmor("\n".join([bad, *lines[1:]]))
+    sugg = ei.value.problems[0].suggestions
+    assert sugg and all("->" not in s for s in sugg)
