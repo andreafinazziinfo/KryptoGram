@@ -255,3 +255,12 @@ test('dipendenze mancanti: errore esplicito', async () => {
   // il modulo e\' gia\' pronto: verifica solo che ready() sia idempotente
   assert.equal(await NXS3.ready(), true);
 });
+
+test('KI-16/AUD-11: meta.ts deve essere un intero sicuro (<= 2^53-1) come in Python', async () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const ok = await NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, timestamp: max });
+  assert.equal((await NXS3.decrypt(ok.envelope, PASS)).meta.ts, max);
+  for (const t of [max + 1, 2 ** 60, 1e21, -1, 1.5]) {
+    await rejects(() => NXS3.encrypt(payloads.ascii, PASS, { kdf: KDF, timestamp: t }), 'E_META');
+  }
+});

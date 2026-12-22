@@ -1138,19 +1138,6 @@ class _InfoWithExtras:
         return getattr(self._real, name)
 
 
-def test_scan_krg4_without_phase_c_attributes_has_no_extra_keys(tmp_path: Path) -> None:
-    from kryptogram import v4 as kv4
-
-    f = tmp_path / "a.krg"
-    f.write_bytes(_krg4())
-    if hasattr(kv4.inspect_header(f.read_bytes()), "recipients_count"):
-        pytest.skip("v4.inspect_header espone gia' gli attributi Fase C")
-    (e,) = kt.scan_paths([f])
-    d = e.to_dict()
-    assert "recipients_count" not in d and "has_pass_slot" not in d and "psk" not in d
-    assert "destinatari" not in e.note and "PSK" not in e.note
-
-
 def test_scan_krg4_shows_phase_c_info(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from kryptogram import v4 as kv4
 

@@ -35,8 +35,10 @@ con un helper solo-test (`test/helpers/signing.js`) o con i vettori Python.
 - Il nome (`meta.name`) e' mostrato con i caratteri di controllo/bidi neutralizzati; il download usa solo l'ultimo componente
   e rifiuta nomi non sicuri (stesse regole di `decrypt --restore-name`), ripiegando su `decifrato.bin`.
 - Il browser non cifra in KRG4 e non firma mai (`test/no-signing.test.js`).
-- Differenze note rispetto alla CLI: `meta.ts` oltre 2^53 e interi di `size` oltre 2^53 sono rifiutati (la CLI Python accetta
-  `ts` arbitrariamente grande).
+- Differenze note rispetto alla CLI: interi di `size` oltre 2^53 sono rifiutati. `meta.ts` oltre 2^53-1 e' rifiutato
+  anche dalla CLI Python (KI-16, corretto): `|ts| <= 2^53-1` in KRG4 e NXS3, sia in cifratura sia in lettura.
+- La CSP e' solo nel `<meta>` di `index.html`: se la pagina e' servita da un'origine web imposta anche gli header HTTP
+  (`Content-Security-Policy` con `frame-ancestors`, `X-Frame-Options`, `Cross-Origin-*`): vedi `docs/MANUALE.md` sez. 8.
 
 ## YubiKey / FIDO2 nel browser
 

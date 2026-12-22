@@ -167,3 +167,35 @@ test('handleRequest: sale da 32 byte (KRG4) accettato e identico a hash-wasm dir
     assert.deepEqual(Buffer.from(r.key), Buffer.from(await direct({ m: 8192, t: 1, p: 1 }, PASS, salt)));
   }
 });
+
+test('AUD-15: errore del worker in esercizio -> derivazione in corso respinta, poi thread principale CON nota visibile', async () => {
+  const notes = [];
+  let w;
+  const workerFactory = () => {
+    w = {
+      postMessage() { /* la derivazione resta in sospeso finche' il worker non muore */ },
+      terminate() { this.dead = true; },
+      onmessage: null,
+      onerror: null,
+    };
+    queueMicrotask(() => w.onmessage({ data: { type: 'ready' } }));
+    return w;
+  };
+  const client = createKdfClient({ workerFactory, mainKdf, onNote: (t) => notes.push(t) });
+  const kdf = { m: 8192, t: 1, p: 1 };
+  await client.start();
+  assert.equal(client.mode, 'worker');
+  assert.equal(notes.length, 0);
+  const inflight = client.derive(PASS, SALT, kdf);
+  await new Promise((r) => setImmediate(r));
+  w.onerror({ preventDefault() {} });
+  await assert.rejects(inflight, /Web Worker Argon2id/);
+  assert.equal(client.mode, 'main');
+  assert.equal(w.dead, true, 'il worker guasto viene terminato');
+  assert.equal(notes.length, 1, 'la nota visibile va mostrata al passaggio al thread principale');
+  assert.ok(notes[0].startsWith(FALLBACK_NOTE));
+  assert.match(notes[0], /in esercizio/);
+  const key = await client.derive(PASS, SALT, kdf);
+  assert.deepEqual(Buffer.from(key), Buffer.from(await direct(kdf)));
+  assert.equal(notes.length, 1, 'nota mostrata una sola volta');
+});
