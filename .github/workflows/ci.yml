@@ -72,6 +72,8 @@ jobs:
     # fino all'annullamento); il nome del job in matrice resta invariato.
     runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15' || matrix.os }}
     timeout-minutes: 30
+    # macOS non blocca: se GitHub non assegna il runner il job viene annullato senza aver eseguito nulla.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -110,7 +112,8 @@ jobs:
 
   interop:
     name: Interop Python <-> Web (vettori NXS3)
-    needs: [test-matrix, web]
+    # Non dipende piu' da test-matrix: un runner macOS mancante non deve bloccare i controlli di interoperabilita'.
+    needs: [web]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
