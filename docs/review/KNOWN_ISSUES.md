@@ -37,7 +37,7 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
 | KI-13 | **Migrazione da NXS3/NXS2/NEXA1 a KRG4 richiede RAM ≈ 2× la dimensione del sorgente** (AEAD a file intero nei formati vecchi); l'uscita KRG4 è in streaming | accettato | `tools.migrate_to_v4_stream` |
 | KI-14 | **Padding Padmé non controllato in lettura** (`min_pad` non è nel file; si controlla solo `L ≤ P` e padding a zero) | da verificare | `docs/spec-krg4.md`, `v4._PlainParser` |
 | KI-15 | **Formati legacy** NXS2 (con vulnerabilità note) e NEXA1 restano leggibili per la migrazione; le buste della vecchia Web Terminal (AES-GCM/PBKDF2) non sono leggibili dalla nuova | accettato | `SECURITY.md`, `LOCAL_TODO.md` sez. 2 |
-| KI-16 | **Differenze note tra Web Terminal e CLI**: `meta.ts` oltre 2^53-1 era accettato da Python e rifiutato dal browser (AUD-11): ora entrambi rifiutano `\|ts\| > 2^53-1` in cifratura e in lettura (KRG4 e NXS3). Restano: `size` oltre 2^53 rifiutato dal browser; il browser non apre buste con destinatari | corretto in PR #PR_NUM (la parte `ts`; il resto accettato) | `web/README.md`, `docs/spec-krg4.md` |
+| KI-16 | **Differenze note tra Web Terminal e CLI**: `meta.ts` oltre 2^53-1 era accettato da Python e rifiutato dal browser (AUD-11): ora entrambi rifiutano `\|ts\| > 2^53-1` in cifratura e in lettura (KRG4 e NXS3). Restano: `size` oltre 2^53 rifiutato dal browser; il browser non apre buste con destinatari | corretto in PR #46 (la parte `ts`; il resto accettato) | `web/README.md`, `docs/spec-krg4.md` |
 | KI-17 | **HQC** (KEM di riserva non basato su reticoli) non incluso: lo standard (FIPS 207) è atteso nel 2027 | accettato | `CONTINUA.md` |
 
 ## 2. Cose già annotate come «da verificare» nelle specifiche
