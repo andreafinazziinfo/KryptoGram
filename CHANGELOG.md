@@ -4,6 +4,9 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### CI: runner macOS esplicito e timeout
+- I job `Test (..., macos-latest)` restavano senza runner e venivano annullati dopo 15-30 minuti, rendendo rossa la CI senza errori di codice. La matrice mantiene il nome `macos-latest`, ma ora usa il runner `macos-15`; aggiunto `timeout-minutes: 30` ai test.
+
 ### Sicurezza: meno copie dei segreti in memoria (KI-5)
 - `identity from-recovery` non azzerava la chiave segreta derivata dalle quote: ora lo fa appena ottenuta la chiave
   pubblica. Se il calcolo della chiave pubblica fallisce, `kem.generate` e `kem.recovery_keypair` azzerano la segreta.

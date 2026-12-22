@@ -68,7 +68,10 @@ jobs:
   test-matrix:
     name: Test (py${{ matrix.python-version }}, ${{ matrix.os }})
     needs: [lint]
-    runs-on: ${{ matrix.os }}
+    # macOS: etichetta esplicita (macos-latest a volte non riceve nessun runner e il job resta in coda
+    # fino all'annullamento); il nome del job in matrice resta invariato.
+    runs-on: ${{ matrix.os == 'macos-latest' && 'macos-15' || matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
