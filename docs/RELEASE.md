@@ -61,12 +61,30 @@ Mettere `kg-release.pk` nel repository (es. `docs/keys/kg-release.pk`) e pubblic
 - Settings > Environments > nuovo environment `pypi`: attivare **Required reviewers** (il proprietario) e limitare i branch/tag di deploy a `v*`. Serve solo se si abilita PyPI (sezione 5).
 - Settings > Tags > "Rulesets": proteggere i tag `v*` (nessuna cancellazione o riscrittura).
 - Le attestazioni richiedono un repository pubblico (o GitHub Enterprise per i privati).
+- Settings > Branches (o Rulesets): **protezione di `main`** (PR obbligatoria, controlli obbligatori lint, type-check, security, test-matrix, web, interop). I workflow non possono configurarla da soli.
+- Settings > Code security: **Dependabot alerts** e **security updates** (i PR di Dependabot per le Actions aggiornano SHA e commento di versione).
+
+Queste impostazioni non si possono cambiare dal codice: l'elenco da spuntare e' in `LOCAL_TODO.md`, sezioni 1 e 9.
+
+### 1.6 Catena di fornitura: SHA delle Actions e lockfile con hash
+
+- Tutte le GitHub Actions in `.github/workflows/*.yml` sono fissate per **SHA di commit completo** con il commento della versione (`uses: actions/checkout@<sha40> # v7.0.1`). Dependabot (`github-actions` in `.github/dependabot.yml`) propone gli aggiornamenti di SHA e commento. `pypa/gh-action-pypi-publish` era un ramo (`release/v1`): ora e' fissata sul tag `v1.14.3`.
+- Per aggiungere o aggiornare a mano un'Action: risolvere il tag con `git ls-remote --tags https://github.com/<owner>/<repo> '<tag>*'` (per un tag annotato usare la riga `<tag>^{}`, che e' il commit), incollare lo SHA e il tag nel commento.
+- **Lockfile Python con hash**, universali (un solo file per ubuntu/windows/macos e Python 3.10-3.13, con marker di ambiente):
+  - `requirements.lock`: runtime + extra `yubikey`, `pq`, `mcp`;
+  - `requirements-dev.lock`: come sopra + extra `dev` (pytest, ruff, mypy, bandit, pip-audit), vincolato a `requirements.lock`;
+  - `requirements-release.lock` (da `requirements-release.in`): `build`, `cyclonedx-bom`, `setuptools`, `wheel`.
+  - Si rigenerano con `scripts/update_locks.sh` (richiede `uv`); farlo in ogni PR che cambia `pyproject.toml` o `requirements-release.in`, e rivedere il diff.
+  - Si installano con `pip install --require-hashes -r requirements.lock` (poi `pip install --no-deps -e .` per il pacchetto).
+- Nel workflow `release.yml` i test, il build (`python -m build --no-isolation`, con `setuptools`/`wheel` dal lock), l'SBOM e `pip-audit` usano i lock con hash. L'SBOM e' generato da un ambiente pulito creato con `requirements.lock` piu' la wheel appena costruita, cioe' l'insieme di dipendenze che un utente installa davvero.
+- Il job `security` di `ci.yml` esegue `pip-audit` su tutti e tre i lock (cryptography, fido2, mcp e dipendenze transitive incluse). I job di test (`test-matrix`, `interop`) installano ancora con `pip install -e .[dev]` (intervalli): servono anche a vedere in anticipo se una nuova versione di una dipendenza rompe i test.
+- `mcp` e' limitato a `>=1.2,<3` (provate: 1.30.0 e 2.4.0; il codice supporta entrambe le API). Prima di consentire una major successiva, provare `tests/test_mcp_server.py`.
 
 ## 2. Procedura di release
 
 1. Aggiornare versione in `pyproject.toml` e `CHANGELOG.md`, merge su `main` con CI verde (incluso il job `release-tools`).
 2. Creare e pubblicare il tag firmato: `git tag -s vX.Y.Z -m "KryptoGram X.Y.Z" && git push origin vX.Y.Z`. Il tag deve coincidere con la versione di `pyproject.toml`, altrimenti la build si ferma.
-3. Il workflow `Release` parte da solo sul tag: esegue i test, costruisce sdist e wheel in modo riproducibile, genera l'SBOM, i checksum e le attestazioni Sigstore, e crea una **release in bozza** con `*.whl`, `*.tar.gz`, `kryptogram-sbom.cdx.json`, `SHA256SUMS`, `SHA512SUMS`. Non contiene la firma SLH-DSA.
+3. Il workflow `Release` parte da solo sul tag (le attestazioni e la pubblicazione girano **solo** per i tag `refs/tags/v*`; un avvio manuale su un ramo costruisce soltanto, senza attestare): esegue i test, costruisce sdist e wheel in modo riproducibile, genera l'SBOM, i checksum e le attestazioni Sigstore, e crea una **release in bozza** con `*.whl`, `*.tar.gz`, `kryptogram-sbom.cdx.json`, `SHA256SUMS`, `SHA512SUMS`. Non contiene la firma SLH-DSA.
 4. Su una cartella di lavoro pulita scaricare **tutti** gli asset della bozza (`gh release download vX.Y.Z --dir rel`) e verificare le attestazioni (sezione 3, punto 1).
 5. Offline, con la chiave segreta: `python scripts/release/slhdsa.py sign --key kg-release.sk rel/SHA512SUMS` produce `rel/SHA512SUMS.slhdsa.sig`. Lo strumento rifiuta un `SHA512SUMS` malformato e si auto-verifica prima di scrivere.
 6. Verificare subito la firma e i file con la chiave pubblica: `python scripts/release/slhdsa.py verify --pub kg-release.pk rel/SHA512SUMS rel/SHA512SUMS.slhdsa.sig` (ricalcola anche gli hash dei file presenti) e il cross-check noble (sezione 3).
@@ -82,11 +100,18 @@ Scaricare gli asset della release (wheel o sdist, `SHA256SUMS`, `SHA512SUMS`, `S
 1. **Attestazione di provenienza (Sigstore)**:
 
    ```bash
-   gh attestation verify kryptogram-X.Y.Z-py3-none-any.whl --repo andreafinazziinfo/kryptogram
-   gh attestation verify kryptogram-X.Y.Z.tar.gz          --repo andreafinazziinfo/kryptogram
+   gh attestation verify kryptogram-X.Y.Z-py3-none-any.whl --repo andreafinazziinfo/KryptoGram \
+       --source-ref refs/tags/vX.Y.Z \
+       --signer-workflow andreafinazziinfo/KryptoGram/.github/workflows/release.yml
+   gh attestation verify kryptogram-X.Y.Z.tar.gz          --repo andreafinazziinfo/KryptoGram \
+       --source-ref refs/tags/vX.Y.Z \
+       --signer-workflow andreafinazziinfo/KryptoGram/.github/workflows/release.yml
    ```
 
-   Per l'SBOM: `gh attestation verify <file> --repo ... --predicate-type https://cyclonedx.org/bom`.
+   `--source-ref` e `--signer-workflow` sono essenziali: senza, la verifica accetterebbe anche un artefatto costruito
+   da un altro ramo o da un altro workflow dello stesso repository (AUD-8). Il job `attest` gira comunque solo per i tag
+   `refs/tags/v*`. Per l'SBOM: `gh attestation verify <file> --repo ... --predicate-type https://cyclonedx.org/bom`
+   (con le stesse due opzioni).
 
 2. **Firma SLH-DSA e checksum** (richiede liboqs, vedi 1.1):
 

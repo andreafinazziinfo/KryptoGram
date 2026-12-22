@@ -1,0 +1,7 @@
+# Strumenti di build/SBOM della release (installati con --require-hashes da requirements-release.lock).
+# setuptools e wheel sono il build-backend dichiarato in pyproject.toml: il build gira con --no-isolation
+# per non scaricare nulla senza hash durante `python -m build`.
+build
+cyclonedx-bom
+setuptools>=64
+wheel

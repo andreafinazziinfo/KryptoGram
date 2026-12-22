@@ -161,8 +161,8 @@ Note:
 - Il confronto del KEM ibrido con `@noble/post-quantum` richiede `web/node_modules` (da `npm ci`):
   `pytest -q -rs tests/test_kem.py -k noble`; con `CI_REQUIRE_NOBLE=1` il test non può essere saltato.
 - `tests/test_release.py` (firma SLH-DSA delle release) richiede liboqs nativa: senza, i test sono saltati.
-- La CI (`.github/workflows/ci.yml`) esegue gli stessi controlli; `pip-audit -r requirements.txt` controlla le
-  vulnerabilità note delle dipendenze di runtime.
+- La CI (`.github/workflows/ci.yml`) esegue gli stessi controlli; `pip-audit` sui lockfile (`requirements*.lock`) controlla le
+  vulnerabilità note di runtime, extra (cryptography, fido2, mcp), sviluppo e strumenti di release.
 - Le variabili d'ambiente `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` sono **ganci di test insicuri**
   (KDF ridotta e YubiKey simulata); sono usate da `run_ci.py` e dai test, non vanno mai usate per dati veri (vedi
   `KNOWN_ISSUES.md`, KI-4). Funzionano solo se è impostata anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` (la impostano i test);

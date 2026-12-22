@@ -22,6 +22,31 @@ test('i file vendorizzati corrispondono a vendor/README.md (sha256)', () => {
   }
 });
 
+// AUD-9: confronto NON circolare. I file vendor devono essere identici byte per byte a quelli dei pacchetti
+// installati in node_modules da package-lock.json (`npm ci`, che verifica gli hash di integrita' del lockfile).
+// Chi altera il vendor ma non il lockfile viene scoperto anche se aggiorna il README.
+const NODE_MODULES_SOURCES = {
+  'libsodium-sumo.js': ['libsodium-sumo', 'dist', 'modules-sumo', 'libsodium-sumo.js'],
+  'libsodium-wrappers.js': ['libsodium-wrappers-sumo', 'dist', 'modules-sumo', 'libsodium-wrappers.js'],
+  'hashwasm-argon2.umd.min.js': ['hash-wasm', 'dist', 'argon2.umd.min.js'],
+};
+
+test('i file vendorizzati libsodium e hash-wasm coincidono con node_modules (da package-lock.json)', () => {
+  const nm = path.join(dir, 'node_modules');
+  assert.ok(fs.existsSync(nm), 'node_modules mancante: eseguire `npm ci` in web/ prima dei test');
+  const lock = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8'));
+  for (const [vendorFile, parts] of Object.entries(NODE_MODULES_SOURCES)) {
+    const pkgName = parts[0];
+    const entry = lock.packages[`node_modules/${pkgName}`];
+    assert.ok(entry && entry.integrity, `${pkgName} non presente (con integrity) in package-lock.json`);
+    const installed = JSON.parse(fs.readFileSync(path.join(nm, pkgName, 'package.json'), 'utf8'));
+    assert.equal(installed.version, entry.version, `${pkgName}: versione installata diversa dal lockfile`);
+    const src = fs.readFileSync(path.join(nm, ...parts));
+    const vendored = fs.readFileSync(path.join(dir, 'vendor', vendorFile));
+    assert.ok(Buffer.compare(src, vendored) === 0, `${vendorFile} differisce da node_modules/${parts.join('/')}`);
+  }
+});
+
 test('caricamento browser-like (script classici in contesto senza require/module)', async () => {
   const ctx = {
     TextEncoder, TextDecoder, console, setTimeout, clearTimeout, queueMicrotask,

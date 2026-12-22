@@ -19,8 +19,9 @@ primitiva viene da una libreria nota. Quello che è specifico del progetto è **
 | liboqs-python + liboqs | opzionali; CI: liboqs 0.16.0, `liboqs-python==0.16.0.2` | non installata | (a) backend alternativo **di sola verifica** ML-DSA-87 (`pq._LiboqsBackend`); (b) firma delle release SLH-DSA-SHA2-256s | `pq.py`, `scripts/release/slhdsa.py` |
 | blake3 | opzionale | non installata | solo per leggere vecchie buste NXS2 e per CycleLab (fuori perimetro) | `crypto.hash_blake3` |
 
-Le dipendenze Python sono indicate **per intervalli**, senza file di blocco con hash (vedi `KNOWN_ISSUES.md`, KI-6). La CI
-esegue `pip-audit -r requirements.txt`.
+Le dipendenze Python sono indicate **per intervalli** in `pyproject.toml` (`mcp>=1.2,<3`, `argon2-cffi<26`), e fissate con
+hash nei lockfile `requirements.lock`, `requirements-dev.lock`, `requirements-release.lock` (vedi `KNOWN_ISSUES.md`, KI-6, e
+`docs/RELEASE.md` sez. 1.6). La CI esegue `pip-audit` sui lockfile.
 
 ### JavaScript (Web Terminal; `web/package.json`, versioni esatte, `web/package-lock.json`)
 

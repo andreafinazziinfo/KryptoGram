@@ -4,6 +4,15 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Catena di fornitura e CI (KI-6, AUD-7, AUD-8, AUD-9)
+- Tutte le GitHub Actions fissate per SHA di commit con commento di versione; `pypa/gh-action-pypi-publish` (era il ramo
+  `release/v1`) fissata su `v1.14.3`. Dependabot `github-actions` aggiorna SHA e commento.
+- `mcp>=1.2,<3` (provate 1.30.0 e 2.4.0), `argon2-cffi<26`; `pip-audit` aggiunto all'extra `dev`.
+- Lockfile con hash universali `requirements.lock`, `requirements-dev.lock`, `requirements-release.lock`
+  (`scripts/update_locks.sh`); usati da release (test, build con `--no-isolation`, SBOM da ambiente pulito) e dai job
+  `lint`, `type-check`, `security`. `pip-audit` controlla runtime + extra, sviluppo e strumenti di release.
+- Release: `attest` solo per i tag `refs/tags/v*`; verifica documentata con `--source-ref` e `--signer-workflow`.
+- `web/test/vendor.test.js` confronta libsodium e hash-wasm con `node_modules` (da `npm ci`), non solo col README.
 - Documentazione: aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
 
 ### Sicurezza: PSK senza FIDO2, avviso sui segreti di recupero forniti a mano, parziali orfani (AUD-4, AUD-5, AUD-6)
