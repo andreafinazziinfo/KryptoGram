@@ -106,6 +106,11 @@ kryptogram decrypt --in archivio.krg --out archivio.zip
 Opzioni utili di `encrypt --v4`: `--anonymize` (nome pubblico casuale; `--out` è una cartella), `--no-name` (non salva il
 nome originale), `--chunk-size 1m`, `--armor` (testo Base64url) o `--armor kg32`, `--profile mobile|desktop|<nome>`.
 Per riavere il nome originale: `kryptogram decrypt --in ./cartella/3f9a....krg --restore-name --out-dir ./ripristino`.
+Durante la decifratura con `--restore-name` il contenuto viene scritto in un file nascosto `.krg4-<16 cifre>.partial`
+(0600) nella cartella di uscita e rinominato solo alla fine, dopo la verifica. Se il programma viene interrotto (crash,
+chiusura forzata, spegnimento) quel file può restare e contenere testo in chiaro non verificato: la decifratura
+successiva nella stessa cartella lo cancella se ha più di un'ora (solo i file con quel nome esatto, file regolari tuoi
+con permessi 0600; mai link né file di altri). Puoi anche cancellarlo a mano.
 `--force` sovrascrive un file di destinazione esistente.
 
 ### Firma ibrida (KRG4) e firma Ed25519 (NXS3)
@@ -229,6 +234,7 @@ Specifica e procedura: [spec-recovery.md](./spec-recovery.md). Consigliato **2 d
 ```bash
 kryptogram recovery new --threshold 2 --shares 3 --glyphs --print ./quote      # nuovo segreto di recupero + pagine stampabili
 kryptogram recovery split -k 2 -n 3 --passphrase                              # divide una passphrase tua (max 61 byte UTF-8)
+kryptogram recovery split -k 2 -n 3                                            # divide un segreto esadecimale TUO (avviso + conferma)
 kryptogram recovery combine                                                    # ricostruisce dalle quote, solo su terminale
 kryptogram recovery check                                                      # controlla le quote senza mostrare il segreto
 ```
@@ -272,6 +278,16 @@ Servono le quote di un segreto **casuale** creato con `recovery new`. Le quote d
 **rifiutate** con un errore: dalla chiave pubblica di recupero, che va sul server, si potrebbe indovinare la passphrase
 provando parole a tappeto. Quelle quote restano valide per ricordare la passphrase (`recovery combine`).
 
+`recovery split` senza `--passphrase` (segreto esadecimale scritto da te) mostra un **avviso forte** e chiede di
+digitare `si` (da stdin non interattivo serve `--accept-user-secret`): un esadecimale «fatto a mano», per esempio l'hash
+di una frase o di una password, si indovina offline dalla chiave pubblica di recupero. Usa sempre `recovery new`.
+
+> **Da fare se hai creato la chiave di recupero prima della PR #37** con le quote di `recovery split --passphrase`
+> (o con un segreto esadecimale derivato da una frase): quella chiave di recupero è debole. **Ruotala**: crea un nuovo
+> segreto con `recovery new`, rigenera la chiave pubblica con `identity from-recovery`, sostituisci il vecchio
+> `recupero.krgpub` ovunque (anche sul server MCP) e ricifra i file importanti verso il nuovo destinatario. Le vecchie
+> quote servono ancora per aprire i file già creati (`decrypt --recovery`): conservale finché non hai ricifrato tutto.
+
 ### Cifrare (anche da un'AI o da Proxmox)
 
 ```bash
@@ -279,6 +295,11 @@ kryptogram encrypt --v4 --in relazione.docx --out relazione.krg --to pc.krgpub -
 kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub              # la passphrase apre anche da sola
 kryptogram encrypt --v4 --in nota.txt --out nota.krg --to pc.krgpub --psk        # servono identità E passphrase
 ```
+
+`--psk` **non si combina con `--fido2`**: la YubiKey aprirebbe la busta con la sola passphrase, senza identità, quindi la
+CLI rifiuta la combinazione. Scegli `--psk` (identità E passphrase) oppure `--fido2` (passphrase E YubiKey). Le buste
+PSK+FIDO2 create con versioni precedenti si aprono ancora con identità e passphrase (la CLI mostra un avviso): ricifrale
+senza `--fido2`, perché per loro la richiesta dell'identità non è garantita crittograficamente.
 
 `--to` si può ripetere (fino a 16 destinatari). Con `--no-passphrase` non c'è nessuna KDF e nessun segreto: la busta si apre
 solo con un'identità o con il recupero. Nella busta non c'è alcun identificativo del destinatario.

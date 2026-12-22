@@ -48,6 +48,12 @@ Decapsulazione: validare `ct_T` (sulla curva, non all'infinito) prima dell'ECDH;
   `kem.recovery_keypair` accetta ancora qualunque segreto di 16..64 byte, quindi le buste già create restano apribili.
   Formato KRG4 e vettori invariati. Un segreto casuale di 16 byte ha probabilità trascurabile (< 2^-30) di sembrare
   una cornice; in quel caso basta generare un nuovo set.
+  `recovery split` con un segreto **esadecimale fornito dall'utente** (non generato da `recovery new`) mostra un avviso
+  forte e prosegue solo con conferma interattiva o con `--accept-user-secret` (AUD-5): un hex «fatto a mano» (per
+  esempio l'hash di una frase) è a bassa entropia e la chiave pubblica di recupero ne permetterebbe il dizionario offline.
+  **Lavoro futuro (non implementato, cambierebbe il formato):** un destinatario di recupero v2 con una KDF lenta a
+  parametri fissi (Argon2id) applicata al segreto prima di HKDF, con nuovo `salt`/etichetta di versione e nuovi vettori;
+  il destinatario v1 resterebbe leggibile. Finché non esiste, la sola difesa è l'alta entropia del segreto.
 
 ## Layout: nuove estensioni e flag
 
@@ -73,6 +79,15 @@ Con RECIPIENTS la busta usa sempre una **DEK** casuale (32 byte) avvolta per ogn
 
 - `psk` = `pw_key` (Argon2id della passphrase) se il flag **PSK** è attivo, altrimenti stringa vuota. Con PSK il file
   resta protetto anche se cadessero sia ML-KEM sia P-384, ma per aprirlo serve anche la passphrase.
+- **PSK e FIDO2 non si combinano** (AUD-4). Gli slot FIDO2 avvolgono la DEK con `pw_key || prf_out`, senza alcun
+  contributo dell'identità: con PSK + FIDO2 chi ha passphrase + YubiKey aprirebbe la busta senza identità, e la regola
+  «identità E passphrase» sarebbe solo un controllo del decifratore. Un cifratore conforme NON DEVE quindi produrre
+  buste con i flag `PSK` e `FIDO2` insieme (l'implementazione solleva `ValueError`; la CLI rifiuta `--psk` con
+  `--fido2`/`--fido2-name`). Le buste PSK+FIDO2 create da versioni precedenti restano **leggibili** (nessun vettore le usa,
+  ma potrebbero esistere file legittimi): il decifratore di riferimento le apre solo dagli slot dei destinatari (identità
+  E passphrase) e **non prova mai gli slot FIDO2** quando il flag PSK è attivo; la CLI avvisa di ricifrarle. Limite di
+  garanzia per quelle buste: la richiesta dell'identità non è crittografica, un decifratore diverso apre con passphrase +
+  YubiKey. Formato, flag e vettori non cambiano.
 - `wrapped_dek = XChaCha20-Poly1305(chiave, wrap_nonce, DEK, aad = header[0:58])`.
 - `ikm` per `content_key` = DEK (come per FIDO2 in `spec-krg4.md`).
 - **kdf_id = 0x00 (nessuna KDF)** è ammesso solo se non ci sono PASS_SLOT, FIDO2 né PSK: in quel caso `m`, `t`, `p`
@@ -84,6 +99,8 @@ Con RECIPIENTS la busta usa sempre una **DEK** casuale (32 byte) avvolta per ogn
 
 Come `spec-krg4.md` (struttura e limiti prima di tutto, poi firma e policy). Poi, nell'ordine scelto dal chiamante:
 identità (decapsula ogni slot, prova l'unwrap, errore generico se nessuno si apre), recupero, passphrase, YubiKey.
+Con il flag PSK si usano solo gli slot dei destinatari (servono identità e passphrase; gli slot FIDO2 eventualmente
+presenti in buste legacy sono ignorati, vedi sopra).
 Il tempo dei tentativi non deve rivelare quale slot ha funzionato oltre al minimo inevitabile (provare tutti gli slot
 anche dopo un successo è raccomandato).
 

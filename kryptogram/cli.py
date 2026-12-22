@@ -590,6 +590,10 @@ def _cmd_encrypt_v4(args: argparse.Namespace) -> int:
                            "non hanno senso")
     if args.psk and not recipients:
         raise CliError("--psk richiede almeno un destinatario (--to o --to-recovery)")
+    if args.psk and (args.fido2 or args.fido2_name):
+        raise CliError("--psk non si combina con --fido2: la YubiKey aprirebbe la busta con la sola passphrase, "
+                       "senza identita'. Scegliere --psk (identita' E passphrase) oppure --fido2 "
+                       "(passphrase E YubiKey)")
     fido2_params, unselected = _fido2_encrypt_params(args)
     passphrase = None if blind else read_passphrase(args, confirm=args.new_passphrase or _stdin_is_tty())
     alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
@@ -740,6 +744,11 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
             src = in_path.open("rb")
         try:
             info = _peek_header(src)
+            if info.psk and info.fido2:
+                print("Avviso: busta PSK+FIDO2 creata da una versione precedente (combinazione oggi vietata, AUD-4). "
+                      "KryptoGram la apre solo con identita' E passphrase, ma la garanzia non e' crittografica: "
+                      "passphrase + YubiKey bastano a un decifratore diverso. Ricifrare senza --fido2.",
+                      file=sys.stderr)
             # firma e policy (--verify-key/--require-signature) PRIMA di chiedere qualsiasi segreto, sbloccare
             # un'identita' o derivare dal recupero: prima passata in streaming sullo stesso descrittore
             verified = kryptogram_v4.verify_envelope_signature(src, expected_signer=expected,
@@ -1406,7 +1415,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "con un'identita' o con il recupero)")
     enc.add_argument("--psk", action="store_true",
                      help="Solo --v4, con --to: la chiave dei destinatari e' legata alla passphrase (per aprire "
-                          "servono identita' E passphrase)")
+                          "servono identita' E passphrase). Non si combina con --fido2")
     enc.add_argument("--new-passphrase", action="store_true",
                      help="Chiede conferma anche da stdin (da terminale la conferma e' sempre chiesta)")
     _add_stdin_arg(enc)

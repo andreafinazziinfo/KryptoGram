@@ -94,11 +94,14 @@ una riga che mescola glifi e ASCII nei dati e' rifiutata.
 
 ```
 kryptogram recovery new --threshold 2 --shares 3 [--bytes 32] [--identifier acde] [--dice] [--glyphs] [--print DIR]
-kryptogram recovery split --threshold 2 --shares 3 [--passphrase] [--glyphs] [--print DIR]
+kryptogram recovery split --threshold 2 --shares 3 [--passphrase] [--accept-user-secret] [--glyphs] [--print DIR]
 kryptogram recovery combine [--shares-file FILE] [--hex]
 kryptogram recovery check [--shares-file FILE]     # controlla le quote senza mostrare il segreto
 ```
 
+- `split` senza `--passphrase` (segreto esadecimale fornito dall'utente) stampa un avviso forte e chiede di digitare
+  `si` prima di leggere il segreto; da stdin non interattivo serve `--accept-user-secret`. Un hex non casuale (hash di
+  una frase) usato come chiave di recupero e' attaccabile offline dalla chiave pubblica (`spec-krg4-recipients.md`).
 - I segreti si leggono **solo** dal terminale (getpass). Da stdin non interattivo solo con le opzioni esplicite
   `--passphrase-stdin` (split), `--shares-stdin` (combine), `--rolls-stdin` (new --dice); mai da argv o ambiente.
 - `combine` chiede una quota alla volta (nascosta) finche' ne ha *k* (la soglia si legge dalla prima quota). Con

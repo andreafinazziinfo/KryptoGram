@@ -479,6 +479,30 @@ def test_psk_needs_identity_and_passphrase(tmp_path: Path, plain: Path, cfg: dic
     assert r.returncode == 1 and "Traceback" not in r.stderr
 
 
+def test_legacy_psk_fido2_envelope_warns_and_needs_identity(
+    tmp_path: Path, cfg: dict[str, str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AUD-4: una busta PSK+FIDO2 di una versione precedente si apre con identita' E passphrase, con avviso."""
+    from kryptogram import identity
+    from kryptogram import v4 as kv4
+    from kryptogram.crypto import KDFParams
+    from kryptogram.fido2 import FakePrfProvider, Fido2EncryptParams
+
+    pub = identity.read_public_file(make_identity(cfg))
+    provider = FakePrfProvider(b"\x05" * 32)
+    params = Fido2EncryptParams(provider, [provider.enroll("kryptogram.local", "chiave")])
+    monkeypatch.setattr(kv4, "_reject_psk_with_fido2", lambda *_a: None)  # come la versione precedente
+    e, o = tmp_path / "legacy.krg", tmp_path / "o.txt"
+    e.write_bytes(kv4.pack_krg4(TEXT.encode("utf-8"), PW, kdf_params=KDFParams(8192, 1, 1), recipients=[pub],
+                                psk=True, fido2=params))
+    r = krg("decrypt", "--in", str(e), "--out", str(o), "--identity", "pc", "--passphrase-stdin",
+            stdin=f"{IDPW}\n{PW}\n", env=cfg)
+    assert r.returncode == 0, r.stderr
+    assert o.read_text(encoding="utf-8") == TEXT and "PSK+FIDO2" in r.stderr and "Ricifrare" in r.stderr
+    r = krg("decrypt", "--in", str(e), "--out", str(tmp_path / "y"), "--passphrase-stdin", stdin=f"{PW}\n", env=cfg)
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+
+
 def test_recovery_public_key_and_decrypt(tmp_path: Path, plain: Path, cfg: dict[str, str]) -> None:
     shares = recovery_shares()
     r = krg("identity", "from-recovery", "--passphrase-stdin", stdin=f"{shares[0]}\n{shares[2]}\n", env=cfg)
@@ -569,6 +593,7 @@ def test_recipient_option_errors(tmp_path: Path, plain: Path, cfg: dict[str, str
     fail(*base, "--v4", "--no-passphrase", match="almeno un destinatario")
     fail(*base, "--v4", "--psk", match="almeno un destinatario")
     fail(*base, "--v4", "--to", str(pub), "--no-passphrase", "--psk", match="--psk")
+    fail(*base, "--v4", "--to", str(pub), "--psk", "--fido2", match="--psk non si combina con --fido2")  # AUD-4
     fail(*base, "--v4", "--to", str(pub), "--no-passphrase", "--passphrase-stdin", match="--passphrase-stdin")
     fail(*base, "--v4", "--to", str(tmp_path / "manca.krgpub"), "--no-passphrase", match="impossibile leggere")
     garbage = tmp_path / "g.krgpub"
