@@ -75,17 +75,80 @@ def test_relative_path_and_out_dir_and_anonymize(env: dict[str, Any]) -> None:
         env["policy"].encrypt_file("a.bin", out_path="sub/nome.krg", anonymize=True)
 
 
-def test_no_overwrite_without_flag(env: dict[str, Any]) -> None:
+def test_no_overwrite_ever(env: dict[str, Any]) -> None:
+    """AUD-1/KI-11: l'MCP non ha il parametro ``overwrite``; una busta esistente non viene mai sostituita."""
+    import inspect
+
+    assert "overwrite" not in inspect.signature(env["policy"].encrypt_file).parameters
     src = env["root"] / "f.txt"
     src.write_bytes(b"uno")
     first = env["policy"].encrypt_file(str(src))
     before = Path(first["out_path"]).read_bytes()
-    with pytest.raises(ms.McpError, match="esiste gia"):
+    with pytest.raises(ms.McpError, match="il file esiste: scegli un altro nome"):
         env["policy"].encrypt_file(str(src))
+    with pytest.raises(TypeError):  # il parametro non esiste piu'
+        env["policy"].encrypt_file(str(src), overwrite=True)
     assert Path(first["out_path"]).read_bytes() == before
-    again = env["policy"].encrypt_file(str(src), overwrite=True)
-    assert Path(again["out_path"]).read_bytes() != before
     assert not list(env["root"].glob("*.partial")) and src.read_bytes() == b"uno"
+
+
+def test_aud1_cannot_replace_existing_envelope(env: dict[str, Any]) -> None:
+    """PoC AUD-1: out_path puntato a una busta esistente (unica copia) viene rifiutato, busta intatta byte per byte."""
+    root = env["root"]
+    (root / "tesoro.txt").write_bytes(b"CHIAVE DEL WALLET")
+    env["policy"].encrypt_file(str(root / "tesoro.txt"))
+    (root / "tesoro.txt").unlink()
+    krg = root / "tesoro.txt.krg"
+    before = krg.read_bytes()
+    (root / "spazzatura.txt").write_bytes(b"nulla")
+    for target in (str(krg), "tesoro.txt.krg", krg.as_posix()):
+        with pytest.raises(ms.McpError, match="il file esiste"):
+            env["policy"].encrypt_file(str(root / "spazzatura.txt"), out_path=target)
+    assert krg.read_bytes() == before
+    assert open_env(before, env["keys"][0][0]) == b"CHIAVE DEL WALLET"
+    assert not list(root.glob("*.partial"))
+
+
+def test_aud1_wrapper_ignores_or_rejects_extra_overwrite(env: dict[str, Any]) -> None:
+    """Via SDK MCP, anche passando ``overwrite=true`` la busta esistente resta intatta."""
+    pytest.importorskip("mcp")
+    server = ms.build_server(env["policy"])
+    root = env["root"]
+    (root / "tesoro.txt").write_bytes(b"CHIAVE")
+    env["policy"].encrypt_file(str(root / "tesoro.txt"))
+    krg = root / "tesoro.txt.krg"
+    before = krg.read_bytes()
+    (root / "spazzatura.txt").write_bytes(b"nulla")
+
+    async def go() -> Any:
+        try:
+            return await server.call_tool("encrypt_file", {"path": str(root / "spazzatura.txt"),
+                                                           "out_path": str(krg), "overwrite": True})
+        except Exception as exc:  # rifiutato (parametro sconosciuto) o ignorato e fallito: il file esiste
+            return exc
+
+    res = asyncio.run(go())
+    assert "esiste" in str(getattr(res, "content", res)) or isinstance(res, Exception)
+    assert krg.read_bytes() == before
+    tool = [t for t in asyncio.run(server.list_tools()) if t.name == "encrypt_file"][0]
+    schema = getattr(tool, "inputSchema", None) or tool.input_schema
+    assert "overwrite" not in schema.get("properties", {})
+
+
+def test_aud1_windows_safe_paths(env: dict[str, Any]) -> None:
+    """Percorsi in stile Windows (backslash, ADS, nomi riservati) non permettono di sostituire o aggirare."""
+    root = env["root"]
+    (root / "a.txt").write_bytes(b"x")
+    (root / "a.txt.krg").write_bytes(b"BUSTA ORIGINALE")
+    for bad in ("a.txt.krg:ads", "a.txt.krg::$DATA", "CON.krg", "a.txt.krg.", "a.txt.krg "):
+        try:
+            env["policy"].encrypt_file(str(root / "a.txt"), out_path=str(root / bad))
+        except ms.McpError:
+            pass
+    # anche con il nome nella forma consentita non si sostituisce
+    with pytest.raises(ms.McpError, match="il file esiste"):
+        env["policy"].encrypt_file("a.txt")
+    assert (root / "a.txt.krg").read_bytes() == b"BUSTA ORIGINALE"
 
 
 def test_outside_allowlist_rejected(env: dict[str, Any]) -> None:
@@ -120,7 +183,7 @@ def test_symlink_escape_rejected(env: dict[str, Any]) -> None:
         env["policy"].encrypt_file("ok.txt", out_path="dirlink")
     (env["root"] / "ok.txt.krg").symlink_to(env["outside"] / "nuovo.krg")  # destinazione = symlink in uscita
     with pytest.raises(ms.McpError):
-        env["policy"].encrypt_file("ok.txt", overwrite=True)
+        env["policy"].encrypt_file("ok.txt")
     assert not (env["outside"] / "nuovo.krg").exists()
     # un symlink che resta nell'allowlist e' ammesso
     (env["root"] / "vero.txt").write_bytes(b"1")
@@ -303,12 +366,12 @@ def test_wrapper_call_encrypts_and_errors_are_italian(env: dict[str, Any]) -> No
 
 
 
-def test_output_must_be_krg_so_overwrite_cannot_clobber_other_files(env: dict[str, Any]) -> None:
-    """Con overwrite=true l'AI non deve poter sovrascrivere un file qualsiasi: la destinazione deve essere .krg."""
+def test_output_must_be_krg_so_other_files_cannot_be_clobbered(env: dict[str, Any]) -> None:
+    """L'AI non deve poter toccare un file qualsiasi: la destinazione deve essere .krg (e mai sovrascritta)."""
     src = env["root"] / "a.txt"
     src.write_bytes(b"ciao")
     victim = env["root"] / "importante.txt"
     victim.write_bytes(b"dati")
     with pytest.raises(ms.McpError, match=r"\.krg"):
-        env["policy"].encrypt_file(str(src), out_path=str(victim), overwrite=True)
+        env["policy"].encrypt_file(str(src), out_path=str(victim))
     assert victim.read_bytes() == b"dati"

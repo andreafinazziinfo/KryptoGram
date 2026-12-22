@@ -68,8 +68,8 @@ Cosa si assume e cosa si vuole impedire:
 - **AI cieca** (agente AI, script o server MCP su Proxmox): puo' solo **cifrare** verso la chiave pubblica
   (`encrypt --v4 --to ... --no-passphrase`). Non possiede ne' legge `.krgid`, quote o passphrase, e non espone alcuno
   strumento che decifri o restituisca contenuti (`docs/mcp.md`). Le passphrase non vanno mai scritte nella chat con
-  l'AI. Chi controlla l'AI puo' pero' riempire il disco, creare nuove buste o (con `overwrite`) sostituire un `.krg`
-  nelle cartelle autorizzate: permessi e backup sono la difesa. Chi ha root sul server vede i file in chiaro durante la
+  l'AI. Chi controlla l'AI puo' pero' riempire il disco, creare nuove buste, ma non sostituire un `.krg` esistente
+  (l'MCP non ha alcun parametro `overwrite`: AUD-1/KI-11 corretto): permessi e backup sono la difesa. Chi ha root sul server vede i file in chiaro durante la
   cifratura.
 - **Perdita dell'identita'**: il segreto di recupero codex32 (quote Shamir K di N) e' un destinatario derivato in modo
   deterministico; con meno di K quote non si ricava nulla. Le quote vanno conservate su carta, in luoghi diversi, e
