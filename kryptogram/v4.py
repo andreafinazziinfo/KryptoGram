@@ -68,7 +68,15 @@ from .crypto import (
     encrypt_xchacha20,
     validate_kdf_params,
 )
-from .fido2 import Credential, Fido2EncryptParams, Fido2Error, Fido2NoDeviceError, PrfProvider
+from .fido2 import (
+    Credential,
+    Fido2EncryptParams,
+    Fido2Error,
+    Fido2NoDeviceError,
+    OncePrfProvider,
+    PrfProvider,
+)
+from .passphrase import open_with_passphrase, passphrase_bytes, raw_passphrase_bytes
 
 NACL_SECRETSTREAM_AVAILABLE = False
 try:
@@ -214,6 +222,7 @@ class V4Result:
     opened_with: str | None = None  # "passphrase", "fido2", "identity" o "pass-slot" (solo informativo)
     identity_index: int | None = None  # indice in ``identities`` dell'identita' che ha aperto la busta
     recipient_slot: int | None = None  # indice dello slot RECIPIENTS aperto
+    legacy_passphrase: bool = False  # True = aperta solo con la passphrase non normalizzata (KI-26)
 
 
 @dataclass(frozen=True)
@@ -769,7 +778,7 @@ def encrypt_stream(
     total = max(min_pad, padme(logical))
 
     salt = os.urandom(SALT_LEN)
-    pw_key = _argon2id(passphrase.encode("utf-8"), salt, params) if passphrase is not None else b""
+    pw_key = _argon2id(passphrase_bytes(passphrase), salt, params) if passphrase is not None else b""
     ikm = pw_key
     pending: list[_PendingSlot] = []
     dek = b""
@@ -899,6 +908,7 @@ class _Opened:
     cred_id: bytes | None = None
     identity_index: int | None = None
     recipient_slot: int | None = None
+    legacy_passphrase: bool = False
 
 
 def _try_identities(
@@ -941,16 +951,20 @@ def _open_recipients_envelope(
         raise EnvelopeError("Questa busta si apre solo con un'identità o con il recupero (nessun segreto fornito)")
     if not identities and info.pass_slot is None and not info.slots:
         raise EnvelopeError("Questa busta si apre solo con un'identità o con il recupero (nessuno slot passphrase)")
-    pw_key: bytes | None = None
-    if passphrase is not None and info.kdf_id == KDF_ID_ARGON2ID and (info.psk or not identities):
-        pw_key = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
-    if identities:
-        found = _try_identities(info, identities, pw_key if info.psk and pw_key is not None else b"")
+    if identities and not info.psk:  # non dipendono dalla passphrase: prima della KDF e una volta sola
+        found = _try_identities(info, identities, b"")
         if found is not None:
             return _Opened(found[0], "identity", None, found[1], found[2])
-    if passphrase is not None and info.kdf_id == KDF_ID_ARGON2ID:
-        if pw_key is None:  # le identita' non hanno aperto: ora serve la KDF
-            pw_key = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
+    if passphrase is None or info.kdf_id != KDF_ID_ARGON2ID:
+        raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
+    once = OncePrfProvider(provider) if provider is not None else None
+
+    def attempt(secret: bytes) -> _Opened:
+        pw_key = _argon2id(secret, info.salt, info.params)
+        if info.psk:
+            found = _try_identities(info, identities, pw_key)
+            if found is not None:
+                return _Opened(found[0], "identity", None, found[1], found[2])
         if info.pass_slot is not None:
             try:
                 dek = decrypt_xchacha20(info.pass_slot.wrapped_dek, _pass_slot_key(pw_key, info.salt),
@@ -961,13 +975,51 @@ def _open_recipients_envelope(
         # AUD-4: una busta PSK si apre solo dagli slot dei destinatari (identita' E passphrase). Le buste legacy
         # PSK+FIDO2 (oggi rifiutate in cifratura) restano leggibili con l'identita', ma qui gli slot FIDO2 non sono
         # mai provati: altrimenti passphrase + YubiKey + un'identita' qualsiasi (sbagliata) aprirebbero la busta.
-        if info.slots and provider is not None and not info.psk:
+        if info.slots and once is not None and not info.psk:
             try:
-                dek, cred = _unwrap_dek(info, pw_key, provider)
+                dek, cred = _unwrap_dek(info, pw_key, once)
             except AuthenticationError:
                 raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS) from None  # stesso messaggio di ogni altro modo
             return _Opened(dek, "fido2", cred)
-    raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
+        raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
+
+    opened, legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
+    return replace(opened, legacy_passphrase=legacy)
+
+
+def _open_passphrase_envelope(
+    src: BinaryIO, info: V4Info, passphrase: str, provider: PrfProvider | None, prefix: bytes, layout: _Layout
+) -> _Opened:
+    """Apre una busta senza destinatari: passphrase, oppure passphrase + YubiKey (slot FIDO2)."""
+    once = OncePrfProvider(provider) if info.slots and provider is not None else None
+    # Senza slot nulla autentica la chiave prima del primo blocco: si controlla quello, ma solo se esiste una forma
+    # grezza diversa da provare (mai per passphrase ASCII: percorso e costo restano quelli di prima).
+    probe = once is None and raw_passphrase_bytes(passphrase) != passphrase_bytes(passphrase)
+
+    def attempt(secret: bytes) -> _Opened:
+        pw_key = _argon2id(secret, info.salt, info.params)
+        if once is not None:
+            dek, cred = _unwrap_dek(info, pw_key, once)
+            return _Opened(dek, "fido2", cred)
+        if probe:
+            _check_first_block(src, info, pw_key, prefix, layout)
+        return _Opened(pw_key, "passphrase")
+
+    opened, legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
+    return replace(opened, legacy_passphrase=legacy)
+
+
+def _check_first_block(src: BinaryIO, info: V4Info, ikm: bytes, prefix: bytes, layout: _Layout) -> None:
+    """``AuthenticationError`` se il primo blocco non si autentica con ``ikm``. Il chiaro e' scartato, mai scritto."""
+    state = _nb.crypto_secretstream_xchacha20poly1305_state()
+    src.seek(info.prefix_len)
+    piece = _read_exact(src, min(info.chunk_size + SS_ABYTES, layout.cipher_len), "blocco")
+    try:
+        _nb.crypto_secretstream_xchacha20poly1305_init_pull(
+            state, prefix[info.prefix0_len :], _content_key(ikm, info.salt, prefix[: info.prefix0_len]))
+        _nb.crypto_secretstream_xchacha20poly1305_pull(state, piece, hashlib.sha512(prefix).digest())
+    except (_nexc.RuntimeError, _nexc.CryptoError, _nexc.ValueError) as exc:
+        raise AuthenticationError(_GENERIC_AUTH) from exc
 
 
 def _hash_cipher_region(src: BinaryIO, info: V4Info, layout: _Layout) -> bytes:
@@ -1142,6 +1194,9 @@ def decrypt_stream(
     YubiKey. Con il flag PSK servono identita' **e** passphrase. Se nessuna apre la busta: errore di autenticazione
     generico (identico per ogni causa).
 
+    Passphrase (KI-26): prima la forma normalizzata NFKC; solo se l'autenticazione fallisce e la forma grezza e' diversa
+    si prova anche quella, una volta sola e prima di scrivere dati (``legacy_passphrase`` = True nel risultato).
+
     ``verified``: esito di :func:`verify_envelope_signature` sullo stesso file. La prima passata (hash + firma) non
     si ripete, ma intestazione, dimensione e firma devono coincidere con quelli verificati e l'hash calcolato durante
     la decifratura deve essere identico a quello verificato; altrimenti errore (il file e' cambiato).
@@ -1188,19 +1243,13 @@ def decrypt_stream(
     opened: _Opened
     if info.flags & FLAG_RECIPIENTS:
         opened = _open_recipients_envelope(info, passphrase, ids, prf_provider)
-        ikm, cred_used = opened.ikm, opened.cred_id
     else:
         if passphrase is None:
             raise EnvelopeError("Questa busta non ha destinatari: si apre con la passphrase, non con un'identità")
         if info.slots and prf_provider is None:
             raise EnvelopeError("Questa busta richiede la YubiKey (secondo fattore FIDO2)")
-        ikm = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
-        cred_used = None
-        if info.slots:
-            assert prf_provider is not None  # noqa: S101  (garantito dal controllo sopra, per mypy)
-            ikm, cred_used = _unwrap_dek(info, ikm, prf_provider)
-        opened = _Opened(ikm, "fido2" if cred_used is not None else "passphrase", cred_used)
-    key = _content_key(ikm, info.salt, prefix[: info.prefix0_len])
+        opened = _open_passphrase_envelope(src, info, passphrase, prf_provider, prefix, layout)
+    key = _content_key(opened.ikm, info.salt, prefix[: info.prefix0_len])
     chunk_ad = hashlib.sha512(prefix).digest()
 
     state = _nb.crypto_secretstream_xchacha20poly1305_state()
@@ -1209,7 +1258,7 @@ def decrypt_stream(
     except Exception as exc:  # noqa: BLE001 - qualunque errore di init e' un errore di autenticazione generico
         raise AuthenticationError(_GENERIC_AUTH) from exc
     # Chiavi ``bytes`` (richieste da PyNaCl): non azzerabili, ma non servono piu' durante lo streaming.
-    key = ikm = b""
+    key = b""
     opened = replace(opened, ikm=b"")
 
     parser = _PlainParser(layout.plain_len, dst, on_meta)
@@ -1244,11 +1293,12 @@ def decrypt_stream(
         meta=meta,
         signed=info.signed,
         signer_pk=info.signer_pk,
-        fido2_cred_id=cred_used,
+        fido2_cred_id=opened.cred_id,
         signature_strength=pq.classify_signature(info.signed, pq.SUITE_MLDSA87_P384 if info.signed else None),
         opened_with=opened.how,
         identity_index=opened.identity_index,
         recipient_slot=opened.recipient_slot,
+        legacy_passphrase=opened.legacy_passphrase,
     )
 
 
@@ -1461,5 +1511,6 @@ def unpack_krg4(
     except BaseException:
         wipe_bytesio(out)  # chiaro parziale, scritto prima della verifica di FINAL
         raise
-    return DecryptResult(out.getvalue(), res.meta, "KRG4", res.signed, res.signer_pk, res.fido2_cred_id)
+    return DecryptResult(out.getvalue(), res.meta, "KRG4", res.signed, res.signer_pk, res.fido2_cred_id,
+                         res.legacy_passphrase)
 

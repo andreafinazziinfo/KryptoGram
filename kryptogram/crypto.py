@@ -39,7 +39,15 @@ from enum import Enum
 from typing import Any, Literal
 
 from ._memory import join_secret, wipe
-from .fido2 import Credential, Fido2EncryptParams, Fido2Error, Fido2NoDeviceError, PrfProvider
+from .fido2 import (
+    Credential,
+    Fido2EncryptParams,
+    Fido2Error,
+    Fido2NoDeviceError,
+    OncePrfProvider,
+    PrfProvider,
+)
+from .passphrase import open_with_passphrase, passphrase_bytes, raw_passphrase_bytes
 
 # --------------------------------------------------------------------------------------
 # Dipendenze obbligatorie (verificate all'uso, non all'import)
@@ -176,6 +184,7 @@ class DecryptResult:
     signed: bool = False
     signer_pk: bytes | None = None
     fido2_cred_id: bytes | None = None  # credenziale FIDO2 usata per aprire la busta (None = nessuna)
+    legacy_passphrase: bool = False  # True = aperta solo con la passphrase non normalizzata (KI-26)
 
 
 def _require_nacl() -> None:
@@ -222,14 +231,19 @@ def derive_key_argon2id(
     profile: KDFProfile = KDFProfile.DESKTOP_VAULT,
     pepper: bytes | None = None,
     params: KDFParams | None = None,
+    normalize: bool = True,
 ) -> bytes:
     """Deriva una chiave a 256 bit con Argon2id (nessun fallback).
+
+    La passphrase e' normalizzata NFKC (KI-26). Qui non c'e' un dato autenticato che dica se la chiave e' giusta, quindi
+    non c'e' un secondo tentativo: chi ha chiavi derivate in passato da una passphrase con caratteri che NFKC modifica
+    le ritrova con ``normalize=False`` (forma grezza). Per passphrase solo ASCII non cambia nulla.
 
     ``pepper`` (opzionale, segreto di infrastruttura) viene mescolato con HMAC-SHA256 prima della
     KDF. NXS3 NON usa il pepper: e' un helper separato per chi gestisce credenziali applicative.
     """
     effective = params if params is not None else KDF_PARAMS[profile]
-    secret = passphrase.encode("utf-8")
+    secret = passphrase_bytes(passphrase) if normalize else raw_passphrase_bytes(passphrase)
     if pepper is not None:
         secret = hmac.new(pepper, secret, hashlib.sha256).digest()
     return _argon2id(secret, salt, effective)
@@ -248,10 +262,14 @@ def derive_dual_part_credential(
     salt: bytes,
     pepper: bytes | None = None,
     profile: KDFProfile = KDFProfile.DESKTOP_VAULT,
+    normalize: bool = True,
 ) -> bytes:
-    """Deriva una chiave da passphrase utente + codice di sistema (+ pepper opzionale) con Argon2id."""
+    """Deriva una chiave da passphrase utente + codice di sistema (+ pepper opzionale) con Argon2id.
+
+    ``normalize``: vedi :func:`derive_key_argon2id`.
+    """
     combined_secret = f"{user_passphrase}::{system_code}"
-    return derive_key_argon2id(combined_secret, salt, profile=profile, pepper=pepper)
+    return derive_key_argon2id(combined_secret, salt, profile=profile, pepper=pepper, normalize=normalize)
 
 
 # --------------------------------------------------------------------------------------
@@ -507,7 +525,7 @@ def pack_nxs3_envelope(
     )
     prefix = header + (ed25519_public_key(signing_key) if signing_key is not None else b"")
 
-    key = _argon2id(passphrase.encode("utf-8"), salt, params)
+    key = _argon2id(passphrase_bytes(passphrase), salt, params)
     if fido2 is not None:
         key, slots_block = _build_fido2_slots(fido2, key, salt, header, _fido2_rand or os.urandom)
         prefix += slots_block  # key = DEK
@@ -705,14 +723,18 @@ def _unpack_nxs3(
     _enforce_signer_policy(parsed.signed, parsed.signer_pk, expected_signer, require_signature)  # (c)
     if parsed.slots and prf_provider is None:
         raise EnvelopeError("Questa busta richiede la YubiKey (secondo fattore FIDO2)")
-    key = _argon2id(passphrase.encode("utf-8"), parsed.salt, parsed.params)  # (d)
-    cred_used: bytes | None = None
-    if parsed.slots:
-        assert prf_provider is not None  # noqa: S101  (garantito dal controllo sopra, per mypy)
-        key, cred_used = _unwrap_fido2_dek(parsed, key, prf_provider)
-    plaintext = decrypt_xchacha20(parsed.ciphertext, key, parsed.nonce, aad=parsed.prefix)
+    provider = OncePrfProvider(prf_provider) if parsed.slots and prf_provider is not None else None
+
+    def attempt(secret: bytes) -> tuple[bytes, bytes | None]:  # (d) KDF, unwrap FIDO2, AEAD
+        key = _argon2id(secret, parsed.salt, parsed.params)
+        cred_used: bytes | None = None
+        if provider is not None:
+            key, cred_used = _unwrap_fido2_dek(parsed, key, provider)
+        return decrypt_xchacha20(parsed.ciphertext, key, parsed.nonce, aad=parsed.prefix), cred_used
+
+    (plaintext, cred_used), legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
     payload, meta = _parse_plaintext(plaintext)
-    return DecryptResult(payload, meta, "NXS3", parsed.signed, parsed.signer_pk, cred_used)
+    return DecryptResult(payload, meta, "NXS3", parsed.signed, parsed.signer_pk, cred_used, legacy)
 
 
 # --------------------------------------------------------------------------------------
@@ -738,17 +760,20 @@ def _unpack_nexa1(envelope: bytes, passphrase: str) -> DecryptResult:
     if len(envelope) < 33 + TAG_LEN:
         raise EnvelopeError("Busta NEXA1 troppo corta")
     salt, nonce, ciphertext = envelope[5:21], envelope[21:33], envelope[33:]
-    secret = passphrase.encode("utf-8")
-    candidates = [_argon2id(secret, salt, _LEGACY_NEXA1_KDF)]
-    # Le vecchie versioni ripiegavano su PBKDF2 se argon2 mancava: la chiave dipendeva dalla macchina.
-    candidates.append(hashlib.pbkdf2_hmac("sha256", secret, salt, 600000, dklen=KEY_LEN))
-    for key in candidates:
-        try:
-            padded = crypto_aead_chacha20poly1305_ietf_decrypt(ciphertext, MAGIC_LEGACY, nonce, key)
-        except nacl.exceptions.CryptoError:
-            continue
-        return DecryptResult(unpad_payload(bytes(padded)), {"v": 1, "legacy": True}, "NEXA1")
-    raise AuthenticationError("Autenticazione fallita: passphrase errata o busta alterata")
+
+    def attempt(secret: bytes) -> bytes:
+        candidates = [_argon2id(secret, salt, _LEGACY_NEXA1_KDF)]
+        # Le vecchie versioni ripiegavano su PBKDF2 se argon2 mancava: la chiave dipendeva dalla macchina.
+        candidates.append(hashlib.pbkdf2_hmac("sha256", secret, salt, 600000, dklen=KEY_LEN))
+        for key in candidates:
+            try:
+                return bytes(crypto_aead_chacha20poly1305_ietf_decrypt(ciphertext, MAGIC_LEGACY, nonce, key))
+            except nacl.exceptions.CryptoError:
+                continue
+        raise AuthenticationError("Autenticazione fallita: passphrase errata o busta alterata")
+
+    padded, legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
+    return DecryptResult(unpad_payload(padded), {"v": 1, "legacy": True}, "NEXA1", legacy_passphrase=legacy)
 
 
 def _nxs2_hash_matches(expected_hex: str, payload: bytes) -> bool:
@@ -787,8 +812,13 @@ def _unpack_nxs2(
     _enforce_signer_policy(signed, signer_pk, expected_signer, require_signature)
 
     profile = KDFProfile.MOBILE_TERMINAL if flags & 8 else KDFProfile.DESKTOP_VAULT
-    key = _argon2id(passphrase.encode("utf-8"), header[6:22], _LEGACY_NXS2_KDF[profile])
-    inner = unpad_payload(decrypt_xchacha20(ciphertext, key, header[22:46], aad=_NXS2_AAD))
+
+    def attempt(secret: bytes) -> bytes:
+        return decrypt_xchacha20(ciphertext, _argon2id(secret, header[6:22], _LEGACY_NXS2_KDF[profile]),
+                                 header[22:46], aad=_NXS2_AAD)
+
+    padded, legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
+    inner = unpad_payload(padded)
     if len(inner) < 2:
         raise EnvelopeError("Bundle NXS2 troppo corto")
     meta_len = struct.unpack(">H", inner[:2])[0]
@@ -800,7 +830,7 @@ def _unpack_nxs2(
     h = meta.get("h") if isinstance(meta, dict) else None
     if isinstance(h, str) and not _nxs2_hash_matches(h, payload):
         raise EnvelopeError("Integrita' NXS2: hash interno non corrispondente (BLAKE3/BLAKE2b)")
-    return DecryptResult(payload, meta, "NXS2", signed, signer_pk)
+    return DecryptResult(payload, meta, "NXS2", signed, signer_pk, legacy_passphrase=legacy)
 
 
 # --------------------------------------------------------------------------------------
@@ -819,6 +849,9 @@ def unpack_envelope(
     Se la busta ha il flag FIDO2 serve ``prf_provider`` (altrimenti ``EnvelopeError`` "richiede la YubiKey");
     senza chiavetta o con il fattore sbagliato la decifratura fallisce (``AuthenticationError`` generico se lo
     unwrap non riesce, ``Fido2NoDeviceError`` se nessuna chiavetta adatta e' presente).
+
+    Passphrase (KI-26): si prova la forma normalizzata NFKC; solo se l'autenticazione fallisce e la forma grezza e'
+    diversa si prova anche quella (al massimo una KDF in piu'; ``legacy_passphrase`` = True nel risultato).
     """
     if not passphrase:
         raise ValueError("Passphrase vuota non ammessa")

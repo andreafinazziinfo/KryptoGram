@@ -111,7 +111,7 @@ un crash dump. Si azzerano solo i `bytearray` posseduti da KryptoGram.
 **Non azzerabili (limite accettato):**
 
 - passphrase, PIN della YubiKey e quote digitate: `getpass` e `stdin` restituiscono `str`; `argon2-cffi` accetta solo
-  `bytes`, quindi serve anche la copia UTF-8;
+  `bytes`, quindi serve anche la copia UTF-8 (due, normalizzata e grezza, durante un'apertura);
 - chiave da Argon2id, DEK, chiavi di slot e chiave del contenuto: `argon2-cffi`, `hashlib`/`hmac` e `os.urandom` le
   restituiscono come `bytes`, e PyNaCl accetta solo `bytes`. In KRG4 i riferimenti sono rilasciati prima di elaborare i
   blocchi, ma **rilasciato non vuol dire azzerato**; una seconda copia `bytearray` non eliminerebbe l'originale;
@@ -135,6 +135,11 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
   sicurezza simmetrica a 256 bit scende a ~128, comunque ampia.
 - Nessuna forward secrecy: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
 - La sicurezza dipende dalla forza della passphrase: Argon2id rallenta il brute force ma non lo impedisce.
+- Passphrase con caratteri non ASCII (KI-26, KI-30): in cifratura e' sempre normalizzata NFKC. In apertura, se
+  l'autenticazione fallisce e la forma digitata e' diversa da quella normalizzata, si prova anche quella, **una volta
+  sola**: al massimo una Argon2id in piu', mai prima dei controlli di firma e policy. Un file vecchio cifrato con una forma
+  non normalizzata si apre solo digitando la stessa forma. NFKC unifica caratteri simili (`ﬁ` = `fi`): la perdita di
+  entropia e' trascurabile per una passphrase lunga.
 - L'alfabeto a glifi (anche con chiave) e' una sostituzione monoalfabetica: **non e' cifratura** e si rompe con
   l'analisi delle frequenze. Non affidarvi alcuna riservatezza. Anche l'armatura kg32 e il Sigillo sono solo presentazione.
 - La dimensione del file rivela solo l'ordine di grandezza (padding a bucket in NXS3, Padme in KRG4), non e' protezione

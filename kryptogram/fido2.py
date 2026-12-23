@@ -236,6 +236,35 @@ class PrfProvider(ABC):
         """
 
 
+class OncePrfProvider(PrfProvider):
+    """Avvolge un provider per UNA decifratura: ogni valutazione avviene al massimo una volta (KI-26).
+
+    L'output PRF non dipende dalla passphrase: se serve il secondo tentativo con la passphrase non normalizzata, PIN e
+    tocco non si chiedono di nuovo. Vive solo per la durata della chiamata.
+    """
+
+    def __init__(self, inner: PrfProvider) -> None:
+        self._inner = inner
+        self._seen: dict[tuple[str, tuple[bytes, ...]], tuple[bytes, bytes] | Fido2NoDeviceError] = {}
+
+    def enroll(self, rp_id: str, name: str) -> Credential:
+        return self._inner.enroll(rp_id, name)
+
+    def evaluate(
+        self, rp_id: str, cred_ids: Sequence[bytes], prf_inputs: Mapping[bytes, bytes]
+    ) -> tuple[bytes, bytes]:
+        key = (rp_id, tuple(cred_ids))
+        if key not in self._seen:
+            try:
+                self._seen[key] = self._inner.evaluate(rp_id, cred_ids, prf_inputs)
+            except Fido2NoDeviceError as exc:
+                self._seen[key] = exc
+        found = self._seen[key]
+        if isinstance(found, Fido2NoDeviceError):
+            raise found
+        return found
+
+
 @dataclass
 class Fido2EncryptParams:
     """Parametri di cifratura FIDO2 per ``pack_nxs3_envelope``.

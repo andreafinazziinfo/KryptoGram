@@ -4,6 +4,23 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Passphrase con accenti: normalizzazione Unicode NFKC (KI-26)
+- La stessa passphrase accentata poteva dare chiavi diverse su sistemi diversi (`é` precomposto oppure `e` + accento). Ora i
+  byte sono sempre `UTF-8(NFKC(passphrase))` in cifratura e creazione (NXS3, KRG4, identita' `.krgid`, `migrate`, Web
+  Terminal), con un solo modulo per lato: `kryptogram/passphrase.py` e `web/passphrase.js`.
+- **I file esistenti si aprono ancora**: se la forma normalizzata non si autentica e quella digitata e' diversa, si prova
+  anche quella, una volta sola (NXS3, KRG4, NXS2, NEXA1). La CLI, `view`/`open` e la pagina web avvisano che conviene
+  ricifrare. Una Argon2id in piu' solo in quel caso o con una passphrase errata non normalizzata; con la YubiKey PIN e tocco
+  restano uno solo.
+- Nessun cambio di formato; passphrase solo ASCII identiche byte per byte; vettori esistenti invariati. Firma e policy
+  restano prima di ogni KDF.
+- Compatibilita': le versioni precedenti non aprono un file nuovo se NFKC modifica la passphrase digitata. L'API
+  `derive_key_argon2id` / `derive_dual_part_credential` normalizza anch'essa: `normalize=False` restituisce la chiave di prima.
+  `recovery split --passphrase` conserva invece la forma esatta, per non perdere l'accesso ai file vecchi.
+- Una passphrase non codificabile in UTF-8 da' un errore che non ne riporta piu' i caratteri.
+- Nuovi vettori `tests/vectors/passphrase_unicode_vectors.json` (`--check` in CI, verificati anche dai test web). Limiti
+  noti: KI-30 e KI-31 in `docs/review/KNOWN_ISSUES.md`.
+
 ### Dipendenze: `cryptography` minimo 48
 - Il minimo dichiarato passa da 47 a 48 (`pyproject.toml`, `requirements-dev.txt`, messaggi d'errore, documenti). Con 47.0.0 il backend
   non offre ML-KEM-1024 e ML-DSA-87 (`PQBackendUnavailableError`, 78 test falliti in un ambiente pulito); con 48.0.0 i test KEM, destinatari e

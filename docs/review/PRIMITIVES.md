@@ -103,7 +103,7 @@ destinatario `ss` alimenta poi HKDF-SHA-512 (`_recipient_key`) con `info = "KRYP
 ### 3.2 Derivazione delle chiavi KRG4 (`v4.py`)
 
 ```
-pw_key      = Argon2id(passphrase, salt32, m, t, p)                       # solo se kdf_id = 1
+pw_key      = Argon2id(UTF-8(NFKC(passphrase)), salt32, m, t, p)          # solo se kdf_id = 1; ripiego grezzo: KI-26
 content_key = HKDF-SHA512(ikm, salt, "KRYPTOGRAM-KRG4-CONTENT\x00" ‖ SHA-512(PREFIX0), 32)
 chunk_ad    = SHA-512(PREFIX)                                            # AD di ogni blocco secretstream
 ikm         = pw_key                          (solo passphrase)
