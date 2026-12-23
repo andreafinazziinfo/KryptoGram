@@ -37,6 +37,11 @@ con un helper solo-test (`test/helpers/signing.js`) o con i vettori Python.
 - Il browser non cifra in KRG4 e non firma mai (`test/no-signing.test.js`).
 - Differenze note rispetto alla CLI: interi di `size` oltre 2^53 sono rifiutati. `meta.ts` oltre 2^53-1 e' rifiutato
   anche dalla CLI Python (KI-16, corretto): `|ts| <= 2^53-1` in KRG4 e NXS3, sia in cifratura sia in lettura.
+  Resta una differenza minore: `nxs3.js` rifiuta anche un `ts` **negativo** (richiede un intero sicuro `>= 0`), mentre
+  Python accetta `|ts| <= 2^53-1` con segno; `krg4.js` accetta un intero sicuro con segno. Nessuna busta reale ha un `ts`
+  negativo (`ts` e' il tempo Unix di cifratura).
+- La passphrase e' codificata in UTF-8 cosi' com'e' digitata (`TextEncoder`), **senza normalizzazione Unicode**, come nella
+  CLI (KI-26, decisione aperta): lettere accentate digitate con tastiere o sistemi diversi possono dare chiavi diverse.
 - La CSP e' solo nel `<meta>` di `index.html`: se la pagina e' servita da un'origine web imposta anche gli header HTTP
   (`Content-Security-Policy` con `frame-ancestors`, `X-Frame-Options`, `Cross-Origin-*`): vedi `docs/MANUALE.md` sez. 8.
 

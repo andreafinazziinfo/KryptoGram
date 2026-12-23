@@ -148,6 +148,10 @@ sono elencati in `SECURITY.md`; restano copie evitabili in modo semplice (es. `c
 `passphrase.encode("utf-8")` prima di Argon2id; `web/*.js` → passphrase da UTF-8 (`TextEncoder`). Nessuna normalizzazione
 Unicode (NFC/NFKC): la stessa passphrase digitata su sistemi diversi (macOS NFD, Windows NFC, tastiere virtuali) può dare
 chiavi diverse. È un rischio di perdita di dati, e va corretto con una normalizzazione (che però cambierebbe il formato)?
+**Decisione in sospeso del proprietario** (KI-26; opzioni in `REVIEW.md`, «Decisioni in sospeso»): NFC solo nelle nuove
+cifrature con indicatore di versione, oppure nessun cambio di formato e, in decifratura, tentativi con la passphrase così
+com'è, NFC e NFD? NFC o NFKC? Quale ripiego per le buste esistenti? Ci sono rischi nuovi (ad esempio passphrase diverse
+che dopo NFKC coincidono)?
 
 **Q22. Server MCP: allowlist, symlink, TOCTOU.** `mcp_server.py` → `BlindPolicy._resolve`, `_open_source`, `_output_path`,
 `_resolve_loose`, `_inside`, `encrypt_file`, `verify_file`, `_entries`. I percorsi sono risolti con `realpath` e il file
@@ -161,8 +165,10 @@ mancano `O_NOFOLLOW` e `O_NONBLOCK`: i controlli bastano?
 `load_config`, `_load_public`, `_is_forbidden_name`, `_SECRET_PREFIXES`. Nessuno strumento restituisce contenuti, ma i
 risultati contengono `note`, messaggi di errore (`str(exc)`) e metadati letti dall'intestazione: ci sono canali per far
 uscire dati (nomi file, testo di errori, lunghezze) o per far leggere a `scan` file che dovrebbero restare privati
-(quote, `.krgid` rinominati: il filtro è per suffisso/nome/prefisso `ms1`, quindi aggirabile con un altro nome)? Un
-agente può indurre nel server un comportamento che cifra verso una chiave diversa?
+(quote, `.krgid` rinominati: il filtro, ora normalizzato e per parole (AUD-12), resta basato su nome e prefisso `ms1`,
+quindi aggirabile con un altro nome)? I metadati verso l'AI (dimensioni a potenza di 2, niente percentuale di glifi:
+AUD-13) bastano a non rivelare il contenuto? Un agente può indurre nel server un comportamento che cifra verso una chiave
+diversa (con `recipient_rid` il server non parte se la chiave caricata non coincide: AUD-14)?
 
 **Q24. CSP, vendoring e integrità della Web Terminal.** `index.html` (meta CSP; nessun attributo `integrity` sui
 `<script>` locali), `web/vendor/README.md` (hash), `web/test/vendor.test.js`, `web/scripts/build-vendor.mjs`,
@@ -200,3 +206,12 @@ pubblico? (KI-6, KI-7)
 **Q30. Quello che non abbiamo pensato.** Cosa farebbe un attaccante intelligente che non figura in `THREAT_MODEL.md`? Ci
 sono scelte di progetto (un formato nuovo invece di uno standard come age/HPKE per i destinatari, combinatore proprio,
 firma composita non IETF) che sconsigliereste, e con quale alternativa?
+
+**Q31. Key commitment nelle buste multi-destinatario (AUD-10).** `v4.py` → `encrypt_stream`, `_recipient_key`,
+`_try_identities`, `_open_recipients_envelope`. Gli slot avvolgono la DEK con XChaCha20-Poly1305 e il flusso è un
+`secretstream`: nessuno dei due è «committing». Un mittente malevolo può costruire una busta con slot che avvolgono DEK
+diverse (o un blocco che si autentica con due chiavi) in modo che identità e recupero la aprano con contenuti diversi?
+Nel nostro modello (utente singolo, l'AI cifra verso le chiavi dell'utente, nessun oracolo di decifratura) l'impatto ci
+sembra basso. **Decisione in sospeso del proprietario** (opzioni in `REVIEW.md`, «Decisioni in sospeso»): lasciare così e
+documentare, oppure aggiungere un impegno sulla DEK (ad esempio `HKDF(DEK, "commit")` in un TLV autenticato o nel primo
+blocco) con cambio di formato. Quale costruzione consigliate, e conviene farlo prima di congelare KRG4?

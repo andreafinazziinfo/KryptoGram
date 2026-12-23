@@ -48,7 +48,9 @@ KRG4 resta in anteprima finche' non e' stato sottoposto a una revisione crittogr
 pacchetto per il revisore e' pronto: [`docs/review/REVIEW.md`](./docs/review/REVIEW.md) (punto d'ingresso, perimetro, come
 ottenere e verificare il codice e far girare i test), con `PRIMITIVES.md`, `THREAT_MODEL.md`, `QUESTIONS.md` e
 `KNOWN_ISSUES.md` nella stessa cartella. L'archivio riproducibile si crea con `python scripts/make_review_bundle.py`.
-La revisione non e' ancora stata fatta: nessun giudizio di sicurezza e' implicito in quei documenti.
+La revisione non e' ancora stata fatta: nessun giudizio di sicurezza e' implicito in quei documenti. Un audit interno
+indipendente, fatto da un agente AI a dicembre 2026 (`docs/review/AUDIT_2026-12.md`), ha prodotto correzioni gia' unite
+ma **non sostituisce** la revisione umana esterna.
 
 ## Modello di minaccia
 
@@ -70,7 +72,10 @@ Cosa si assume e cosa si vuole impedire:
   strumento che decifri o restituisca contenuti (`docs/mcp.md`). Le passphrase non vanno mai scritte nella chat con
   l'AI. Chi controlla l'AI puo' pero' riempire il disco, creare nuove buste, ma non sostituire un `.krg` esistente
   (l'MCP non ha alcun parametro `overwrite`: AUD-1/KI-11 corretto): permessi e backup sono la difesa. Chi ha root sul server vede i file in chiaro durante la
-  cifratura.
+  cifratura. All'AI non si danno lunghezze esatte (dimensioni arrotondate alla potenza di 2, nessuna percentuale di
+  glifi), i nomi dei file sono filtrati con un confronto normalizzato (anche contro `:` e nomi riservati di Windows) e
+  nella configurazione si puo' fissare l'impronta del destinatario (`recipient_rid`, `identity list --full`): senza di
+  essa, chi puo' sostituire il `.krgpub` sul server reindirizza la cifratura (AUD-12, AUD-13, AUD-14; `docs/mcp.md`).
 - **Perdita dell'identita'**: il segreto di recupero codex32 (quote Shamir K di N) e' un destinatario derivato in modo
   deterministico; con meno di K quote non si ricava nulla. Le quote vanno conservate su carta, in luoghi diversi, e
   controllate ogni 3 mesi (`kryptogram recovery check`). La derivazione del destinatario di recupero non ha KDF lenta:
@@ -126,7 +131,7 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
 ## Limiti noti
 
 - Azzeramento della memoria **best effort** (KI-5): Python non puo' azzerare la memoria in modo affidabile. Dettaglio in
-  «Segreti in memoria» qui sotto. `MemoryLock` e' best effort.
+  «Segreti in memoria» qui sopra. `MemoryLock` e' best effort.
 - La **Web Terminal non e' stata provata in browser reali** (solo test automatici con jsdom e interoperabilita' con i
   vettori Python): le prove su Chrome/Edge/Firefox, su telefono e con YubiKey reale sono in `LOCAL_TODO.md`. Apre e
   verifica KRG4 ma non cifra in KRG4, non firma mai e non apre le buste per destinatari.
@@ -146,6 +151,14 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
   La CSP e' solo in un `<meta>` (`frame-ancestors`, `X-Frame-Options` e i `Cross-Origin-*` non si possono impostare
   cosi'): se la pagina e' servita da un'origine web, imposta gli header HTTP come in `docs/MANUALE.md` (sez. 8, «Header
   HTTP»; esempi nginx/Caddy). **GitHub Pages non permette header personalizzati** (AUD-15).
+- **Passphrase senza normalizzazione Unicode (KI-26, decisione aperta)**: la passphrase e' codificata in UTF-8 cosi' come
+  e' digitata, senza NFC/NFKC, prima di Argon2id (CLI e Web Terminal). Una passphrase con lettere accentate o simboli
+  puo' dare chiavi diverse su sistemi o tastiere che compongono i caratteri in modo diverso. Con passphrase solo ASCII
+  (o generate con `passgen`) non c'e' differenza. Normalizzare cambierebbe la derivazione delle chiavi e richiede una
+  migrazione con ripiego: non ancora deciso.
+- **Nessun key commitment nelle buste KRG4 multi-destinatario (AUD-10, decisione aperta)**: un mittente malevolo
+  potrebbe in teoria creare una busta che si decifra in modo diverso con due chiavi (ad esempio identita' e recupero).
+  Non dimostrato; impatto basso per un uso personale; aggiungere un impegno sulla DEK richiede un cambio di formato.
 - Estensione VS Code: il testo in chiaro transita brevemente in un file temporaneo privato in `os.tmpdir()`.
 - Il plugin Obsidian non esegue crittografia.
 - `open` e `view` non danno garanzie sul disco: la sovrascrittura dei temporanei non e' garantita su SSD.

@@ -66,6 +66,11 @@ deve essere una chiave composita valida (lunghezza 2690, suite 0x02, punto P-384
 pw_key      = Argon2id(passphrase, salt, m, t, p)                     # 32 byte
 ```
 
+`passphrase` e' la stringa digitata codificata in UTF-8 **senza normalizzazione Unicode** (nessun NFC/NFKC): e' il
+comportamento attuale di Python e del Web Terminal. Se la normalizzazione verra' introdotta (KI-26, decisione aperta in
+`docs/review/KNOWN_ISSUES.md`), cambiera' la derivazione e richiedera' una migrazione con ripiego; questa specifica non
+cambia finche' non c'e' una decisione.
+
 Senza FIDO2: `ikm = pw_key`.
 
 Con FIDO2: `DEK` = 32 byte CSPRNG; per ogni slot
@@ -180,3 +185,6 @@ la firma ML-DSA non è deterministica, il vettore ne contiene una valida).
 - Revisione indipendente della costruzione `content_key` / `chunk_ad`.
 - Allineamento della firma composita con RFC 10073 (suite futura 0x03).
 - Supporto nella Web Terminal (solo decifratura e verifica).
+- Normalizzazione Unicode della passphrase (KI-26): oggi assente; decisione aperta.
+- Impegno sulla chiave (key commitment) per le buste con piu' destinatari (AUD-10, vedi `spec-krg4-recipients.md`):
+  oggi assente; richiederebbe un cambio di formato; decisione aperta.
