@@ -850,7 +850,8 @@ def test_scan_krg4_invalid_headers_have_no_verdict() -> None:
         "tlv sconosciuto": good[:5] + b"\x00" + good[6:54] + struct.pack(">I", 6)
         + struct.pack(">HI", 9, 0) + good[58:],
         "troncata": good[:30],
-        "dimensione incoerente": good[:82 + 10],
+        "dimensione incoerente": good[:58 + 38 + 24 + 10],
+        "troncata nelle estensioni": good[:58 + 20],
     }
     for label, data in cases.items():
         entry = kt.classify_head(data, len(data))

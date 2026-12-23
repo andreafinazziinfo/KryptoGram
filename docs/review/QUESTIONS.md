@@ -27,6 +27,12 @@ ragionamento in `docs/spec-krg4.md` («Da verificare prima della versione defini
 `ikm = pw_key` (senza slot) contro `ikm = DEK` (con slot FIDO2 o destinatari)? Il `salt` da 32 byte è usato sia per
 Argon2id sia come `salt` HKDF di tutte le derivazioni: è un problema?
 
+**Q3b. Impegno sulla chiave (AUD-10).** `v4.py` → `_key_commitment`, `_check_commitment`, `_require_commitment`; `krg4.js` →
+`keyCommitment`. `KEY_COMMIT = HKDF-SHA512(ikm, salt, "KRG4 key commitment v1\x00" ‖ header[0:58], 32)`. (a) 32 byte (collisioni
+a circa 2^128) bastano o serve un'uscita più lunga, coerente con ML-KEM-1024? (b) È corretto legare solo l'header fisso e
+affidare il resto a `content_key`? (c) Con `ikm = pw_key` l'impegno aiuta in qualche modo chi prova passphrase offline?
+(d) È accettabile che i `.krgid` senza impegno si aprano ancora, e che `--allow-uncommitted` esista?
+
 **Q4. Ambiguità di concatenazione nelle etichette HKDF.** `v4.py` → `_slot_key`: `info = KEY_INFO_SLOT ‖ rp_id ‖ cred_id`
 senza lunghezze (in `crypto.py` stessa cosa per NXS3). `rp_id` e `cred_id` sono di lunghezza variabile: due coppie
 diverse possono dare la stessa `info`? Il rischio ci sembra annullato dal fatto che `ikm` contiene `prf_out`, specifico

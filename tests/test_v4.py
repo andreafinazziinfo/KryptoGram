@@ -65,6 +65,9 @@ def rejects(env: bytes, exc: type[Exception] = EnvelopeError, match: str | None 
     return info.value
 
 
+COMMIT_TLV = 6 + kv4.KEY_COMMIT_LEN  # TLV KEY_COMMIT: sempre presente, sempre ultimo (AUD-10)
+
+
 def ext_len(env: bytes) -> int:
     return int(struct.unpack_from(">I", env, 54)[0])
 
@@ -207,7 +210,7 @@ def test_envelopes_are_unique_and_header_fields() -> None:
     a, b = pack(), pack()
     assert a != b and a[HEADER - 40 : HEADER - 8] != b[HEADER - 40 : HEADER - 8]  # salt casuale
     assert a[:4] == b"KRG4" and a[4] == 4 and a[5] == 0 and struct.unpack_from(">H", a, 6)[0] == 1 and a[8] == 1
-    assert struct.unpack_from(">I", a, 50)[0] == CHUNK and ext_len(a) == 0
+    assert struct.unpack_from(">I", a, 50)[0] == CHUNK and ext_len(a) == COMMIT_TLV
 
 
 def test_invalid_arguments() -> None:
@@ -445,7 +448,7 @@ def test_fido2_slot_block_strictness(no_kdf: None) -> None:
     prf = FakePrfProvider(b"seed")
     cred = prf.enroll("kryptogram.local", "a")
     env = pack(fido2=Fido2EncryptParams(prf, [cred]))
-    block = env[HEADER + 6 : HEADER + ext_len(env)]
+    block = env[HEADER + 6 : HEADER + ext_len(env) - COMMIT_TLV]
     assert block[0] == 1
     rejects(craft(flags=2, ext=tlv(1, block + b"\x00")), match="eccesso")
     rejects(craft(flags=2, ext=tlv(1, block[:-1])))
@@ -700,7 +703,7 @@ def test_fido2_and_signature_together(keypair: tuple[pq.CompositeSecretKey, pq.C
 def test_signed_roundtrip_and_strength(keypair: tuple[pq.CompositeSecretKey, pq.CompositePublicKey]) -> None:
     sk, pk = keypair
     env = pack(b"firmato" * 2000, signing_key=sk, name="a.bin")
-    assert env[5] == 1 and ext_len(env) == 6 + pq.PUBLIC_KEY_LEN
+    assert env[5] == 1 and ext_len(env) == 6 + pq.PUBLIC_KEY_LEN + COMMIT_TLV
     out = io.BytesIO()
     res = decrypt_stream(io.BytesIO(env), out, PW, expected_signer=pk, require_signature=True)
     assert out.getvalue() == b"firmato" * 2000
@@ -775,12 +778,12 @@ def test_stripped_signature_fails(keypair: tuple[pq.CompositeSecretKey, pq.Compo
     rejects(bytes(flagged))
     # 3) flag tolto + firma tolta (TLV rimasto)
     rejects(bytes(flagged[: -pq.SIGNATURE_LEN]))
-    # 4) attacco completo: flag azzerato, TLV del firmatario e firma rimossi, ext_len corretto
+    # 4) attacco completo: flag azzerato, TLV del firmatario e firma rimossi (resta KEY_COMMIT), ext_len corretto
     ext_end = HEADER + ext_len(env)
-    stripped = bytearray(env[:HEADER]) + env[ext_end : -pq.SIGNATURE_LEN]
+    stripped = bytearray(env[:HEADER]) + env[ext_end - COMMIT_TLV : -pq.SIGNATURE_LEN]
     stripped[5] = 0
-    struct.pack_into(">I", stripped, 54, 0)
-    assert isinstance(rejects(bytes(stripped)), AuthenticationError)  # la chiave del contenuto dipende da PREFIX0
+    struct.pack_into(">I", stripped, 54, COMMIT_TLV)
+    assert isinstance(rejects(bytes(stripped)), AuthenticationError)  # impegno e chiave dipendono da header e PREFIX0
     # 5) sostituire una firma con quella di un altro file
     other = pack(b"altro" * 50, signing_key=sk)
     assert isinstance(rejects(env[: -pq.SIGNATURE_LEN] + other[-pq.SIGNATURE_LEN :]), SignatureError)

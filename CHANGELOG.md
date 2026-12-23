@@ -4,6 +4,20 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### KRG4: impegno sulla chiave obbligatorio (AUD-10, cambio di formato dell'anteprima)
+- Ogni busta KRG4 porta il nuovo TLV `KEY_COMMIT` (0x0005): `HKDF-SHA512(DEK, salt, "KRG4 key commitment v1\0" || header, 32)`,
+  o sulla chiave della passphrase se non ci sono slot. Chi apre lo verifica a tempo costante dopo aver ottenuto la chiave e
+  prima di decifrare qualsiasi blocco. Un cifrante malevolo (anche l'AI) non puo' piu' costruire una busta con contenuti
+  diversi per identita' diverse. Stesso controllo in Python e nel Web Terminal.
+- Errore uniforme: slot che non si apre, DEK diversa, impegno alterato e blocco alterato danno lo stesso messaggio (prima, in
+  una busta con destinatari, il blocco alterato ne dava uno diverso).
+- **Compatibilita'**: le buste KRG4 create prima sono rifiutate («busta KRG4 senza impegno sulla chiave: ricifra»). Si
+  recuperano con il nuovo `decrypt --allow-uncommitted`, poi si ricifrano; `scan` le segnala come «migrare». Le identita'
+  `.krgid` esistenti si aprono ancora. Le versioni precedenti di KryptoGram non aprono le buste nuove. NXS3, NXS2 e NEXA1
+  invariati.
+- Vettori KRG4 rigenerati, con buste malevole (DEK diverse tra slot); buste vecchie congelate in
+  `tests/vectors/krg4_uncommitted_vectors.json`. Test in `tests/test_key_commitment.py` e `web/test/krg4.test.js`.
+
 ### Dipendenze: `cryptography` minimo 48
 - Il minimo dichiarato passa da 47 a 48 (`pyproject.toml`, `requirements-dev.txt`, messaggi d'errore, documenti). Con 47.0.0 il backend
   non offre ML-KEM-1024 e ML-DSA-87 (`PQBackendUnavailableError`, 78 test falliti in un ambiente pulito); con 48.0.0 i test KEM, destinatari e

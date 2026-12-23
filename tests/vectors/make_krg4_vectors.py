@@ -7,7 +7,8 @@ rifiutare (con la classe di errore attesa). KDF ``m=8192,t=1,p=1`` (solo test), 
 firma sono fisse (derivate da costanti pubbliche) cosi' il firmatario e' stabile tra rigenerazioni; la firma ML-DSA non
 e' deterministica, ma ogni vettore ne contiene una valida. La chiavetta FIDO2 e' un ``FakePrfProvider`` a seed fisso
 (INSICURO, solo test): per ogni slot il file riporta ``prf_input`` e l'output PRF finto, cosi' una seconda
-implementazione puo' verificare lo scarto HKDF senza chiavetta.
+implementazione puo' verificare lo scarto HKDF senza chiavetta. ``commitment`` e' il vettore puro dell'impegno sulla
+chiave (AUD-10); le buste dell'anteprima precedente sono congelate in ``krg4_uncommitted_vectors.json``.
 
 Uso: ``python tests/vectors/make_krg4_vectors.py`` scrive il file; ``--check`` decifra tutti i vettori e confronta
 ``data`` e ``meta`` (non riscrive nulla).
@@ -27,12 +28,17 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import krg4_forge as forge  # noqa: E402
+
 from kryptogram import pq  # noqa: E402
 from kryptogram import v4 as kv4  # noqa: E402
 from kryptogram.crypto import AuthenticationError, EnvelopeError, KDFParams, SignatureError  # noqa: E402
 from kryptogram.fido2 import FakePrfProvider, Fido2EncryptParams  # noqa: E402
 
 VECTORS_PATH = Path(__file__).resolve().parent / "krg4_vectors.json"
+UNCOMMITTED_PATH = VECTORS_PATH.with_name("krg4_uncommitted_vectors.json")  # congelato: mai riscritto
 FIXED_TS = 1700000000
 KDF = {"m": 8192, "t": 1, "p": 1}
 CHUNK = 4096
@@ -157,6 +163,33 @@ def _mutations(base: dict[str, Any], signed: dict[str, Any]) -> list[dict[str, A
     return [{"name": n, "passphrase": p, "envelope_b64url": _b64u(e), "error": err} for n, e, err, p in cases]
 
 
+def _commitment_example() -> dict[str, str]:
+    """Vettore puro dell'impegno (docs/spec-krg4.md): ingressi fissi, riproducibile byte per byte."""
+    key, salt = bytes(range(32)), bytes(range(32, 64))
+    header = struct.pack(">4sBBHBBII32sII", b"KRG4", 4, 0, 1, 1, 1, 8192, 1, salt, CHUNK, 38)
+    return {"key_hex": key.hex(), "header_hex": header.hex(), "commit_hex": forge.commitment(key, header).hex()}
+
+
+def _commitment_rejects() -> list[dict[str, Any]]:
+    """Buste coerenti in tutto tranne l'impegno (AUD-10), da un costruttore indipendente: solo il controllo del
+    ``KEY_COMMIT`` le ferma, perche' il contenuto si decifrerebbe con la DEK dello slot aperto."""
+    provider = FakePrfProvider(FAKE_SEED)
+    creds = [provider.enroll("kryptogram.local", n) for n in ("principale", "riserva")]
+    dek1, dek2 = (hashlib.sha256(b"KRYPTOGRAM-KRG4-VECTORS-DEK" + bytes([i])).digest() for i in (1, 2))
+    slots = [forge.Slot(dek1, cred=creds[0]), forge.Slot(dek2, cred=creds[1])]
+    pw = "due-dek"
+    split = forge.forge(slots, content_dek=dek2, commit_to=dek1, passphrase=pw, provider=provider)
+    wrong = forge.forge([forge.Slot(dek1, cred=creds[0])], content_dek=dek1, raw_commit=bytes(32), passphrase=pw,
+                        provider=provider)
+    missing = forge.forge([forge.Slot(dek1, cred=creds[0])], content_dek=dek1, passphrase=pw, provider=provider)
+    names = {c.cred_id: c.name for c in creds}
+    return [{"name": n, "passphrase": pw, "fido2": _fido2_info(env, provider, [present], names),
+             "envelope_b64url": _b64u(env), "error": err}
+            for n, env, present, err in (("commitment-other-dek-in-slot", split, "riserva", "AuthenticationError"),
+                                         ("commitment-altered", wrong, "principale", "AuthenticationError"),
+                                         ("commitment-missing", missing, "principale", "EnvelopeError"))]
+
+
 def build_vectors() -> dict[str, Any]:
     cases = [build_one(c) for c in _cases()]
     base = build_one({"name": "reject-base", "passphrase": "rifiuto", "payload": bytes(range(256)) * 20})  # 2 blocchi
@@ -166,8 +199,9 @@ def build_vectors() -> dict[str, Any]:
         "format": "KRG4",
         "spec": "docs/spec-krg4.md",
         "note": "Vettori di sola decifratura (ss_header casuale); KDF e FIDO2 finti: SOLO TEST.",
+        "commitment": _commitment_example(),
         "cases": cases,
-        "reject": _mutations(base, signed),
+        "reject": _mutations(base, signed) + _commitment_rejects(),
     }
 
 
@@ -184,6 +218,12 @@ def check(path: Path) -> list[str]:
     """Decifra tutti i vettori e confronta dati, metadati, firma e FIDO2; verifica i rifiuti. Elenco degli errori."""
     failures: list[str] = []
     doc = json.loads(path.read_text(encoding="utf-8"))
+    ex = doc["commitment"]
+    header = bytes.fromhex(ex["header_hex"])
+    if kv4._key_commitment(bytes.fromhex(ex["key_hex"]), header[18:50], header).hex() != ex["commit_hex"]:
+        failures.append("commitment: valore diverso dal vettore")
+    if ex != _commitment_example():
+        failures.append("commitment: il costruttore indipendente da' un valore diverso")
     for case in doc["cases"]:
         name = case["name"]
         try:
@@ -209,13 +249,36 @@ def check(path: Path) -> list[str]:
     for bad in doc["reject"]:
         name = f"reject/{bad['name']}"
         try:
-            kv4.unpack_krg4(_unb64u(bad["envelope_b64url"]), bad["passphrase"])
+            kv4.unpack_krg4(_unb64u(bad["envelope_b64url"]), bad["passphrase"], prf_provider=_provider_for(bad))
         except ERRORS[bad["error"]]:
             continue
         except Exception as exc:  # noqa: BLE001
             failures.append(f"{name}: errore diverso dall'atteso {bad['error']}: {type(exc).__name__}: {exc}")
         else:
             failures.append(f"{name}: busta accettata ma doveva essere rifiutata")
+    return failures
+
+
+def check_uncommitted(path: Path) -> list[str]:
+    """Buste congelate dell'anteprima precedente (senza ``KEY_COMMIT``): rifiutate; leggibili solo su richiesta."""
+    import make_krg4_recipients_vectors as rv
+
+    failures: list[str] = []
+    keys = rv._keys()
+    for case in json.loads(path.read_text(encoding="utf-8"))["cases"]:
+        env, ids = _unb64u(case["envelope_b64url"]), [keys[n] for n in case["identities"]]
+        fido = case["fido2"]
+        kw: dict[str, Any] = {"identities": ids, "prf_provider": _provider_for(case) if fido else None}
+        try:
+            kv4.unpack_krg4(env, case["passphrase"], **kw)
+        except EnvelopeError as exc:
+            if str(exc) != kv4.UNCOMMITTED_MESSAGE:
+                failures.append(f"{case['name']}: messaggio inatteso: {exc}")
+        else:
+            failures.append(f"{case['name']}: busta senza impegno accettata")
+        res = kv4.unpack_krg4(env, case["passphrase"], allow_uncommitted=True, **kw)
+        if res.payload != _unb64u(case["data_b64url"]) or res.metadata != case["meta"]:
+            failures.append(f"{case['name']}: dati o metadati diversi")
     return failures
 
 
@@ -232,7 +295,7 @@ def main() -> int:
         if not VECTORS_PATH.exists():
             print(f"{VECTORS_PATH.name} non esiste: generarlo senza --check", file=sys.stderr)
             return 1
-        failures = check(VECTORS_PATH)
+        failures = check(VECTORS_PATH) + check_uncommitted(UNCOMMITTED_PATH)
         for line in failures:
             print(f"FALLITO {line}", file=sys.stderr)
         if not failures:

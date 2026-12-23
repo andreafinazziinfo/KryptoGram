@@ -247,7 +247,10 @@ def load_identity(
         raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
     out = io.BytesIO()
     try:
-        result = kv4.decrypt_stream(krgid, out, passphrase, prf_provider=prf_provider)
+        # I .krgid creati prima di AUD-10 non hanno KEY_COMMIT: rifiutarli renderebbe illeggibile ogni file cifrato
+        # verso l'identita'. Il file e' locale e la chiave e' confrontata con il .krgpub, se presente. Un impegno
+        # presente e' comunque verificato.
+        result = kv4.decrypt_stream(krgid, out, passphrase, prf_provider=prf_provider, allow_uncommitted=True)
         if result.meta.get("name") != name:
             raise IdentityError(f"il file {krgid.name} contiene l'identita' '{result.meta.get('name')}', non "
                                 f"'{name}' (file rinominato o scambiato)")

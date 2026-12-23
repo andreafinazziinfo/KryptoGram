@@ -189,6 +189,9 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
         flags, params, _salt, chunk_size, ext_len = kryptogram_v4._parse_fixed_header(data)
     except ValueError as exc:
         return bad(str(exc))
+    if container == "raw" and size < kryptogram_v4.FIXED_HEADER_LEN + ext_len + kryptogram_v4.SS_HEADER_LEN:
+        # troncata dentro le estensioni: piu' sotto sarebbe scambiata per il limite di lettura di scan
+        return bad("Busta KRG4 troncata")
     signed, fido2 = bool(flags & kryptogram_v4.FLAG_SIGNED), bool(flags & kryptogram_v4.FLAG_FIDO2)
     no_kdf = data[8] == kryptogram_v4.KDF_ID_NONE  # kdf_id 0: solo destinatari, nessuna passphrase (AI cieca)
     notes = ["nessuna KDF (solo destinatari)" if no_kdf else
@@ -226,9 +229,13 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
         notes.append("PSK")
     if not no_kdf and params.m_cost_kib < KDF_PARAMS[KDFProfile.MOBILE_TERMINAL].m_cost_kib:
         notes.append("ATTENZIONE: KDF sotto il profilo mobile (64 MiB)")
+    risk = RISK_OK
+    if info is not None and info.key_commit is None:  # AUD-10: la decifratura la rifiuta senza --allow-uncommitted
+        risk = RISK_MIGRATE
+        notes.append("senza impegno sulla chiave: ricifra (decrypt --allow-uncommitted, poi encrypt --v4)")
     kdf_info: dict[str, int] | str = "none" if no_kdf else {
         "m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism}
-    entry = ScanEntry("", size, KIND_KRG4, container, RISK_OK, "; ".join(notes), signed, fido2, kdf_info, chunk_size)
+    entry = ScanEntry("", size, KIND_KRG4, container, risk, "; ".join(notes), signed, fido2, kdf_info, chunk_size)
     if phase_c:
         entry.recipients_count = int(phase_c.get("recipients_count", 0))
         entry.has_pass_slot = bool(phase_c.get("has_pass_slot", False))

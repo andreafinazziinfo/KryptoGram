@@ -3,8 +3,8 @@
 Stato: **normativa, bozza 1** (5 dicembre 2026); **implementata, anteprima** (`kryptogram/kem.py`,
 `kryptogram/identity.py`, `kryptogram/v4.py`, CLI `identity` / `encrypt --to` / `decrypt --identity|--recovery`; vettori in
 `tests/vectors/krg4_recipients_vectors.json`, KEM confrontato con `@noble/post-quantum` in CI). Come il resto di KRG4
-resta in anteprima fino alla revisione indipendente. Estende `docs/spec-krg4.md`. Le buste KRG4 senza questa estensione
-restano identiche (i vettori esistenti non cambiano).
+resta in anteprima fino alla revisione indipendente. Estende `docs/spec-krg4.md`. Dal 23 dicembre 2026 ogni busta
+porta anche il TLV `KEY_COMMIT` (AUD-10, `spec-krg4.md`).
 
 Obiettivo: cifrare un file **senza conoscere alcun segreto**, usando solo una chiave pubblica. Serve a tre cose:
 l'agente AI che cifra senza poter decifrare ("AI cieca"), il segreto di recupero Shamir come destinatario di ogni
@@ -63,6 +63,7 @@ Flag di KRG4: bit 2 = **RECIPIENTS**, bit 3 = **PSK** (bit 4..7 restano 0).
 | --- | --- | --- |
 | 0x0003 | RECIPIENTS | `u8 n (1..16)`, poi per ognuno: `u8 kem_suite (0x01) || ct (1665) || wrap_nonce (24) || wrapped_dek (48)` |
 | 0x0004 | PASS_SLOT | `wrap_nonce (24) || wrapped_dek (48)` |
+| 0x0005 | KEY_COMMIT | impegno sulla DEK (32), obbligatorio: `spec-krg4.md` |
 
 Non c'è alcun identificativo del destinatario nella busta (anonimato): in decifratura si provano tutti gli slot. I TLV
 restano in ordine crescente di tipo; RECIPIENTS presente sse flag RECIPIENTS.
@@ -95,6 +96,22 @@ Con RECIPIENTS la busta usa sempre una **DEK** casuale (32 byte) avvolta per ogn
   con i limiti di `spec-krg4.md`.
 - Una busta con RECIPIENTS e senza PASS_SLOT si apre solo con un'identità o con il recupero.
 
+## Una sola DEK per tutti gli slot (AUD-10)
+
+Chi crea una busta (anche l'AI cifrante) sceglie il contenuto di ogni slot. L'impegno `KEY_COMMIT` obbliga tutti gli slot
+validi a portare la stessa DEK:
+
+```
+per ogni identità e ogni slot: ss = Decaps(ct_i); dek = unwrap(HKDF(ss || psk, ...), wrapped_dek_i)   # nessuna uscita anticipata
+dek = prima DEK aperta (poi PASS_SLOT, poi FIDO2); nessuna: ERRORE_AUTENTICAZIONE
+se HKDF-SHA512(dek, salt, "KRG4 key commitment v1\x00" || header[0:58], 32) != KEY_COMMIT: ERRORE_AUTENTICAZIONE
+```
+
+Esempio: slot dell'identità con DEK1, slot di recupero con DEK2, impegno su DEK1. L'identità apre la busta, il recupero
+fallisce con lo stesso errore di un'identità estranea, senza decifrare alcun blocco. Limite: l'impegno garantisce che non
+esistano **due contenuti diversi**, non che ogni slot funzioni. Un cifratore malevolo può sempre scrivere uno slot
+inservibile (DEK errata o byte casuali); lo si scopre solo provando ad aprire la busta con quell'identità.
+
 ## Ordine di verifica in decifratura
 
 Come `spec-krg4.md` (struttura e limiti prima di tutto, poi firma e policy). Poi, nell'ordine scelto dal chiamante:
@@ -108,4 +125,4 @@ anche dopo un successo è raccomandato).
 
 `tests/vectors/krg4_recipients_vectors.json`, di sola decifratura: identità con seed fissi, destinatario di recupero da
 un segreto codex32 fisso, combinazioni (solo destinatari, destinatari + passphrase, PSK, destinatario + FIDO2, firmata),
-e il caso kdf_id 0x00. Più un vettore KEM puro (seed, ek, ct, ss) verificato anche con `@noble/post-quantum`.
+e il caso kdf_id 0x00. `forged`: due buste con DEK diverse negli slot (AUD-10). Più un vettore KEM puro (seed, ek, ct, ss) verificato anche con `@noble/post-quantum`.

@@ -8,7 +8,8 @@
  * decrypt(envelope, passphrase, { expectedSigner, requireSignature, prf, onProgress, onMeta })
  *   -> { data, meta, signed, signerPk, fido2, credId, kdf, chunkSize, signatureStrength }
  * Ordine (spec): struttura e limiti (prima di ogni KDF) -> firma ibrida (prima della KDF) -> policy -> Argon2id
- * (+ PRF e unwrap della DEK) -> blocchi secretstream uno per uno. Nessun dato e' restituito prima di FINAL verificato.
+ * (+ PRF e unwrap della DEK) -> impegno sulla chiave (TLV KEY_COMMIT, AUD-10) -> blocchi secretstream uno per uno. Nessun dato e' restituito prima di FINAL verificato.
+ * Le buste senza impegno sulla chiave (anteprima precedente) sono rifiutate: si recuperano solo con la CLI.
  *
  * Dipendenze (iniettate o globali):
  *   - libsodium-wrappers-sumo (global `sodium`): secretstream, XChaCha20-Poly1305, SHA-512
@@ -46,6 +47,8 @@
   const TLV_FIDO2_SLOTS = 0x0001;
   const TLV_SIGNER = 0x0002;
   const TLV_RECIPIENTS = 0x0003;
+  const TLV_KEY_COMMIT = 0x0005;
+  const KEY_COMMIT_LEN = 32;
   const META_MAX = 65536;
   const KEY_LEN = 32;
   const MAX_INPUT = 512 * 1024 * 1024; // il browser legge tutto il file in memoria
@@ -63,6 +66,7 @@
   const MLDSA_CONTEXT = enc.encode('KRYPTOGRAM-KRG4-MLDSA87-P384-v1');
   const KEY_INFO_CONTENT = enc.encode('KRYPTOGRAM-KRG4-CONTENT\x00');
   const KEY_INFO_SLOT = enc.encode('KRYPTOGRAM-KRG4-FIDO2-SLOT\x00');
+  const KEY_INFO_COMMIT = enc.encode('KRG4 key commitment v1\x00');
 
   const P384_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973n;
   const P384_P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFFn;
@@ -79,6 +83,8 @@
   const AUTH_FAIL_MSG = 'Autenticazione fallita: passphrase errata o busta alterata';
   const AUTH_FAIL_FIDO2 = 'Autenticazione fallita: passphrase errata, chiavetta errata o busta manomessa';
   const RECIPIENTS_MSG = 'busta per destinatari a chiave pubblica: apribile solo con la CLI';
+  const UNCOMMITTED_MSG = "busta KRG4 senza impegno sulla chiave: ricifra (creata da un'anteprima precedente; per recuperarne " +
+    "il contenuto usa la CLI: 'kryptogram decrypt --allow-uncommitted')";
   const SIG_STRENGTH = Object.freeze({
     NONE: 'none', HYBRID_PQ: 'hybrid_pq',
   });
@@ -284,6 +290,8 @@
     try { return hkdfSha512(ikm, salt, concat(KEY_INFO_SLOT, rpIdBytes, credId), KEY_LEN); } finally { sodium.memzero(ikm); }
   };
   const contentKey = (ikm, salt, prefix0) => hkdfSha512(ikm, salt, concat(KEY_INFO_CONTENT, sha512(prefix0)), KEY_LEN);
+  /** Impegno sulla chiave (AUD-10): HKDF-SHA512(ikm, salt, "KRG4 key commitment v1\\0" || header[0:58], 32). */
+  const keyCommitment = (ikm, salt, header) => hkdfSha512(ikm, salt, concat(KEY_INFO_COMMIT, header), KEY_COMMIT_LEN);
 
   /* ------------------------------------------------------------------ chiave pubblica composita */
   /** Punto SEC1 non compresso valido sulla curva P-384 (y^2 = x^3 - 3x + b mod p). Solo dati pubblici. */
@@ -410,7 +418,7 @@
     return kdf;
   }
 
-  const TLV_NAMES = { [TLV_FIDO2_SLOTS]: 'FIDO2_SLOTS', [TLV_SIGNER]: 'SIGNER', [TLV_RECIPIENTS]: 'RECIPIENTS' };
+  const TLV_NAMES = { [TLV_FIDO2_SLOTS]: 'FIDO2_SLOTS', [TLV_SIGNER]: 'SIGNER', [TLV_RECIPIENTS]: 'RECIPIENTS', [TLV_KEY_COMMIT]: 'KEY_COMMIT' };
 
   /** TLV rigorosi: max 16 (contati prima di ogni altro controllo), ordine crescente, unici, tipi noti, coerenti con i flag. */
   function parseTlvs(ext, flags, extOffset) {
@@ -429,6 +437,7 @@
     }
     let slotsValue = null;
     let signerValue = null;
+    let keyCommit = null;
     let last = -1;
     for (const e of entries) {
       if (e.type === last) fail('E_FORMAT', 'TLV duplicato');
@@ -437,18 +446,21 @@
       if (e.type === TLV_FIDO2_SLOTS) slotsValue = e.value;
       else if (e.type === TLV_SIGNER) signerValue = e.value;
       else if (e.type === TLV_RECIPIENTS) fail('E_RECIPIENTS', RECIPIENTS_MSG);
+      else if (e.type === TLV_KEY_COMMIT) keyCommit = e.value;
       else fail('E_FORMAT', 'Estensione sconosciuta 0x' + e.type.toString(16).padStart(4, '0') + ': busta rifiutata');
     }
     if (((flags & FLAG_FIDO2) !== 0) !== (slotsValue !== null)) fail('E_FORMAT', 'Flag FIDO2 e TLV FIDO2_SLOTS incoerenti');
     if (((flags & FLAG_SIGNED) !== 0) !== (signerValue !== null)) fail('E_FORMAT', 'Flag SIGNED e TLV SIGNER incoerenti');
     const slots = slotsValue !== null ? parseFido2Slots(slotsValue) : [];
     const signerPk = signerValue !== null ? checkCompositePk(signerValue) : null;
-    return { entries, slots, signerPk };
+    if (keyCommit !== null && keyCommit.length !== KEY_COMMIT_LEN) fail('E_FORMAT', 'TLV KEY_COMMIT di lunghezza errata');
+    return { entries, slots, signerPk, keyCommit };
   }
 
   /**
    * Parsing rigoroso della busta intera; NON esegue KDF, PRF o verifica di firma.
-   * Restituisce anche il layout (offset) per l'ispettore.
+   * Restituisce anche il layout (offset) per l'ispettore. keyCommit e' null per le buste senza impegno sulla chiave
+   * (anteprima precedente): la struttura si puo' ispezionare, ma decrypt() le rifiuta.
    */
   function parse(envelope) {
     if (!(envelope instanceof Uint8Array)) fail('E_ARG', 'envelope deve essere Uint8Array');
@@ -469,7 +481,7 @@
     if (extLen > EXT_MAX) fail('E_FORMAT', 'Blocco estensioni troppo grande');
     if (FIXED_HEADER_LEN + extLen + SS_HEADER_LEN > envelope.length) fail('E_FORMAT', 'Busta KRG4 troppo corta');
     const ext = envelope.slice(FIXED_HEADER_LEN, FIXED_HEADER_LEN + extLen);
-    const { entries, slots, signerPk } = parseTlvs(ext, flags, FIXED_HEADER_LEN);
+    const { entries, slots, signerPk, keyCommit } = parseTlvs(ext, flags, FIXED_HEADER_LEN);
 
     const signed = (flags & FLAG_SIGNED) !== 0;
     const prefix0Len = FIXED_HEADER_LEN + extLen;
@@ -485,7 +497,7 @@
       flags, signed, fido2: (flags & FLAG_FIDO2) !== 0, kdf, chunkSize, extLen,
       salt: envelope.slice(18, 50), header: envelope.slice(0, FIXED_HEADER_LEN),
       tlvs: entries.map((e) => ({ type: e.type, name: e.name, offset: e.offset, valueOffset: e.valueOffset, length: e.length })),
-      slots, signerPk,
+      slots, signerPk, keyCommit,
       ssHeader: envelope.slice(prefix0Len, prefixLen),
       prefix0Len, prefixLen, tailLen, cipherLen, nChunks, plainLen: cipherLen - SS_ABYTES * nChunks,
       cipherStart: prefixLen, signatureStart: signed ? envelope.length - SIGNATURE_LEN : null,
@@ -721,6 +733,7 @@
 
     // (a) struttura, limiti e TLV: tutto prima di firma e KDF
     const e = parse(envelope);
+    if (e.keyCommit === null) fail('E_UNCOMMITTED', UNCOMMITTED_MSG);
     const prefix = envelope.subarray(0, e.prefixLen);
     const prefix0 = envelope.subarray(0, e.prefix0Len);
     const cipher = envelope.subarray(e.cipherStart, e.cipherStart + e.cipherLen);
@@ -756,6 +769,8 @@
         ikm = un.dek;
         credUsed = un.credId;
       }
+      // impegno sulla chiave: confronto a tempo costante PRIMA di qualsiasi blocco, stesso errore di una chiave errata
+      if (!ctEqual(keyCommitment(ikm, e.salt, e.header), e.keyCommit)) fail('E_AUTH', e.fido2 ? AUTH_FAIL_FIDO2 : AUTH_FAIL_MSG);
       key = contentKey(ikm, e.salt, prefix0);
     } finally {
       sodium.memzero(pwKey);
@@ -824,7 +839,7 @@
     limits: LIMITS, maxInput: MAX_INPUT,
     constants: Object.freeze({
       FIXED_HEADER_LEN, SS_HEADER_LEN, SS_ABYTES, SIGNER_PK_LEN, SIGNATURE_LEN, CHUNK_MIN, CHUNK_MAX, EXT_MAX, META_MAX,
-      FLAG_SIGNED, FLAG_FIDO2, FLAG_RECIPIENTS,
+      FLAG_SIGNED, FLAG_FIDO2, FLAG_RECIPIENTS, TLV_KEY_COMMIT, KEY_COMMIT_LEN,
     }),
     signatureStrength: SIG_STRENGTH,
     signatureStrengthMessages: SIG_STRENGTH_MESSAGES,

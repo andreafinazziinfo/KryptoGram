@@ -152,6 +152,8 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
 - Le buste KRG4 **PSK+FIDO2** create prima del divieto (AUD-4) si aprono ancora, solo con identita' E passphrase, ma
   per loro il requisito dell'identita' non e' crittografico: un decifratore diverso le apre con passphrase + YubiKey.
   La CLI avvisa; ricifrarle senza `--fido2`.
+- Le buste KRG4 senza impegno sulla chiave (create prima di AUD-10) sono rifiutate. `decrypt --allow-uncommitted` le apre
+  con un avviso, ma senza la garanzia che ogni destinatario veda lo stesso contenuto: ricifrarle.
 - `decrypt --restore-name` scrive il chiaro non ancora verificato in `<out-dir>/.krg4-<16 hex>.partial` (0600). Dopo
   un crash il parziale resta finche' una decifratura successiva nella stessa cartella non lo rimuove (se piu' vecchio di
   un'ora, solo file regolari dell'utente con 0600; su Windows solo nome, tipo ed eta'). Cancellarlo a mano se serve.

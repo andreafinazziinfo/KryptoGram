@@ -1652,6 +1652,8 @@
           detail = `${info.slots.length} slot: ${info.slots.map((sl) => KRG4.displayName(sl.rpId, 60)).join(', ')}`;
         } else if (t.name === 'SIGNER') {
           detail = `chiave pubblica composita (suite 0x02: ML-DSA-87 2592 B + P-384 97 B) • SHA3-256 ${groupHex(KRG4.fingerprint(info.signerPk))}`;
+        } else if (t.name === 'KEY_COMMIT') {
+          detail = `impegno sulla chiave ${groupHex(KRG4.toHex(info.keyCommit))}, controllato solo alla decifratura`;
         }
         R(`TLV 0x${t.type.toString(16).padStart(4, '0')} ${t.name}`, t.offset, 6 + t.length, `valore ${t.length} B${detail ? ' • ' + detail : ''} (autenticato e firmato)`);
       }
@@ -1662,6 +1664,10 @@
       inspPaddingSize.textContent = 'non visibile senza chiave';
       inspTagStatus.textContent = 'NON VERIFICATA (serve la decifratura)';
       inspTagStatus.className = 's-val text-amber';
+      if (info.keyCommit === null) {
+        setInspectNote("Busta KRG4 senza impegno sulla chiave (anteprima precedente): qui non si apre. Recuperala con la CLI (decrypt --allow-uncommitted) e ricifrala.", 'text-amber');
+        return;
+      }
       setInspectNote('Solo struttura: nessuna chiave, nessuna decifratura, nessuna verifica di firma.', '');
     }
 
