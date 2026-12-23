@@ -162,12 +162,14 @@ Dettagli in `docs/spec-kg32.md`.
 ## Formato KRG4 (anteprima) e firma post-quantum
 
 `kryptogram encrypt --v4` scrive il nuovo formato **KRG4** ([docs/spec-krg4.md](./docs/spec-krg4.md)). NXS3 resta il
-formato predefinito e tutti i formati restano leggibili.
+formato predefinito; NXS3, NXS2 e NEXA1 restano leggibili.
 
 - File di qualsiasi dimensione cifrati **a blocchi** in streaming (memoria costante), padding **Padmé** (al massimo
   ~12% in più), nome del file e metadati sempre cifrati, derivazioni **HKDF-SHA-512**.
 - Firma ibrida post-quantum **ML-DSA-87 + ECDSA P-384**, verificata prima di derivare la chiave. Richiede
   `pip install ".[pq]"` (`cryptography >= 48`).
+- **Impegno sulla chiave**: una busta con più destinatari non può contenere dati diversi secondo la chiave usata. Le buste
+  KRG4 create prima di questa modifica vanno ricifrate (`decrypt --allow-uncommitted`, poi `encrypt --v4`).
 - YubiKey come in NXS3; file decifrato rinominato solo dopo la verifica dell'ultimo blocco.
 
 ```bash

@@ -26,7 +26,7 @@ con un helper solo-test (`test/helpers/signing.js`) o con i vettori Python.
   file (`.krg`): il file e' letto per intero in memoria, **massimo 512 MiB** (oltre: messaggio chiaro, usare la CLI), ma
   decifrato blocco per blocco; i dati sono resi disponibili solo dopo il blocco `FINAL` verificato.
 - Ordine (spec): struttura e limiti -> firma ibrida -> policy (firmatario atteso, richiedi firma) -> Argon2id (+ PRF/YubiKey)
-  -> blocchi. La firma ibrida e' valida solo se verificano **entrambe** le componenti (nessun corto-circuito): ML-DSA-87 con
+  -> impegno sulla chiave -> blocchi. La firma ibrida e' valida solo se verificano **entrambe** le componenti (nessun corto-circuito): ML-DSA-87 con
   `noble-pq.min.js`, ECDSA P-384 / SHA-384 con **WebCrypto** (`crypto.subtle`, in contesto sicuro: https o `http://localhost`;
   senza WebCrypto una busta firmata e' rifiutata con messaggio chiaro, le non firmate funzionano).
 - "Firmatario atteso": chiave pubblica composita (2690 byte = 5380 caratteri esadecimali) incollata o da file `.pqpk`
@@ -34,6 +34,10 @@ con un helper solo-test (`test/helpers/signing.js`) o con i vettori Python.
   senza firmatario atteso: ambra "firma valida, firmatario non verificato". L'impronta mostrata e' SHA3-256 della chiave.
 - Il nome (`meta.name`) e' mostrato con i caratteri di controllo/bidi neutralizzati; il download usa solo l'ultimo componente
   e rifiuta nomi non sicuri (stesse regole di `decrypt --restore-name`), ripiegando su `decifrato.bin`.
+- Impegno sulla chiave (TLV `KEY_COMMIT`, AUD-10): ricalcolato e confrontato a tempo costante prima di decifrare il primo
+  blocco; se non coincide, stesso errore di una passphrase errata. Le buste senza impegno (anteprima precedente) sono
+  rifiutate prima della KDF (`E_UNCOMMITTED`): si recuperano solo con la CLI (`decrypt --allow-uncommitted`). L'ispettore
+  ne mostra comunque la struttura.
 - Il browser non cifra in KRG4 e non firma mai (`test/no-signing.test.js`).
 - Differenze note rispetto alla CLI: interi di `size` oltre 2^53 sono rifiutati. `meta.ts` oltre 2^53-1 e' rifiutato
   anche dalla CLI Python (KI-16, corretto): `|ts| <= 2^53-1` in KRG4 e NXS3, sia in cifratura sia in lettura.

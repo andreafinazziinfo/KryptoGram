@@ -467,7 +467,7 @@ def test_identity_files_and_secret_never_in_clear(tmp_path: Path) -> None:
         if path.is_file():
             blob = path.read_bytes()
             assert not any(n in blob for n in needles), path
-    env = kv4.inspect_header(krgid.read_bytes()[:HEADER])
+    env = kv4.inspect_header(krgid.read_bytes())
     assert env.recipients_count == 0 and not env.fido2  # busta KRG4 ordinaria a passphrase
 
 

@@ -37,7 +37,7 @@ le chiavi pubbliche dello stesso proprietario: PC, riserva, recupero, ed eventua
 | **A2. Chi modifica le buste** (cloud o disco compromessi, rete) | altera, tronca, riordina, duplica, sostituisce buste e loro parti | rilevamento (AEAD, `FINAL`, AD legate all'intestazione); nessun file in uscita su errore; nessun oracolo che distingua le cause oltre al minimo inevitabile |
 | **A3. Avversario con computer quantistico** («harvest now, decrypt later») | rompe ECDH P-384, ECDSA, Ed25519; Grover sui simmetrici | KRG4 con destinatari: riservatezza finché regge ML-KEM-1024 **o** P-384 (combinatore ibrido); firma ibrida valida solo se reggono entrambe le componenti; NXS3 firmato Ed25519 non è resistente (segnalato) |
 | **A4. «AI cieca» malevola o compromessa** (agente, script, server MCP) | usa gli strumenti MCP esposti; scrive nelle cartelle autorizzate; può cifrare, elencare, scandire e verificare; chi la controlla può riempire il disco ma non sovrascrivere un `.krg` esistente (nessun `overwrite` nell'MCP) | non ottiene mai chiaro, passphrase, `.krgid` o quote; non esce dalle cartelle autorizzate; non può cancellare gli originali né sovrascrivere buste |
-| **A5. Contenuto malevolo** (busta o file creati dall'avversario, metadati ostili) | sceglie intestazione, TLV, parametri KDF, `meta.name`, JSON, lunghezze | nessun crash, nessun consumo di risorse sproporzionato (limiti KDF, `chunk_size`, TLV, `META_MAX`), nessuna scrittura fuori dalla destinazione (nome file sanificato) |
+| **A5. Contenuto malevolo** (busta o file creati dall'avversario, metadati ostili) | sceglie intestazione, TLV, parametri KDF, `meta.name`, JSON, lunghezze | nessun crash, nessun consumo di risorse sproporzionato (limiti KDF, `chunk_size`, TLV, `META_MAX`), nessuna scrittura fuori dalla destinazione (nome file sanificato); una busta KRG4 non può avere due contenuti diversi secondo lo slot usato (`KEY_COMMIT`, AUD-10) |
 | **A6. Pagina web / catena di fornitura JS** | altera `web/vendor/` o la pagina servita; CDN | niente CDN, CSP restrittiva, copie vendorizzate con hash verificati da test; ma la sicurezza resta quella dell'origine servita |
 | **A7. Chi ruba o legge il `.krgid`** | ha il file di identità cifrato | serve la passphrase (Argon2id) e l'eventuale YubiKey |
 | **A8. Furto di una quota o due** | ha J < K quote | nessuna informazione sul segreto |
@@ -81,6 +81,8 @@ Si **assume** che:
 - **Autenticità del mittente senza firma**: una busta non firmata non dimostra chi l'ha creata. In particolare ogni
   destinatario (e chiunque conosca la chiave pubblica) può creare buste valide; chi conosce la DEK può riscrivere una
   busta (non c'è firma sul contenuto da parte del mittente senza `--sign-key`).
+- **Slot inservibili**: chi crea la busta (anche l'AI cieca) può scrivere uno slot che non si apre. `KEY_COMMIT` esclude
+  due contenuti diversi, non garantisce che il recupero funzioni: va provato ogni tanto con `decrypt --recovery`.
 - **Forza della passphrase**: Argon2id rallenta l'attacco ma non lo impedisce.
 - **YubiKey registrata dopo la cifratura**, o non collegata: non apre quella busta; se si perdono tutte le chiavette con
   slot (e non c'è altro modo di apertura) la busta è irrecuperabile.

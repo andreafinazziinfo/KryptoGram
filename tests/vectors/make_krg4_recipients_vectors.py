@@ -11,7 +11,8 @@ byte). Contenuto:
 - ``identities``: chiavi di destinatario con seed fissi (derivati da costanti pubbliche: SOLO TEST);
 - ``recovery``: segreto codex32 fisso, quote 2-di-3 deterministiche e chiave pubblica di recupero attesa;
 - ``cases``: buste con destinatari (solo destinatari/``kdf_id`` 0, destinatari + passphrase, PSK, destinatari + FIDO2,
-  firmata, piu' blocchi) con le aperture che devono riuscire (``opens``) e quelle che devono fallire (``fails``).
+  firmata, piu' blocchi) con le aperture che devono riuscire (``opens``) e quelle che devono fallire (``fails``);
+- ``forged``: buste malevole con DEK diverse negli slot, fermate dall'impegno sulla chiave (AUD-10).
 
 Uso: ``python tests/vectors/make_krg4_recipients_vectors.py`` scrive il file; ``--check`` decifra tutto e confronta.
 """
@@ -32,6 +33,10 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import krg4_forge as forge  # noqa: E402
 
 from kryptogram import kem, pq, recovery  # noqa: E402
 from kryptogram import v4 as kv4  # noqa: E402
@@ -191,6 +196,25 @@ def build_one(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def build_forged() -> list[dict[str, Any]]:
+    """AUD-10: slot ``alice`` con DEK1, slot ``@recovery`` con DEK2, impegno su DEK1. La seconda busta ha il contenuto
+    cifrato con DEK2: senza il controllo dell'impegno il recupero la aprirebbe."""
+    keys = _keys()
+    dek1, dek2 = (hashlib.sha256(b"KRYPTOGRAM-KRG4-RECIPIENTS-VECTORS-DEK" + bytes([i])).digest() for i in (1, 2))
+    slots = [forge.Slot(dek1, keys["alice"].public_key()), forge.Slot(dek2, keys["@recovery"].public_key())]
+    payload = b"contenuto forgiato"
+    first = forge.forge(slots, content_dek=dek1, commit_to=dek1, payload=payload)
+    second = forge.forge(slots, content_dek=dek2, commit_to=dek1, payload=payload)
+    fail = "AuthenticationError"
+    return [
+        {"name": "split-dek-content-dek1", "data_b64url": _b64u(payload), "opens": [["alice"]],
+         "fails": [{"identities": ["@recovery"], "error": fail}], "envelope_b64url": _b64u(first)},
+        {"name": "split-dek-content-dek2", "data_b64url": _b64u(payload), "opens": [],
+         "fails": [{"identities": ["@recovery"], "error": fail}, {"identities": ["alice"], "error": fail}],
+         "envelope_b64url": _b64u(second)},
+    ]
+
+
 def build_vectors(existing_kem: dict[str, str] | None) -> dict[str, Any]:
     kem_vec = noble_kem_vector() or existing_kem
     if kem_vec is None:
@@ -207,6 +231,7 @@ def build_vectors(existing_kem: dict[str, str] | None) -> dict[str, Any]:
         "recovery": {"secret_hex": RECOVERY_SECRET.hex(), "shares": recovery_shares(),
                      "public_hex": keys["@recovery"].public_key().to_bytes().hex()},
         "cases": [build_one(c) for c in _cases()],
+        "forged": build_forged(),
     }
 
 
@@ -276,6 +301,17 @@ def check(path: Path) -> list[str]:
         if (info.recipients_count, info.has_pass_slot, info.psk, info.kdf_id) != (
                 case["recipients_count"], case["has_pass_slot"], case["psk"], case["kdf_id"]):
             failures.append(f"{name}: intestazione diversa dal vettore")
+    for case in doc["forged"]:
+        env = _unb64u(case["envelope_b64url"])
+        for names in case["opens"]:
+            if kv4.unpack_krg4(env, identities=[keys[n] for n in names]).payload != _unb64u(case["data_b64url"]):
+                failures.append(f"{case['name']} {names}: dati diversi")
+        for op in case["fails"]:
+            try:
+                kv4.unpack_krg4(env, identities=[keys[n] for n in op["identities"]])
+            except ERRORS[op["error"]]:
+                continue
+            failures.append(f"{case['name']} {op}: busta aperta ma doveva fallire")
     return failures
 
 

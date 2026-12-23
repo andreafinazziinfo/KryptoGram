@@ -49,7 +49,7 @@ con attenzione); **no** = costruzione propria (descritta in sezione 3).
 | **XChaCha20-Poly1305 (AEAD IETF, nonce 24 byte)** | NXS3: corpo e slot FIDO2 (`crypto.py` → `encrypt_xchacha20`, `decrypt_xchacha20`, `pack_nxs3_envelope`, `_build_fido2_slots`). KRG4: avvolgimento della DEK negli slot RECIPIENTS, PASS_SLOT e FIDO2 (`v4.py` → `encrypt_stream`, `_unwrap_dek`, `_try_identities`, `_open_recipients_envelope`). Web: `nxs3.js`, `krg4.js` (slot) | libsodium via PyNaCl (`crypto_aead_xchacha20poly1305_ietf_*`); libsodium-wrappers-sumo nel browser | **sì**. Nonce da 24 byte casuali (`os.urandom` / `randombytes_buf`), chiave diversa per ogni uso; l'AAD cambia secondo il contesto (vedi sezione 3) |
 | **`crypto_secretstream_xchacha20poly1305`** | KRG4: flusso a blocchi del contenuto (`v4.py` → `encrypt_stream`: `init_push`, `push` con tag MESSAGE/FINAL; `decrypt_stream`: `init_pull`, `pull`). Web: `krg4.js` → `decrypt` | libsodium (PyNaCl `nacl.bindings`, libsodium-wrappers-sumo) | **sì**; un solo flusso per busta, AD per blocco = `SHA-512(PREFIX)` (vedi sezione 3) |
 | **Argon2id** | NXS3 e KRG4: passphrase → chiave a 32 byte (`crypto.py` → `_argon2id`, `derive_key_argon2id`, `validate_kdf_params`; usata da `v4.py`). Web: `nxs3.js`, `krg4.js` → `deriveKey`; `kdf-worker.js` → `handleRequest` | argon2-cffi (`hash_secret_raw`, `Type.ID`); hash-wasm `argon2id` | **sì**. Profili e limiti sotto |
-| **HKDF-SHA-512** (RFC 5869) | KRG4: tutte le derivazioni (`v4.py` → `hkdf_sha512`, `_content_key`, `_slot_key`, `_recipient_key`, `_pass_slot_key`); recupero (`kem.py` → `_hkdf_sha512`, `recovery_keypair`). Web: `krg4.js` → `hkdfSha512`, `hmacSha512` | **nessuna libreria HKDF**: costruzione RFC 5869 sopra `hmac` e `hashlib.sha512` di Python; nel browser sopra SHA-512 di libsodium | **sì (impl. propria)**. Tre copie in Python (`v4.hkdf_sha512`, `kem._hkdf_sha512`, `crypto.hkdf_sha256`) e una in JS, verificate solo da vettori e test incrociati |
+| **HKDF-SHA-512** (RFC 5869) | KRG4: tutte le derivazioni (`v4.py` → `hkdf_sha512`, `_content_key`, `_key_commitment`, `_slot_key`, `_recipient_key`, `_pass_slot_key`); recupero (`kem.py` → `_hkdf_sha512`, `recovery_keypair`). Web: `krg4.js` → `hkdfSha512`, `hmacSha512` | **nessuna libreria HKDF**: costruzione RFC 5869 sopra `hmac` e `hashlib.sha512` di Python; nel browser sopra SHA-512 di libsodium | **sì (impl. propria)**. Tre copie in Python (`v4.hkdf_sha512`, `kem._hkdf_sha512`, `crypto.hkdf_sha256`) e una in JS, verificate solo da vettori e test incrociati |
 | **HKDF-SHA-256** | NXS3: solo chiave di slot FIDO2 (`crypto.py` → `hkdf_sha256`, `_slot_key`). Web: `nxs3.js` | come sopra | **sì (impl. propria)** |
 | **ML-DSA-87 (FIPS 204), con contesto** | Firma ibrida KRG4 (`pq.py` → `sign`, `verify`, `_CryptographyBackend`). Web: verifica in `krg4.js` con `NoblePQ.mlDsa87Verify` | `cryptography` ≥ 47 (OpenSSL 3.5+) per firma e verifica; liboqs solo verifica; @noble/post-quantum solo verifica (browser) | **sì**. Chiave segreta = seme da 32 byte (`from_seed_bytes`); contesto `KRYPTOGRAM-KRG4-MLDSA87-P384-v1`; la firma è su un messaggio composito (sezione 3) |
 | **ECDSA P-384 / SHA-384, nonce deterministico (RFC 6979)** | Seconda metà della firma ibrida (`pq.py` → `_p384_sign`, `_p384_verify`). Web: `krg4.js` con WebCrypto | `cryptography` (`deterministic_signing=True`); WebCrypto nel browser | **sì**. Firma `r‖s` a 96 byte (non DER); si controlla solo `1 ≤ r,s < n` (nessuna regola high-S) |
@@ -112,12 +112,18 @@ slot FIDO2  = HKDF-SHA512(pw_key ‖ prf_out, salt, "…FIDO2-SLOT\x00" ‖ rp_i
 slot destin.= HKDF-SHA512(ss_i ‖ psk, salt, "…RECIPIENT\x00" ‖ ct_i, 32)       psk = pw_key se flag PSK, altrimenti vuoto
 slot passph.= HKDF-SHA512(pw_key, salt, "…PASS-SLOT\x00", 32)
 wrapped_dek = XChaCha20-Poly1305(chiave di slot, nonce casuale 24 B, DEK, AAD = header[0:58])
+KEY_COMMIT  = HKDF-SHA512(ikm, salt, "KRG4 key commitment v1\x00" ‖ header[0:58], 32)      # TLV 0x0005, obbligatorio
 ```
 
 Punti da guardare: la chiave del contenuto è legata a `PREFIX0` (header + estensioni) ma non a `ss_header` (che è prodotto
 dopo, da `init_push`): il legame a `ss_header` passa solo da `chunk_ad`. L'AAD dei wrap è **solo l'header fisso**
 (58 byte), non le estensioni (la specifica lo giustifica: le estensioni non possono riferirsi a sé stesse; il legame
 passa da `content_key`). Salt e `info` sono separati per scopo con etichette `KRYPTOGRAM-KRG4-*`.
+
+**Impegno sulla chiave** (AUD-10; `_key_commitment`, `_check_commitment`; `krg4.js` → `keyCommitment`): né XChaCha20-Poly1305
+né secretstream impegnano sulla chiave. `KEY_COMMIT` fissa `ikm`: si ricalcola dopo l'apertura di uno slot e si confronta
+a tempo costante prima di derivare `content_key`. La sicurezza richiesta è la resistenza alle collisioni di HKDF-SHA-512
+troncato a 256 bit con `salt` e `info` fissi e `ikm` scelto dall'attaccante (32 byte): circa 2^128 operazioni classiche.
 
 ### 3.3 Firma ibrida su SHA-512 del flusso cifrato (`pq.py` → `signed_message`, `sign`, `verify`; `v4.py`)
 

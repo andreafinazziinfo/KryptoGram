@@ -45,7 +45,7 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
 ## 2. Cose già annotate come «da verificare» nelle specifiche
 
 - `docs/spec-krg4.md`, «Da verificare prima della versione definitiva»: revisione indipendente della costruzione
-  `content_key` / `chunk_ad`; allineamento della firma composita con RFC 10073 (suite 0x03); supporto Web (fatto: solo
+  `content_key` / `chunk_ad` / `KEY_COMMIT`; allineamento della firma composita con RFC 10073 (suite 0x03); supporto Web (fatto: solo
   decifratura e verifica).
 - `docs/pq-design.md`, sezione 7 «Ancora aperte»: valori di RFC 10073; `cryptography` come extra o dipendenza di base;
   combinatore KEM sul testo di `draft-irtf-cfrg-hybrid-kems`; verifica P-384 nel browser (scelto WebCrypto).
@@ -53,6 +53,11 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
   costante (mitigazione: solo verifica nel browser).
 - `docs/spec-krg4-recipients.md`: il tempo dei tentativi non deve rivelare quale slot ha funzionato oltre al minimo
   inevitabile (implementato provando tutti gli slot; da verificare con misure).
+
+- **AUD-10** (nessun impegno sulla chiave nelle buste multi-destinatario): corretto in questa PR (#52) con il TLV `KEY_COMMIT`.
+  Residui accettati: un cifratore malevolo può ancora scrivere uno slot inservibile (non rilevabile da chi apre con un
+  altro slot); `--allow-uncommitted` e i `.krgid` vecchi si aprono senza questa garanzia; NXS3 (slot FIDO2) non ha
+  impegno e non cambia, perché il formato è congelato.
 
 ## 3. Rischi residui trovati leggendo il codice per questo pacchetto
 
