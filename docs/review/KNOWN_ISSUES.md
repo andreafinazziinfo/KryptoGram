@@ -54,7 +54,7 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
 - `docs/spec-krg4-recipients.md`: il tempo dei tentativi non deve rivelare quale slot ha funzionato oltre al minimo
   inevitabile (implementato provando tutti gli slot; da verificare con misure).
 
-- **AUD-10** (nessun impegno sulla chiave nelle buste multi-destinatario): corretto in questa PR con il TLV `KEY_COMMIT`.
+- **AUD-10** (nessun impegno sulla chiave nelle buste multi-destinatario): corretto in questa PR (#52) con il TLV `KEY_COMMIT`.
   Residui accettati: un cifratore malevolo può ancora scrivere uno slot inservibile (non rilevabile da chi apre con un
   altro slot); `--allow-uncommitted` e i `.krgid` vecchi si aprono senza questa garanzia; NXS3 (slot FIDO2) non ha
   impegno e non cambia, perché il formato è congelato.
