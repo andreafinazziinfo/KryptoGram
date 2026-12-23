@@ -144,10 +144,13 @@ perdita di dati su crash, o esposizione del chiaro parziale?
 richiesti da PyNaCl: rilasciati prima dello streaming, non azzerati). L'azzeramento è dichiarato «best effort» e i residui
 sono elencati in `SECURITY.md`; restano copie evitabili in modo semplice (es. `combine_strings(...).seed`)? (KI-5)
 
-**Q21. Normalizzazione e codifica della passphrase.** `cli.py` → `read_passphrase`; `crypto.py`/`v4.py` →
-`passphrase.encode("utf-8")` prima di Argon2id; `web/*.js` → passphrase da UTF-8 (`TextEncoder`). Nessuna normalizzazione
-Unicode (NFC/NFKC): la stessa passphrase digitata su sistemi diversi (macOS NFD, Windows NFC, tastiere virtuali) può dare
-chiavi diverse. È un rischio di perdita di dati, e va corretto con una normalizzazione (che però cambierebbe il formato)?
+**Q21. Normalizzazione e codifica della passphrase.** `kryptogram/passphrase.py` → `passphrase_bytes`,
+`open_with_passphrase`; `web/passphrase.js`; `crypto.py` → `_unpack_nxs3`, `_unpack_nxs2`, `_unpack_nexa1`; `v4.py` →
+`_open_passphrase_envelope`, `_check_first_block`, `_open_recipients_envelope`. La passphrase è normalizzata NFKC in
+cifratura; in apertura un solo secondo tentativo con la forma grezza (KI-26). (a) NFKC è la scelta giusta rispetto a NFC
+(indicata da NIST SP 800-63B rev. 4)? (b) Il secondo tentativo, osservabile dal tempo, rivela qualcosa di utile oltre al
+fatto che la passphrase digitata non è normalizzata? (c) Il controllo del primo blocco prima dello streaming apre un
+problema di partizionamento della chiave? (d) I limiti KI-30 e KI-31 sono accettabili?
 
 **Q22. Server MCP: allowlist, symlink, TOCTOU.** `mcp_server.py` → `BlindPolicy._resolve`, `_open_source`, `_output_path`,
 `_resolve_loose`, `_inside`, `encrypt_file`, `verify_file`, `_entries`. I percorsi sono risolti con `realpath` e il file

@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from . import glyphs as kg
+from .passphrase import raw_passphrase_bytes
 
 CHARSET = kg.CHARSET
 HRP = "ms"
@@ -523,8 +524,12 @@ def mix_dice(rolls: str, n_bytes: int, csprng: bytes | None = None) -> bytes:
 
 
 def encode_passphrase_secret(passphrase: str) -> bytes:
-    """Cornice: b'KP' || lunghezza (1 byte) || UTF-8 || zeri, portata a 16, 32 o 64 byte (la minima che basta)."""
-    raw = passphrase.encode("utf-8")
+    """Cornice: b'KP' || lunghezza (1 byte) || UTF-8 || zeri, portata a 16, 32 o 64 byte (la minima che basta).
+
+    La passphrase NON e' normalizzata (KI-26): le quote devono restituirla identica, altrimenti un file cifrato in
+    passato con la forma grezza non si riaprirebbe piu' (il secondo tentativo ha bisogno di quella forma).
+    """
+    raw = raw_passphrase_bytes(passphrase)
     if not raw:
         raise RecoveryError("passphrase vuota non ammessa")
     if len(raw) > PASSPHRASE_MAX_BYTES:

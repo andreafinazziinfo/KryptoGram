@@ -302,3 +302,29 @@ test('UI KRG4: nome file ostile e markup nei metadati non creano elementi; downl
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
+
+test('UI: avviso «passphrase non normalizzata» solo se e\' servito il secondo tentativo (KRG4 e NXS3)', { skip: SKIP }, async () => {
+  const app = await boot();
+  try {
+    const nfc = 'perch\u00e9 cos\u00ec';
+    const nfd = 'perche\u0301 cosi\u0300';
+    const notice = /passphrase non normalizzata/;
+    const krg4 = async (pass) => (await B.build({ pass: Uint8Array.from(Buffer.from(pass)), plain: B.plainStream(Buffer.from('testo')) })).envelope.toString('base64url');
+    const NXS3 = require('../nxs3.js');
+    await NXS3.ready();
+    const nxs3 = async (pass) => (await NXS3.encrypt(new TextEncoder().encode('testo'), Uint8Array.from(Buffer.from(pass)), { kdf: { m: 8192, t: 1, p: 1 } })).b64url;
+    for (const make of [krg4, nxs3]) {
+      let st = await app.decrypt({ pass: nfd, text: await make(nfd) });
+      assert.match(st, /decifrata/);
+      assert.match(st, notice);
+      assert.ok(!st.includes(nfd) && !st.includes(nfc), 'la passphrase non compare');
+      st = await app.decrypt({ pass: nfd, text: await make(nfc) });
+      assert.match(st, /decifrata/);
+      assert.ok(!notice.test(st));
+      st = await app.decrypt({ pass: '\ufb01losofia', text: await make(nfc) });
+      assert.match(st, /Rifiutato: Autenticazione fallita/);
+      assert.ok(!notice.test(st));
+    }
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});

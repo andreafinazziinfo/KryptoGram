@@ -147,6 +147,7 @@ python tests/vectors/generate_vectors.py --check
 python tests/vectors/make_krg4_vectors.py --check
 python tests/vectors/make_krg4_recipients_vectors.py --check
 python tests/vectors/make_sigil_vectors.py --check
+python tests/vectors/make_passphrase_unicode_vectors.py --check
 python scripts/make_wordlist.py --check
 
 # Web Terminal (Node 22)
@@ -203,6 +204,7 @@ Righe di codice al commit di partenza (`wc -l`). Ordine di lettura consigliato: 
 | `kryptogram/viewer.py` | 566 | `view`/`open`: chiaro temporaneo (`default_tmp_base`, `_wipe_file`, `wipe_directory`), `sanitize_for_terminal`, `sanitize_filename` |
 | `kryptogram/tools.py` | 764 | `scan` (classificazione di buste), `migrate_to_v4_stream` (chiaro solo in RAM), generatore di passphrase |
 | `kryptogram/cli.py` | 1542 | Ordine delle operazioni (`_cmd_decrypt_v4`: firma → segreti → decifratura), lettura delle passphrase (`read_passphrase`, `_read_secret_line`), ganci di test (`_kdf_for_encrypt`, `_get_provider`), `cmd_migrate`, `cmd_identity` |
+| `kryptogram/passphrase.py`, `web/passphrase.js` | 65, 72 | Passphrase → byte (NFKC) e secondo tentativo con la forma grezza (KI-26): unico punto per tutti i percorsi |
 | `web/krg4.js` | 834 | KRG4 nel browser (sola apertura e verifica): `hkdfSha512`/`hmacSha512` costruiti su SHA-512 di libsodium, `parse`, `parseTlvs`, `parseMeta`, `signedMessage`, firma ibrida (ML-DSA con noble, ECDSA P-384 con WebCrypto), `decrypt` |
 | `web/nxs3.js` | 648 | NXS3 nel browser (cifra e decifra, verifica Ed25519), slot FIDO2 |
 | `web/kdf-worker.js` | 91 | Argon2id in Web Worker (hash-wasm) |

@@ -15,8 +15,8 @@
  *   - hash-wasm                (global `hashwasm`) -> Argon2id con parallelismo p>1
  *     (crypto_pwhash di libsodium supporta solo p=1, quindi non e' usabile).
  *
- * Browser: caricare web/vendor/libsodium-sumo.js, libsodium-wrappers.js, hashwasm-argon2.umd.min.js
- *          prima di questo file; espone il global `NXS3`.
+ * Browser: caricare web/vendor/libsodium-sumo.js, libsodium-wrappers.js, hashwasm-argon2.umd.min.js e
+ *          web/passphrase.js prima di questo file; espone il global `NXS3`.
  * Node:    module.exports; le dipendenze vengono cercate con require() se non iniettate.
  */
 (function (root, factory) {
@@ -75,8 +75,11 @@
     }
   }
   const fail = (code, msg) => { throw new NXS3Error(code, msg); };
+  const isAuthError = (err) => err instanceof NXS3Error && err.code === 'E_AUTH';
 
   /* ------------------------------------------------------------------ dipendenze */
+  // Passphrase -> byte (NFKC, KI-26): un solo modulo per NXS3 e KRG4
+  const Pass = isNode ? require('./passphrase.js') : root.KryptoPassphrase;
   let sodium = null;
   let hashwasm = null;
   let readyPromise = null;
@@ -104,6 +107,7 @@
     if (readyPromise && !deps) return readyPromise;
     readyPromise = (async () => {
       const { s, h } = locateDeps(deps);
+      if (!Pass) fail('E_DEP', 'web/passphrase.js non caricato: impossibile procedere');
       if (!s) fail('E_DEP', 'libsodium (sodium) non disponibile: impossibile procedere');
       if (!h || typeof h.argon2id !== 'function') fail('E_DEP', 'hash-wasm (argon2id) non disponibile: impossibile procedere');
       await s.ready;
@@ -202,11 +206,9 @@
     return out;
   }
 
-  function toBytes(x, what) {
-    if (what === 'passphrase' && (x === '' || (x instanceof Uint8Array && x.length === 0))) fail('E_ARG', 'Passphrase vuota non ammessa');
-    if (x instanceof Uint8Array) return x;
-    if (typeof x === 'string') return new TextEncoder().encode(x);
-    fail('E_ARG', what + ' deve essere Uint8Array o stringa');
+  function checkPassphrase(x) {
+    if (typeof x !== 'string' && !(x instanceof Uint8Array)) fail('E_ARG', 'passphrase deve essere Uint8Array o stringa');
+    if (x.length === 0) fail('E_ARG', 'Passphrase vuota non ammessa');
   }
 
   function isPow2(n) { return Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0 && n <= 0x40000000; }
@@ -349,7 +351,7 @@
     }
     if (!(payload instanceof Uint8Array)) fail('E_ARG', 'payload deve essere Uint8Array');
     if (payload.length > MAX_PAYLOAD) fail('E_ARG', 'payload troppo grande');
-    const pass = toBytes(passphrase, 'passphrase');
+    checkPassphrase(passphrase);
 
     // KDF
     let kdf, profileName;
@@ -412,7 +414,13 @@
     prefix.set(salt, 16);
     prefix.set(nonce, 32);
 
-    const key = await deriveKey(pass, salt, kdf);
+    const pass = typeof passphrase === 'string' ? Pass.passphraseBytes(passphrase) : passphrase; // sempre NFKC
+    let key;
+    try {
+      key = await deriveKey(pass, salt, kdf);
+    } finally {
+      if (pass !== passphrase) sodium.memzero(pass);
+    }
     let ct;
     try {
       ct = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(plain, prefix, null, nonce, key);
@@ -551,12 +559,13 @@
    * @param {{expectedSigner?: Uint8Array, requireSignature?: boolean,
    *          prf?: (slots: {rpId:string, credId:Uint8Array, prfInput:Uint8Array}[]) => Promise<{credId:Uint8Array, prfOut:Uint8Array, rpId?:string}>}} [opts]
    *   prf: obbligatoria per le buste FIDO2 (flag bit 1); chiamata DOPO parsing, firma, policy e KDF.
-   * @returns {Promise<{payload:Uint8Array, meta:object, signed:boolean, signerPk:(Uint8Array|null), fido2:boolean, credId:(Uint8Array|null), kdf:object}>}
+   * @returns {Promise<{payload:Uint8Array, meta:object, signed:boolean, signerPk:(Uint8Array|null), fido2:boolean, credId:(Uint8Array|null), kdf:object, legacyPassphrase:boolean}>}
+   *   legacyPassphrase: aperta solo con la passphrase non normalizzata (KI-26)
    */
   async function decrypt(envelope, passphrase, opts) {
     need();
     opts = opts || {};
-    const pass = toBytes(passphrase, 'passphrase');
+    checkPassphrase(passphrase);
     if (opts.expectedSigner !== undefined && opts.expectedSigner !== null &&
         !(opts.expectedSigner instanceof Uint8Array && opts.expectedSigner.length === PK_LEN)) {
       fail('E_ARG', 'expectedSigner deve essere Uint8Array di 32 byte');
@@ -585,26 +594,28 @@
       fail('E_FIDO2_REQUIRED', 'Questa busta richiede la YubiKey (secondo fattore FIDO2)');
     }
 
-    // (d) KDF + (FIDO2: unwrap della DEK) + AEAD
-    const pwKey = await deriveKey(pass, e.salt, e.kdf);
-    let key = pwKey;
-    let credUsed = null;
-    let plain;
-    try {
-      if (e.fido2) {
-        const un = await unwrapDek(e, pwKey, opts.prf);
-        key = un.dek;
-        credUsed = un.credId;
-      }
+    // (d) KDF + (FIDO2: unwrap della DEK) + AEAD; passphrase normalizzata, poi (al massimo una volta) grezza
+    const prf = e.fido2 ? Pass.oncePrf(opts.prf) : null;
+    const { value: { plain, credUsed }, legacy } = await Pass.openWithPassphrase(passphrase, async (pass) => {
+      const pwKey = await deriveKey(pass, e.salt, e.kdf);
+      let key = pwKey;
+      let cred = null;
       try {
-        plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, e.ciphertext, e.prefix, e.nonce, key);
-      } catch (err) {
-        fail('E_AUTH', e.fido2 ? AUTH_FAIL_MSG : 'Autenticazione fallita: passphrase errata o busta manomessa');
+        if (e.fido2) {
+          const un = await unwrapDek(e, pwKey, prf);
+          key = un.dek;
+          cred = un.credId;
+        }
+        try {
+          return { plain: sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, e.ciphertext, e.prefix, e.nonce, key), credUsed: cred };
+        } catch (err) {
+          return fail('E_AUTH', e.fido2 ? AUTH_FAIL_MSG : 'Autenticazione fallita: passphrase errata o busta manomessa');
+        }
+      } finally {
+        sodium.memzero(pwKey);
+        if (key !== pwKey) sodium.memzero(key);
       }
-    } finally {
-      sodium.memzero(pwKey);
-      if (key !== pwKey) sodium.memzero(key);
-    }
+    }, isAuthError);
 
     // plaintext interno
     if (plain.length < 8) fail('E_INNER', 'Plaintext interno corrotto');
@@ -633,6 +644,7 @@
       kdf: e.kdf,
       fido2: e.fido2,
       credId: credUsed,
+      legacyPassphrase: legacy,
     };
   }
 

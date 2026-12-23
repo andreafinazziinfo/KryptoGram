@@ -93,6 +93,25 @@ kryptogram decrypt --in prova.nxs3 --out prova_ok.txt
 Le passphrase si digitano **solo nel terminale** (senza eco). Mai da argomenti o variabili d'ambiente.
 `--passphrase-stdin` esiste solo per script e automazioni tue: non usarlo con un'AI.
 
+### Passphrase con accenti e caratteri speciali
+
+La stessa lettera `é` può arrivare dalla tastiera in due modi: un carattere solo, oppure `e` più un accento separato. Prima
+davano chiavi diverse. Ora KryptoGram **normalizza** la passphrase (Unicode NFKC) prima di usarla, nella CLI e nella Web
+Terminal:
+
+- i file **nuovi** si aprono da Windows, Android, macOS e browser, comunque sia composto l'accento;
+- con una passphrase **senza accenti** (solo ASCII, come quelle di `passgen`) non cambia nulla;
+- i file **vecchi** si aprono ancora: se la forma normalizzata non funziona, KryptoGram prova una volta quella
+  originale. In quel caso (e quando sbagli una passphrase di questo tipo) l'attesa raddoppia;
+- se vedi l'avviso «**file cifrato con passphrase non normalizzata**», decifra il file e cifralo di nuovo: da quel momento
+  si apre ovunque. `migrate` lo fa da solo quando converte un formato vecchio;
+- se un file vecchio con accenti non si apre su un dispositivo, prova su quello **dove l'hai creato**: serve la forma
+  originale. Non cancellarlo;
+- le versioni di KryptoGram precedenti a questa modifica possono non aprire i file nuovi se la passphrase contiene
+  caratteri che la normalizzazione cambia: aggiorna tutti i dispositivi.
+
+Consiglio: una passphrase generata con `kryptogram passgen` evita del tutto il problema.
+
 ## 3. Uso quotidiano
 
 ### Cifrare e decifrare in KRG4
@@ -445,6 +464,8 @@ release resta offline e non va mai in CI o su GitHub.
 | Sintomo | Causa probabile e rimedio |
 | --- | --- |
 | `stdin non interattivo: i segreti si leggono solo dal terminale` | Normale: la passphrase si digita nel terminale. Per script tuoi usa `--passphrase-stdin`. |
+| `file cifrato con passphrase non normalizzata` | Il file è aperto correttamente. È stato creato da una versione precedente: ricifralo (sezione 2, «Passphrase con accenti»). |
+| Una passphrase accentata giusta è rifiutata | File vecchio creato su un altro sistema: aprilo dal dispositivo dove l'hai creato e ricifralo. Con l'estensione VS Code su Windows vedi KI-31 in `docs/review/KNOWN_ISSUES.md`. |
 | `Questa busta si apre solo con un'identità o con il recupero` | Busta creata con `--no-passphrase`: usa `decrypt --identity NOME` o `--recovery`; `view`/`open` non la aprono. |
 | Errore su KRG4, firma ibrida o `identity` per libreria mancante | Installa l'extra: `python -m pip install ".[pq]"`. |
 | `fido2` non trovato | Installa l'extra: `python -m pip install ".[yubikey]"`. |

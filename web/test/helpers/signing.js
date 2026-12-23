@@ -3,6 +3,7 @@
 // Ed25519 per testare la VERIFICA, usando libsodium direttamente. Il formato e' quello di docs/spec-nxs3.md.
 const sodium = require('libsodium-wrappers-sumo');
 const hashwasm = require('hash-wasm');
+const { passphraseBytes } = require('../../passphrase.js');
 
 const SIG_CONTEXT = Buffer.from('KRYPTOGRAM-NXS3-SIG\x00', 'latin1');
 const cat = (...a) => Uint8Array.from(Buffer.concat(a.map((x) => Buffer.from(x))));
@@ -29,7 +30,7 @@ async function encrypt(NXS3, payload, pass, opts = {}) {
   const base = await NXS3.encrypt(payload, pass, rest); // non firmata: stesso framing, padding e meta
   const e = NXS3.parse(Uint8Array.from(base.envelope));
   const key = await hashwasm.argon2id({
-    password: typeof pass === 'string' ? Buffer.from(pass, 'utf8') : Uint8Array.from(pass), salt: Uint8Array.from(e.salt),
+    password: typeof pass === 'string' ? passphraseBytes(pass) : Uint8Array.from(pass), salt: Uint8Array.from(e.salt),
     parallelism: e.kdf.p, iterations: e.kdf.t, memorySize: e.kdf.m, hashLength: 32, outputType: 'binary',
   });
   const nonce = Uint8Array.from(e.nonce);

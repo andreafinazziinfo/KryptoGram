@@ -6,11 +6,12 @@
  * Le buste con il flag RECIPIENTS (chiave pubblica, Fase C) sono rifiutate con un errore chiaro: si aprono solo con la CLI.
  *
  * decrypt(envelope, passphrase, { expectedSigner, requireSignature, prf, onProgress, onMeta })
- *   -> { data, meta, signed, signerPk, fido2, credId, kdf, chunkSize, signatureStrength }
+ *   -> { data, meta, signed, signerPk, fido2, credId, kdf, chunkSize, signatureStrength, legacyPassphrase }
  * Ordine (spec): struttura e limiti (prima di ogni KDF) -> firma ibrida (prima della KDF) -> policy -> Argon2id
  * (+ PRF e unwrap della DEK) -> blocchi secretstream uno per uno. Nessun dato e' restituito prima di FINAL verificato.
  *
  * Dipendenze (iniettate o globali):
+ *   - web/passphrase.js (global `KryptoPassphrase`): passphrase -> byte (NFKC, KI-26)
  *   - libsodium-wrappers-sumo (global `sodium`): secretstream, XChaCha20-Poly1305, SHA-512
  *   - hash-wasm (global `hashwasm`) oppure setKdfProvider(fn) (Web Worker): Argon2id
  *   - NoblePQ (web/vendor/noble-pq.min.js): ML-DSA-87 (solo verifica) e SHA3-256
@@ -96,8 +97,11 @@
     }
   }
   const fail = (code, msg) => { throw new KRG4Error(code, msg); };
+  const isAuthError = (err) => err instanceof KRG4Error && err.code === 'E_AUTH';
 
   /* ------------------------------------------------------------------ dipendenze */
+  // Passphrase -> byte (NFKC, KI-26): un solo modulo per NXS3 e KRG4
+  const Pass = isNode ? require('./passphrase.js') : root.KryptoPassphrase;
   let sodium = null;
   let hashwasm = null;
   let noblePq = null;
@@ -155,6 +159,7 @@
     if (readyPromise && !deps) return readyPromise;
     readyPromise = (async () => {
       const { s, h, n, sub } = locateDeps(deps);
+      if (!Pass) fail('E_DEP', 'web/passphrase.js non caricato: impossibile procedere');
       if (!s) fail('E_DEP', 'libsodium (sodium) non disponibile: impossibile procedere');
       if (!h || typeof h.argon2id !== 'function') fail('E_DEP', 'hash-wasm (argon2id) non disponibile: impossibile procedere');
       if (!n || typeof n.mlDsa87Verify !== 'function' || typeof n.sha3_256 !== 'function') {
@@ -230,11 +235,9 @@
     new DataView(b.buffer).setUint32(0, n, false);
     return b;
   }
-  function toBytes(x, what) {
-    if (what === 'passphrase' && (x === '' || (x instanceof Uint8Array && x.length === 0))) fail('E_ARG', 'Passphrase vuota non ammessa');
-    if (x instanceof Uint8Array) return x;
-    if (typeof x === 'string') return enc.encode(x);
-    return fail('E_ARG', what + ' deve essere Uint8Array o stringa');
+  function checkPassphrase(x) {
+    if (typeof x !== 'string' && !(x instanceof Uint8Array)) fail('E_ARG', 'passphrase deve essere Uint8Array o stringa');
+    if (x.length === 0) fail('E_ARG', 'Passphrase vuota non ammessa');
   }
   const isPow2 = (n) => Number.isInteger(n) && n > 0 && (n & (n - 1)) === 0;
   const ctEqual = (a, b) => a.length === b.length && sodium.memcmp(a, b);
@@ -694,6 +697,19 @@
     }
   }
 
+  /** true se il primo blocco si autentica con la chiave data. Il chiaro e' azzerato subito, mai restituito. */
+  function firstBlockOpens(e, cipher, key, chunkAd) {
+    try {
+      const state = sodium.crypto_secretstream_xchacha20poly1305_init_pull(e.ssHeader, key);
+      const r = sodium.crypto_secretstream_xchacha20poly1305_pull(state, cipher.subarray(0, Math.min(e.chunkSize + SS_ABYTES, e.cipherLen)), chunkAd);
+      if (!r || !r.message) return false;
+      sodium.memzero(r.message);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
   /* ------------------------------------------------------------------ decifratura */
   /**
    * @param {Uint8Array} envelope  busta intera (max 512 MiB)
@@ -704,13 +720,14 @@
    *          onMeta?: (meta:object) => void}} [opts]
    *   expectedSigner: chiave pubblica composita (2690 byte); confronto a tempo costante.
    * @returns {Promise<{data:Uint8Array, meta:object, signed:boolean, signerPk:(Uint8Array|null), fido2:boolean,
-   *                    credId:(Uint8Array|null), kdf:object, chunkSize:number, signatureStrength:string}>}
+   *                    credId:(Uint8Array|null), kdf:object, chunkSize:number, signatureStrength:string, legacyPassphrase:boolean}>}
+   *   legacyPassphrase: aperta solo con la passphrase non normalizzata (KI-26)
    */
   async function decrypt(envelope, passphrase, opts) {
     need();
     opts = opts || {};
     const progress = typeof opts.onProgress === 'function' ? opts.onProgress : () => {};
-    const pass = toBytes(passphrase, 'passphrase');
+    checkPassphrase(passphrase);
     if (opts.expectedSigner !== undefined && opts.expectedSigner !== null &&
         !(opts.expectedSigner instanceof Uint8Array && opts.expectedSigner.length === SIGNER_PK_LEN)) {
       fail('E_ARG', 'expectedSigner deve essere Uint8Array di ' + SIGNER_PK_LEN + ' byte (chiave pubblica composita)');
@@ -744,24 +761,33 @@
       fail('E_FIDO2_REQUIRED', 'Questa busta richiede la YubiKey (secondo fattore FIDO2)');
     }
 
-    // (d) KDF + (FIDO2: unwrap della DEK) + chiave del contenuto
-    progress({ stage: 'kdf' });
-    const pwKey = await deriveKey(pass, e.salt, e.kdf);
-    let ikm = pwKey;
-    let credUsed = null;
-    let key;
-    try {
-      if (e.fido2) {
-        const un = await unwrapDek(e, pwKey, opts.prf);
-        ikm = un.dek;
-        credUsed = un.credId;
-      }
-      key = contentKey(ikm, e.salt, prefix0);
-    } finally {
-      sodium.memzero(pwKey);
-      if (ikm !== pwKey) sodium.memzero(ikm);
-    }
+    // (d) KDF + (FIDO2: unwrap della DEK) + chiave del contenuto; passphrase normalizzata, poi (al massimo una volta) grezza
     const chunkAd = sha512(prefix);
+    const prf = e.fido2 ? Pass.oncePrf(opts.prf) : null;
+    const { value: { key, credUsed }, legacy } = await Pass.openWithPassphrase(passphrase, async (pass, canRetry) => {
+      progress({ stage: 'kdf' });
+      const pwKey = await deriveKey(pass, e.salt, e.kdf);
+      let ikm = pwKey;
+      let cred = null;
+      let k;
+      try {
+        if (e.fido2) {
+          const un = await unwrapDek(e, pwKey, prf);
+          ikm = un.dek;
+          cred = un.credId;
+        }
+        k = contentKey(ikm, e.salt, prefix0);
+      } finally {
+        sodium.memzero(pwKey);
+        if (ikm !== pwKey) sodium.memzero(ikm);
+      }
+      // Senza YubiKey nulla autentica la chiave prima del primo blocco: si controlla quello, solo se c'e' un'altra forma
+      if (canRetry && !e.fido2 && !firstBlockOpens(e, cipher, k, chunkAd)) {
+        sodium.memzero(k);
+        fail('E_AUTH', AUTH_FAIL_MSG);
+      }
+      return { key: k, credUsed: cred };
+    }, isAuthError);
 
     // (e) blocchi in streaming
     let state;
@@ -815,6 +841,7 @@
       kdf: e.kdf,
       chunkSize: e.chunkSize,
       signatureStrength: e.signed ? SIG_STRENGTH.HYBRID_PQ : SIG_STRENGTH.NONE,
+      legacyPassphrase: legacy,
     };
   }
 
