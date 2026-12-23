@@ -86,6 +86,12 @@ pytest -q
 ruff check .
 ```
 
+Per un ambiente riproducibile le dipendenze sono bloccate con hash in `requirements.lock` (runtime e extra),
+`requirements-dev.lock` (sviluppo) e `requirements-release.lock` (strumenti di release): `pip install --require-hashes -r
+requirements-dev.lock`. Si rigenerano con `scripts/update_locks.sh` (serve `uv`) quando cambia `pyproject.toml`. La CI
+prova Python 3.10–3.13 su Linux e Windows (bloccanti) e solo Python 3.10 su macOS (`macos-15`, informativo: non blocca
+la PR se GitHub non assegna il runner).
+
 ## YubiKey (secondo fattore)
 
 Opzionale: per aprire la busta servono la passphrase **e** una YubiKey (FIDO2) registrata, con PIN e tocco. Usa
@@ -215,8 +221,10 @@ kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-f
   (solo destinatari)» per le buste create con `--no-passphrase`.
 - `--psk` lega la chiave dei destinatari alla passphrase: il file resta protetto anche se cadessero sia ML-KEM sia P-384.
   Non si combina con `--fido2` (la YubiKey aprirebbe senza identità): la CLI rifiuta la combinazione.
-- Gli errori di decifratura sono uniformi: non rivelano quale destinatario o slot ha fallito. Le chiavi segrete in
-  memoria sono azzerate dopo l'uso (best effort). Conserva comunque una copia di `pc.krgid` e le quote in luoghi diversi.
+- Gli errori di decifratura sono uniformi: non rivelano quale destinatario o slot ha fallito. Le chiavi segrete di
+  identità e i buffer di lavoro che KryptoGram possiede (`bytearray`) sono azzerati dopo l'uso (best effort); passphrase,
+  chiavi derivate e chiaro sono `str`/`bytes` di Python e non si possono azzerare (elenco in `SECURITY.md`, «Segreti in
+  memoria»). Conserva comunque una copia di `pc.krgid` e le quote in luoghi diversi.
 - L'AI (o qualunque programma senza identità né quote) può solo cifrare: non ha nulla con cui decifrare.
 
 ### Server MCP per l'AI (mini PC Proxmox)
@@ -224,8 +232,12 @@ kryptogram decrypt --in relazione.krg --out relazione.docx --recovery --shares-f
 `python -m kryptogram.mcp_server --config mcp.toml [--check]` (comando equivalente `kryptogram-mcp`; extra `pip install ".[mcp]"`) espone a un'AI solo cinque strumenti:
 `encrypt_file` (sempre KRG4 verso le tue chiavi pubbliche, senza segreti), `list_files`, `scan`, `verify_file` e
 `public_identity`. Nessuno strumento decifra; i percorsi devono stare nelle cartelle autorizzate, i file `.krgid` e le
-quote sono rifiutati e le destinazioni possono essere solo file `.krg`. Installazione e modello di minaccia:
-[docs/mcp.md](./docs/mcp.md).
+quote sono rifiutati (filtro per nome normalizzato, anche con `:` o nomi riservati di Windows) e le destinazioni possono
+essere solo file `.krg`; una busta esistente non viene mai sovrascritta. All'AI le dimensioni arrivano arrotondate alla
+potenza di 2 per eccesso (minimo 1 KiB) e `scan` non riporta la percentuale di glifi. Nella configurazione puoi fissare
+l'impronta attesa del destinatario con `recipient_rid` (il `rid` completo di 64 esadecimali, da
+`kryptogram identity list --full`): se la chiave caricata è diversa il server non parte. Installazione e modello di
+minaccia: [docs/mcp.md](./docs/mcp.md).
 
 ## Recupero con quote Shamir
 
@@ -301,6 +313,13 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 - Protezione post-quantum asimmetrica solo nella modalità a destinatari di KRG4 (ML-KEM-1024 + P-384, anteprima) e nelle firme ibride ML-DSA-87 + ECDSA P-384; NXS3 usa solo firme Ed25519, che un computer quantistico potrebbe falsificare.
 - Python non può azzerare la memoria in modo affidabile: segreti possono restare in RAM/swap. `MemoryLock` e l'azzeramento delle chiavi dopo l'uso sono best effort.
 - La Web Terminal non è ancora stata provata in browser reali (solo test automatici con jsdom).
+- La passphrase è codificata in UTF-8 **senza normalizzazione Unicode** (KI-26): una passphrase con lettere accentate
+  digitata su sistemi o tastiere che compongono i caratteri in modo diverso potrebbe non coincidere. Se usi
+  accenti o simboli, scegli una frase che puoi riscrivere identica o preferisci caratteri ASCII. È una decisione ancora
+  aperta (`docs/review/KNOWN_ISSUES.md`).
+- Le buste KRG4 con più destinatari non hanno un «key commitment» (AUD-10): un mittente malevolo potrebbe in teoria
+  produrre una busta che si apre in modo diverso con due chiavi diverse. Impatto basso per un uso personale; correggerlo
+  richiede un cambio di formato, ancora in discussione (`docs/review/AUDIT_2026-12.md`).
 - Un dispositivo compromesso (malware, keylogger) annulla ogni protezione.
 
 ## Componenti

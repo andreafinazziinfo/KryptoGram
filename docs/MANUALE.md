@@ -74,6 +74,11 @@ pytest -q
 ruff check .
 ```
 
+Per un ambiente riproducibile usa i lockfile con hash (li usano i job `lint`, `type-check`, `security` e la release; i job di test installano ancora con gli intervalli di `pyproject.toml`): `pip install --require-hashes -r requirements-dev.lock`
+(runtime: `requirements.lock`; strumenti di release: `requirements-release.lock`). Dopo aver cambiato `pyproject.toml` si
+rigenerano con `scripts/update_locks.sh` (serve `uv`). La CI prova Python 3.10–3.13 su Linux e Windows (bloccanti) e solo
+3.10 su macOS (`macos-15`, informativo: non blocca la PR).
+
 ## 2. Primi passi
 
 ```bash
@@ -259,7 +264,8 @@ Richiede l'extra `pq`.
 
 ```bash
 kryptogram identity new --name pc                       # chiede la passphrase; con --fido2 anche la YubiKey
-kryptogram identity list                                # nome, rid (SHA3-256) e se serve la YubiKey
+kryptogram identity list                                # nome, rid (SHA3-256, troncato) e se serve la YubiKey
+kryptogram identity list --full                         # come sopra, con il rid completo (64 esadecimali)
 kryptogram identity export --name pc --out pc.krgpub    # chiave pubblica (--armor per testo kg32)
 ```
 
@@ -328,6 +334,9 @@ Consigliato: fissa nella configurazione l'impronta del destinatario, così il se
 python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check     # stampa le impronte ed esce
 python -m kryptogram.mcp_server --help
 ```
+
+All'AI le dimensioni arrivano arrotondate alla potenza di 2 per eccesso (minimo 1 KiB) e `scan` non mostra la percentuale
+di glifi; una busta `.krg` esistente non viene mai sovrascritta (ne servirebbe un altro nome).
 
 Sul server vanno **solo** i `.krgpub`. Confronta le impronte di `--check` con `kryptogram identity list` sul PC. Il file
 cifrato `.krg` lo copi sul PC e lo apri con `decrypt --identity pc` (o col recupero). L'originale in chiaro resta sul server:
@@ -437,6 +446,10 @@ release resta offline e non va mai in CI o su GitHub.
 - Non provare PIN a caso sulla YubiKey (8 errori = blocco). Non perdere tutte le chiavi con slot.
 - Non migrare senza backup; non eliminare gli originali prima di aver aperto a mano qualche file nuovo.
 - Non usare KRG4 come unica difesa di dati critici (anteprima, senza revisione esterna).
+- Passphrase con lettere accentate o simboli: la passphrase non viene normalizzata in Unicode (KI-26, decisione in
+  sospeso), quindi la stessa frase digitata su un sistema o una tastiera che compone i caratteri in modo diverso potrebbe
+  non aprire la busta. Meglio una passphrase generata con `passgen` (solo parole della lista, senza accenti) o che puoi
+  riscrivere in modo identico ovunque.
 - Non lanciare la CLI da un terminale amministratore con la YubiKey; non incollare comandi di cui non capisci le opzioni.
 - Non mettere la chiave segreta di release (SLH-DSA) su GitHub o in CI.
 
@@ -455,6 +468,6 @@ release resta offline e non va mai in CI o su GitHub.
 | «WebCrypto non disponibile» nella Web Terminal | Apri la pagina da `https` o `http://localhost`, non da `file://`. |
 | WebAuthn/YubiKey non funziona nel browser | Serve https o `localhost`; la credenziale vale solo per quel sito. Usa `localhost`, non `127.0.0.1`. |
 | `recovery combine` segnala una quota sbagliata | Ricopia la quota: il programma indica quota e posizione sospetta (mai la quota corretta); controlla di usare quote dello stesso set (stesso identificativo). |
-| Il server MCP non parte | Esegui `--check`: la configurazione è rifiutata se manca la chiave, punta a un `.krgid`, o una cartella non esiste. |
+| Il server MCP non parte | Esegui `--check`: la configurazione è rifiutata se manca la chiave, punta a un `.krgid`, o una cartella non esiste. Con `recipient_rid` il server non parte nemmeno se il `.krgpub` caricato ha un `rid` diverso o se il valore non è di 64 esadecimali (usa `identity list --full`). |
 | Su Python 3.10 `mcp.toml` non funziona | Per Python 3.10 la configurazione deve essere `.json` (TOML richiede 3.11+). |
 | Altro | Ripeti il comando con `--help`; in caso di dubbio non cancellare gli originali e annota il messaggio esatto. |

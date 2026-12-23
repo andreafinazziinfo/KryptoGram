@@ -22,7 +22,34 @@ Questo documento è il punto d'ingresso per chi non conosce il progetto. Tutto i
 | `THREAT_MODEL.md` | Avversari, risorse, ipotesi di fiducia, cosa non è protetto |
 | `QUESTIONS.md` | Domande mirate, ciascuna con file e funzione da guardare |
 | `KNOWN_ISSUES.md` | Limiti e rischi già noti (per non riscoprirli), con stato |
-| `AUDIT_2026-12.md` | Audit interno indipendente (dicembre 2026, commit 484e52c): voti, finding AUD-1..16, verifica dei punti corretti |
+| `AUDIT_2026-12.md` | Audit interno indipendente (dicembre 2026, commit 484e52c): voti, finding AUD-1..16, verifica dei punti corretti; la tabella iniziale riporta lo stato delle correzioni (tutte unite in `main` tranne AUD-10) |
+
+## Decisioni in sospeso del proprietario (non ancora prese)
+
+Due punti sono **in discussione e non decisi**: il codice e le specifiche li descrivono come sono oggi. Il parere del
+revisore su entrambi è benvenuto (vedi `QUESTIONS.md`, Q21 e Q31). Non sono vulnerabilità sfruttabili note: sono
+scelte di progetto che cambiano il formato o la derivazione delle chiavi.
+
+**AUD-10: nessun key commitment nelle buste KRG4 multi-destinatario** (`AUDIT_2026-12.md`, AUD-10). Gli slot dei
+destinatari avvolgono la DEK con XChaCha20-Poly1305 e il flusso è un `secretstream` di libsodium: non sono AEAD
+«committing». Un mittente malevolo (ad esempio l'AI, che può cifrare verso le chiavi dell'utente) potrebbe in teoria
+costruire una busta che si decifra in modo diverso con l'identità principale e con la chiave di recupero. Non è stato
+costruito un attacco (nessuna «invisible salamander» provata) e l'impatto è basso: utente singolo, nessun oracolo.
+Opzioni: (a) non fare nulla e documentare il limite (stato attuale); (b) aggiungere nel formato un impegno sulla DEK,
+ad esempio `HKDF(DEK, "commit")` in un TLV autenticato o nel primo blocco, con nuova versione o suite, nuovi vettori e
+decifratori che lo pretendono per le buste nuove. Costi di (b): cambio di formato prima della revisione esterna, vettori
+congelati da rigenerare per i casi nuovi, compatibilità con le buste già create (restano leggibili senza impegno, quindi
+senza la protezione).
+
+**KI-26: nessuna normalizzazione Unicode della passphrase** (`KNOWN_ISSUES.md`, KI-26). La passphrase è codificata in
+UTF-8 così com'è digitata, in Python e nel browser, prima di Argon2id. La stessa frase con lettere accentate può essere
+composta (NFC) o scomposta (NFD) a seconda di sistema e tastiera, e dare chiavi diverse: rischio di non riuscire più ad
+aprire una busta. Opzioni: (a) nessun cambio, avvertire l'utente (stato attuale: avvisi in `README.md`, `docs/MANUALE.md`, `SECURITY.md`);
+(b) normalizzare in NFC **solo** nelle nuove cifrature, con un indicatore di versione nella busta (cambio di formato o di
+derivazione, nuovi vettori); (c) lasciare la cifratura com'è e, in decifratura, provare la passphrase così com'è e poi
+le forme NFC e NFD (nessun cambio di formato, ma fino a 3 derivazioni Argon2id su una passphrase errata e nessun aiuto a
+chi cifra con sistemi diversi se la forma digitata non è né NFC né NFD). NFKC è più aggressivo di NFC e può unire
+caratteri che l'utente considera diversi. In ogni caso le buste esistenti non devono smettere di aprirsi.
 
 ## 1. Cos'è KryptoGram
 
@@ -129,15 +156,18 @@ krg-review-<commit>/
 
 ## 5. Come far girare i test
 
-Requisiti: Python ≥ 3.10 (la CI usa 3.10–3.13 su Linux, Windows e macOS), Node 22 per `web/`, `git`. Tutti i comandi
+Requisiti: Python ≥ 3.10 (la CI usa 3.10–3.13 su Linux e Windows, bloccanti; su macOS solo 3.10, runner `macos-15`, non
+bloccante), Node 22 per `web/`, `git`. Tutti i comandi
 si lanciano dalla radice di `source/` salvo dove indicato. Esito osservato alla preparazione del pacchetto (Python
 3.13, `cryptography` 51.0.0, senza liboqs): vedi sezione 5.1.
 
 ```bash
 python -m venv .venv && . .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"                             # PyNaCl, argon2-cffi, fido2, cryptography, pytest, ruff, mypy, bandit, ...
+pip install -e ".[dev]"                             # PyNaCl, argon2-cffi, fido2, cryptography>=48, pytest, ruff, mypy, bandit, ...
+# oppure, per le versioni esatte (lockfile con hash usati da lint, type-check, security e release; vedi scripts/update_locks.sh):
+# pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
 
-python -m pytest -q                                 # tutti i test Python (circa 2,5 minuti)
+python -m pytest -q                                 # tutti i test Python (circa 3-4 minuti)
 ruff check .                                        # lint
 mypy --config-file mypy.ini -p kryptogram           # tipi
 bandit -q -ll -r kryptogram                         # analisi statica di sicurezza (severità media e alta)
@@ -172,41 +202,41 @@ Note:
 
 ### 5.1 Risultati alla preparazione
 
-I numeri esatti riportati qui sono quelli osservati su `main` dopo la PR #37 (commit `9adc220`) in un ambiente Linux
-senza liboqs; il revisore deve poterli riprodurre. Eventuali differenze vanno segnalate.
+I numeri esatti riportati qui sono quelli osservati su `main` al commit `344da1b` (dopo la PR #50, 23 dicembre 2026) in un
+ambiente Linux con Python 3.13, `cryptography` 51.0.0 e Node 22, senza liboqs; il revisore deve poterli riprodurre. Eventuali differenze vanno segnalate.
 
 | Controllo | Esito osservato |
 | --- | --- |
-| `python -m pytest -q` | 1020 passati, 15 saltati. Saltati: liboqs nativa assente (SLH-DSA e backend alternativo), `blake3` e `tkinter` assenti, test dei permessi eseguito come root: vedi `pytest -rs` |
+| `python -m pytest -q` | 1129 passati, 14 saltati (1143 test raccolti). Saltati: liboqs nativa assente (9 test di `test_release.py` per SLH-DSA e 1 di `test_pq.py`), confronto con noble (rieseguito con `CI_REQUIRE_NOBLE=1` dopo `npm ci`: 2 passati), `blake3` e `tkinter` assenti, test dei permessi eseguito come root: vedi `pytest -rs` |
 | `ruff check .` | nessun problema |
-| `mypy --config-file mypy.ini -p kryptogram` | nessun problema (20 file sorgente) |
+| `mypy --config-file mypy.ini -p kryptogram` | nessun problema (21 file sorgente) |
 | `bandit -q -ll -r kryptogram` | nessuna segnalazione |
 | `tests/vectors/*.py --check`, `make_wordlist.py --check` | OK |
-| `cd web && npm ci && npm test` | 118 test passati, 0 falliti; `npm ci`: 0 vulnerabilità segnalate |
+| `cd web && npm ci && npm test` | 122 test passati, 0 falliti; `npm ci`: 0 vulnerabilità segnalate |
 | `python run_ci.py` | «Tutti gli stage superati» (7 stage) |
 
 ## 6. Mappa dei file critici per la sicurezza
 
-Righe di codice al commit di partenza (`wc -l`). Ordine di lettura consigliato: specifiche, poi `v4.py`, `kem.py`,
+Righe di codice al commit `344da1b` (`wc -l`; la tabella invecchia a ogni modifica: per il commit consegnato fanno fede `COMMIT.txt` e `wc -l` sul sorgente). Ordine di lettura consigliato: specifiche, poi `v4.py`, `kem.py`,
 `pq.py`, `identity.py`, `recovery.py`, `mcp_server.py`, `web/krg4.js`.
 
 | File | Righe | Perché è critico |
 | --- | ---: | --- |
-| `kryptogram/v4.py` | 1356 | **Cuore di KRG4**: intestazione e TLV (`_parse_fixed_header`, `_parse_tlvs`), derivazioni (`_content_key`, `_slot_key`, `_recipient_key`, `_pass_slot_key`, `hkdf_sha512`), flusso a blocchi (`encrypt_stream`, `decrypt_stream`), metadati (`_parse_meta`), padding (`padme`), apertura delle buste con destinatari (`_try_identities`, `_open_recipients_envelope`), firma prima della KDF (`verify_envelope_signature`, `_verify_signed_envelope`), scrittura atomica (`atomic_write`, `_commit`) |
-| `kryptogram/crypto.py` | 897 | NXS3 e legacy: `pack_nxs3_envelope`, `_parse_nxs3`, `_unpack_nxs3`, Argon2id (`_argon2id`, `KDF_PARAMS`, `validate_kdf_params`), `hkdf_sha256`, Ed25519, slot FIDO2 di NXS3, lettura legacy NXS2/NEXA1 |
-| `kryptogram/kem.py` | 331 | KEM ibrido ML-KEM-1024 + ECDH P-384: `_combine`, `encapsulate`, `decapsulate`, `validate_ciphertext`, `point_on_curve`, derivazione del destinatario di recupero (`recovery_keypair`), `RecipientSecretKey` (azzeramento) |
-| `kryptogram/identity.py` | 296 | File `.krgid` (chiave segreta cifrata come KRG4) e `.krgpub`: `create_identity`, `load_identity`, `parse_public`, `public_from_recovery` |
-| `kryptogram/pq.py` | 458 | Firma ibrida: `signed_message`, `sign`, `verify`, `_p384_sign`, `_p384_verify`, scelta del backend (`cryptography` o liboqs), `classify_signature` |
-| `kryptogram/recovery.py` | 859 | codex32/BIP-93 (checksum, interpolazione GF(32): `ms32_*`, `bech32_*`), `split_secret`, `recover_secret`, `parse_share`, lettura dei segreti da terminale/file |
+| `kryptogram/v4.py` | 1465 | **Cuore di KRG4**: intestazione e TLV (`_parse_fixed_header`, `_parse_tlvs`), derivazioni (`_content_key`, `_slot_key`, `_recipient_key`, `_pass_slot_key`, `hkdf_sha512`), flusso a blocchi (`encrypt_stream`, `decrypt_stream`), metadati (`_parse_meta`), padding (`padme`), apertura delle buste con destinatari (`_try_identities`, `_open_recipients_envelope`), firma prima della KDF (`verify_envelope_signature`, `_verify_signed_envelope`), scrittura atomica (`atomic_write`, `_commit`) |
+| `kryptogram/crypto.py` | 908 | NXS3 e legacy: `pack_nxs3_envelope`, `_parse_nxs3`, `_unpack_nxs3`, Argon2id (`_argon2id`, `KDF_PARAMS`, `validate_kdf_params`), `hkdf_sha256`, Ed25519, slot FIDO2 di NXS3, lettura legacy NXS2/NEXA1 |
+| `kryptogram/kem.py` | 351 | KEM ibrido ML-KEM-1024 + ECDH P-384: `_combine`, `encapsulate`, `decapsulate`, `validate_ciphertext`, `point_on_curve`, derivazione del destinatario di recupero (`recovery_keypair`), `RecipientSecretKey` (azzeramento) |
+| `kryptogram/identity.py` | 317 | File `.krgid` (chiave segreta cifrata come KRG4) e `.krgpub`: `create_identity`, `load_identity`, `parse_public`, `public_from_recovery` |
+| `kryptogram/pq.py` | 461 | Firma ibrida: `signed_message`, `sign`, `verify`, `_p384_sign`, `_p384_verify`, scelta del backend (`cryptography` o liboqs), `classify_signature` |
+| `kryptogram/recovery.py` | 890 | codex32/BIP-93 (checksum, interpolazione GF(32): `ms32_*`, `bech32_*`), `split_secret`, `recover_secret`, `parse_share`, lettura dei segreti da terminale/file |
 | `kryptogram/fido2.py` | 658 | `YubikeyPrfProvider` (hmac-secret/PRF), `FakePrfProvider` (solo test), `CredentialStore`, descrittori delle credenziali |
-| `kryptogram/mcp_server.py` | 503 | Server MCP: `BlindPolicy` (`_resolve`, `_open_source`, `_output_path`, `_resolve_loose`, `encrypt_file`, `verify_file`), `load_config`, `build_server` |
-| `kryptogram/viewer.py` | 566 | `view`/`open`: chiaro temporaneo (`default_tmp_base`, `_wipe_file`, `wipe_directory`), `sanitize_for_terminal`, `sanitize_filename` |
-| `kryptogram/tools.py` | 764 | `scan` (classificazione di buste), `migrate_to_v4_stream` (chiaro solo in RAM), generatore di passphrase |
-| `kryptogram/cli.py` | 1542 | Ordine delle operazioni (`_cmd_decrypt_v4`: firma → segreti → decifratura), lettura delle passphrase (`read_passphrase`, `_read_secret_line`), ganci di test (`_kdf_for_encrypt`, `_get_provider`), `cmd_migrate`, `cmd_identity` |
+| `kryptogram/mcp_server.py` | 557 | Server MCP: `BlindPolicy` (`_resolve`, `_open_source`, `_output_path`, `_resolve_loose`, `encrypt_file`, `verify_file`), `load_config`, `build_server` |
+| `kryptogram/viewer.py` | 573 | `view`/`open`: chiaro temporaneo (`default_tmp_base`, `_wipe_file`, `wipe_directory`), `sanitize_for_terminal`, `sanitize_filename` |
+| `kryptogram/tools.py` | 731 | `scan` (classificazione di buste), `migrate_to_v4_stream` (chiaro solo in RAM), generatore di passphrase |
+| `kryptogram/cli.py` | 1589 | Ordine delle operazioni (`_cmd_decrypt_v4`: firma → segreti → decifratura), lettura delle passphrase (`read_passphrase`, `_read_secret_line`), ganci di test (`_kdf_for_encrypt`, `_get_provider`), `cmd_migrate`, `cmd_identity` |
 | `web/krg4.js` | 834 | KRG4 nel browser (sola apertura e verifica): `hkdfSha512`/`hmacSha512` costruiti su SHA-512 di libsodium, `parse`, `parseTlvs`, `parseMeta`, `signedMessage`, firma ibrida (ML-DSA con noble, ECDSA P-384 con WebCrypto), `decrypt` |
 | `web/nxs3.js` | 648 | NXS3 nel browser (cifra e decifra, verifica Ed25519), slot FIDO2 |
-| `web/kdf-worker.js` | 91 | Argon2id in Web Worker (hash-wasm) |
-| `web/kdf-client.js` | 126 | Client del worker, ripiego sul thread principale |
+| `web/kdf-worker.js` | 92 | Argon2id in Web Worker (hash-wasm) |
+| `web/kdf-client.js` | 130 | Client del worker, ripiego sul thread principale |
 | `app.js` | 1810 | Interfaccia: gestione di passphrase, file, WebAuthn/PRF, etichette delle firme (`web/siglabels.js`, 49 righe) |
 | `index.html` | — | Politica CSP (`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; ...`) |
 | `web/vendor/` | — | `libsodium-sumo.js` e `libsodium-wrappers.js` (libsodium 0.8.4), `hashwasm-argon2.umd.min.js` (hash-wasm 4.13.0), `noble-pq.min.js` (bundle riproducibile di `@noble/post-quantum` 0.8.0: solo `ml_dsa87.verify` e `sha3_256`); file minificati, si verificano con gli hash di `web/vendor/README.md` |

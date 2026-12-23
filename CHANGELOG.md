@@ -4,12 +4,44 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
-### Dipendenze: `cryptography` minimo 48
+### Documentazione: allineamento dopo l'audit (PR #51)
+- Solo documentazione e commenti, nessun cambio a codice, formati o vettori. `README.md`, `docs/MANUALE.md`, `SECURITY.md`,
+  `web/README.md`: lockfile e `scripts/update_locks.sh`, matrice CI (macOS solo 3.10, non bloccante), `identity list --full` e
+  `recipient_rid`, filtri e dimensioni dell'MCP, cosa si azzera in memoria e cosa no, limiti aperti KI-26 (passphrase senza
+  normalizzazione Unicode) e AUD-10 (nessun key commitment). Specifiche: nota sulla passphrase UTF-8 e su AUD-10 (la
+  bozza di KRG4 resta «anteprima»).
+- Pacchetto per il revisore: sezione «Decisioni in sospeso» in `docs/review/REVIEW.md` con le opzioni, nuova Q31
+  in `QUESTIONS.md`, righe di codice e risultati dei test aggiornati (1129 test Python, 122 test web), minimo
+  `cryptography>=48` in `PRIMITIVES.md` e `pq-design.md`, tabella di stato di `AUDIT_2026-12.md` con le PR giuste.
+  `CONTINUA.md` e `LOCAL_TODO.md` aggiornati; voci di questo changelog ordinate e con il numero di PR.
+
+### CI: macOS non bloccante, interoperabilita' indipendente (PR #50)
+- Il job macOS (`continue-on-error`) e' informativo: il job di interoperabilita' non dipende piu' da `test-matrix`, cosi' un runner macOS mai assegnato non lo fa saltare. Linux e Windows restano bloccanti.
+
+### CI: runner macOS esplicito e timeout (PR #49)
+- I job `Test (..., macos-latest)` restavano senza runner e venivano annullati dopo 15-30 minuti, rendendo rossa la CI senza errori di codice. La matrice mantiene il nome `macos-latest`, ma ora usa il runner `macos-15`; aggiunto `timeout-minutes: 30` ai test. Su macOS resta solo Python 3.10 (capacita' dei runner scarsa); Linux e Windows coprono tutte le versioni.
+
+### Dipendenze: `cryptography` minimo 48 (PR #48)
 - Il minimo dichiarato passa da 47 a 48 (`pyproject.toml`, `requirements-dev.txt`, messaggi d'errore, documenti). Con 47.0.0 il backend
   non offre ML-KEM-1024 e ML-DSA-87 (`PQBackendUnavailableError`, 78 test falliti in un ambiente pulito); con 48.0.0 i test KEM, destinatari e
   firma passano. I lockfile (51.0.1) non cambiano.
 
-### Allineamento `meta.ts`, nota del worker KDF, header HTTP e test (AUD-11, AUD-15, AUD-16, KI-16)
+### Sicurezza: meno copie dei segreti in memoria (KI-5, PR #47)
+- `identity from-recovery` non azzerava la chiave segreta derivata dalle quote: ora lo fa appena ottenuta la chiave
+  pubblica. Se il calcolo della chiave pubblica fallisce, `kem.generate` e `kem.recovery_keypair` azzerano la segreta.
+- `load_identity` legge la chiave dal buffer decifrato senza copiarla in `bytes`; `create_identity` la codifica in un
+  `bytearray` azzerato anche su errore; il segreto di recupero non e' piu' convertito in `bytes`.
+- Azzerati anche: ingressi concatenati di HKDF (slot YubiKey, destinatari), buffer dei blocchi in cifratura KRG4, buffer
+  dei metadati in decifratura, chiaro parziale di `unpack_krg4` se la decifratura fallisce. Meno copie del chiaro
+  in `pack_nxs3_envelope` e nella migrazione a KRG4.
+- `repr` di `CompositeSecretKey` non mostra piu' seed e scalare (potevano finire in log e traceback).
+- **Limiti residui** (Python e librerie): passphrase, chiavi derivate, DEK, chiavi di firma e blocchi di chiaro sono
+  `str`/`bytes` non azzerabili. In KRG4 le chiavi sono rilasciate prima dello streaming, non azzerate. Elenco completo in
+  `SECURITY.md`, «Segreti in memoria».
+- Nuovo modulo interno `kryptogram/_memory.py`, test in `tests/test_memory_wipe.py`. Formati, vettori e firme delle API
+  invariati.
+
+### Allineamento `meta.ts`, nota del worker KDF, header HTTP e test (AUD-11, AUD-15, AUD-16, KI-16, PR #46)
 - **AUD-11 / KI-16**: `meta.ts` oltre 2^53-1 era accettato da Python e rifiutato dal Web Terminal. Ora Python rifiuta
   `|ts| > 2^53-1` sia in cifratura (`ValueError`) sia in lettura (`EnvelopeError`), per KRG4 e NXS3; `web/nxs3.js` richiede
   un intero sicuro (prima `JSON.parse` poteva dare un float arrotondato). Nessun vettore ne' busta legittima usa valori
@@ -29,10 +61,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   `KRYPTOGRAM_ALLOW_TEST_HOOKS=1` e ripristina l'ambiente); nuovo test che enumera gli strumenti realmente registrati
   nel server MCP (via SDK), verifica che nessuno decifri/legga contenuti (`test_no_decrypt_surface` resta).
 
-### CI: macOS non bloccante
-- Il job macOS (`continue-on-error`) e' informativo: il job di interoperabilita' non dipende piu' da `test-matrix`, cosi' un runner macOS mai assegnato non lo fa saltare. Linux e Windows restano bloccanti.
-
-### Server MCP: filtri per nome, metadati e impronta del destinatario (AUD-12, AUD-13, AUD-14)
+### Server MCP: filtri per nome, metadati e impronta del destinatario (AUD-12, AUD-13, AUD-14, PR #45)
 - **AUD-12**: i filtri per nome non si aggirano piu' con i flussi alternativi NTFS (`file.krgid::$DATA`): ogni nome con
   `:` e' rifiutato (anche su Linux). Il confronto e' normalizzato (NFKC, minuscole, senza spazi/punti finali) e per
   parole, non per sottostringa: `aliquota.pdf` e `quotazioni.xlsx` ora si cifrano; restano bloccati `*.krgid` (anche
@@ -46,25 +75,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   della chiave `recipient` caricata, il server non parte. `kryptogram identity list --full` mostra il rid completo.
   Senza il campo nulla cambia. Documentato in `docs/mcp.md` e `docs/MANUALE.md`.
 
-### CI: runner macOS esplicito e timeout
-- I job `Test (..., macos-latest)` restavano senza runner e venivano annullati dopo 15-30 minuti, rendendo rossa la CI senza errori di codice. La matrice mantiene il nome `macos-latest`, ma ora usa il runner `macos-15`; aggiunto `timeout-minutes: 30` ai test. Su macOS resta solo Python 3.10 (capacita' dei runner scarsa); Linux e Windows coprono tutte le versioni.
-
-### Sicurezza: meno copie dei segreti in memoria (KI-5)
-- `identity from-recovery` non azzerava la chiave segreta derivata dalle quote: ora lo fa appena ottenuta la chiave
-  pubblica. Se il calcolo della chiave pubblica fallisce, `kem.generate` e `kem.recovery_keypair` azzerano la segreta.
-- `load_identity` legge la chiave dal buffer decifrato senza copiarla in `bytes`; `create_identity` la codifica in un
-  `bytearray` azzerato anche su errore; il segreto di recupero non e' piu' convertito in `bytes`.
-- Azzerati anche: ingressi concatenati di HKDF (slot YubiKey, destinatari), buffer dei blocchi in cifratura KRG4, buffer
-  dei metadati in decifratura, chiaro parziale di `unpack_krg4` se la decifratura fallisce. Meno copie del chiaro
-  in `pack_nxs3_envelope` e nella migrazione a KRG4.
-- `repr` di `CompositeSecretKey` non mostra piu' seed e scalare (potevano finire in log e traceback).
-- **Limiti residui** (Python e librerie): passphrase, chiavi derivate, DEK, chiavi di firma e blocchi di chiaro sono
-  `str`/`bytes` non azzerabili. In KRG4 le chiavi sono rilasciate prima dello streaming, non azzerate. Elenco completo in
-  `SECURITY.md`, «Segreti in memoria».
-- Nuovo modulo interno `kryptogram/_memory.py`, test in `tests/test_memory_wipe.py`. Formati, vettori e firme delle API
-  invariati.
-
-### Sicurezza: DoS dell'armatura kg32 e eco della quota codex32 (AUD-2, AUD-3)
+### Sicurezza: DoS dell'armatura kg32 e eco della quota codex32 (AUD-2, AUD-3, PR #43)
 - **AUD-2**: `glyphs.dearmor` calcolava le correzioni (~60 ms a riga, 0,9 s per KiB) per OGNI riga errata: un file `.kg` o
   una «chiave pubblica» ostili di pochi KiB bloccavano la CLI per minuti. Ora le correzioni sono cercate solo per le prime
   3 righe errate (le altre sono segnalate senza correzione) e il messaggio d'errore elenca al massimo 10 righe. Un'armatura
@@ -78,10 +89,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - Test di regressione in `tests/test_glyphs.py`, `tests/test_recovery.py`, `tests/test_cli_v2.py`; documentazione allineata
   (`docs/MANUALE.md`, `docs/spec-kg32.md`, `docs/spec-recovery.md`).
 
-### Documentazione: rapporto di audit
-- Aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
-
-### Catena di fornitura e CI (KI-6, AUD-7, AUD-8, AUD-9)
+### Catena di fornitura e CI (KI-6, AUD-7, AUD-8, AUD-9, PR #42)
 - Tutte le GitHub Actions fissate per SHA di commit con commento di versione; `pypa/gh-action-pypi-publish` (era il ramo
   `release/v1`) fissata su `v1.14.3`. Dependabot `github-actions` aggiorna SHA e commento.
 - `mcp>=1.2,<3` (provate 1.30.0 e 2.4.0), `argon2-cffi<26`; `pip-audit` aggiunto all'extra `dev`.
@@ -90,9 +98,8 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   `lint`, `type-check`, `security`. `pip-audit` controlla runtime + extra, sviluppo e strumenti di release.
 - Release: `attest` solo per i tag `refs/tags/v*`; verifica documentata con `--source-ref` e `--signer-workflow`.
 - `web/test/vendor.test.js` confronta libsodium e hash-wasm con `node_modules` (da `npm ci`), non solo col README.
-- Documentazione: aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate).
 
-### Sicurezza: PSK senza FIDO2, avviso sui segreti di recupero forniti a mano, parziali orfani (AUD-4, AUD-5, AUD-6)
+### Sicurezza: PSK senza FIDO2, avviso sui segreti di recupero forniti a mano, parziali orfani (AUD-4, AUD-5, AUD-6, PR #41)
 - **AUD-4**: `encrypt_stream(psk=True, fido2=...)` e `encrypt --v4 --psk --fido2` sono ora rifiutati con un errore
   chiaro: gli slot FIDO2 aprono la DEK con passphrase + YubiKey senza identita', quindi «identita' E passphrase» non
   era una proprieta' crittografica. Le buste PSK+FIDO2 gia' create restano leggibili, ma solo dagli slot dei
@@ -114,7 +121,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   Aggiornati `docs/spec-krg4-recipients.md`, `docs/spec-krg4.md`, `docs/spec-recovery.md`, `docs/MANUALE.md`,
   `README.md`, `SECURITY.md`, `docs/review/QUESTIONS.md`.
 
-### Sicurezza: l'MCP non puo' piu' sovrascrivere buste esistenti (AUD-1, KI-11)
+### Sicurezza: l'MCP non puo' piu' sovrascrivere buste esistenti (AUD-1, KI-11, PR #40)
 - Rimosso del tutto il parametro `overwrite` dallo strumento MCP `encrypt_file` (firma, docstring, schema JSON). Se la
   destinazione esiste, errore chiaro «il file esiste: scegli un altro nome» e la busta resta intatta byte per byte: un'AI
   compromessa non puo' piu' distruggere l'unica copia di un file cifrato. Nessun suffisso automatico (il nome derivato
@@ -123,6 +130,12 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - Documentazione allineata (`docs/mcp.md`, `SECURITY.md`, `THREAT_MODEL.md`, `QUESTIONS.md`, `LOCAL_TODO.md`);
   KI-11 ora «corretto in questa PR» (resta accettato solo il riempimento del disco).
 - Nuovi test: PoC AUD-1, `overwrite` extra via SDK MCP, percorsi in stile Windows.
+
+### Documentazione: rapporto di audit e stato delle correzioni (PR #39, #44)
+- Aggiunto `docs/review/AUDIT_2026-12.md`, rapporto dell'audit indipendente (nessun finding Critico o Alto; AUD-1..AUD-16, in correzione con PR dedicate). La PR #44 aggiorna lo stato dei finding AUD-1..9 nel rapporto, in `KNOWN_ISSUES.md` (KI-6 corretto in #42, KI-11 in #40) e in `CONTINUA.md`.
+
+### Documentazione: allineamento finale allo stato di main (PR #38)
+- `docs/review/KNOWN_ISSUES.md` con i riferimenti alle PR #33, #35, #36, #37 e il riepilogo; `CONTINUA.md`, `LOCAL_TODO.md`, `README.md`, `web/README.md` e il pacchetto `docs/review/` allineati allo stato di `main`. Solo documentazione.
 
 ### Ganci di test protetti da consenso esplicito (KI-4, PR #36)
 - `KRYPTOGRAM_TEST_FAST_KDF=1` e `KRYPTOGRAM_TEST_FAKE_FIDO2=1` non bastano piu': servono anche `KRYPTOGRAM_ALLOW_TEST_HOOKS=1`
@@ -157,7 +170,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 ### Pacchetto per la revisione di sicurezza esterna (PR #34)
 - Nuova cartella `docs/review/`: `REVIEW.md` (punto d'ingresso, con riassunto in inglese: perimetro, come ottenere/verificare
   il codice e far girare i test, mappa dei file critici, come segnalare), `PRIMITIVES.md` (primitive, librerie e versioni,
-  costruzioni specifiche da guardare), `THREAT_MODEL.md`, `QUESTIONS.md` (30 domande mirate con file e funzione) e
+  costruzioni specifiche da guardare), `THREAT_MODEL.md`, `QUESTIONS.md` (30 domande mirate con file e funzione; poi 31 con Q31 su AUD-10) e
   `KNOWN_ISSUES.md` (limiti e rischi residui con stato accettato / da correggere / da verificare).
 - `scripts/make_review_bundle.py` crea l'archivio riproducibile `krg-review-<commit>.tar.gz` (sorgente del commit,
   `docs/review/`, `COMMIT.txt`, `MANIFEST.sha256`; timestamp e ordine deterministici da `SOURCE_DATE_EPOCH` o dalla data
@@ -165,18 +178,26 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - Collegamenti da `README.md`, `SECURITY.md` (sezione «Revisione esterna»), `LOCAL_TODO.md` (sezione 10, passi per
   l'utente) e `CONTINUA.md`. Solo documentazione e script: nessuna modifica a codice del programma, test esistenti o specifiche.
 
-### Dipendenze
-- Web Terminal: `@noble/post-quantum` 0.7.1 -> 0.8.0 (hashes/curves 2.5.0); bundle `noble-pq.min.js` ricostruito (stesso
+### CI: mypy 2.5 e test instabile (PR #31)
+- `kryptogram/fido2.py`: annotazione di tipo in `_hid_devices` (`no-any-return` di mypy 2.5.0), senza cambi di comportamento.
+- `tests/test_verify_before_unlock.py::test_pinned_hash_mismatch_detected_and_no_output`: una volta su 256 l'ultimo byte del prefisso era gia' `0x00` e il test non cambiava nulla; ora inverte un bit.
+
+### Dipendenze (Dependabot: PR #24, #25, #26, #27, #28, #30)
+- GitHub Actions: `attest-build-provenance` 2 -> 4 (#24), `download-artifact` 4 -> 8 (#25), `upload-artifact` 4 -> 7 (#26), `attest-sbom` 2 -> 4 (#28), `cache` 4 -> 6 (#30).
+- Web Terminal (solo test): `jsdom` 31.2.0 -> 31.3.0 (#27).
+
+### Dipendenze: `@noble/post-quantum` 0.8.0 (PR #32)
+- Web Terminal: `@noble/post-quantum` 0.7.1 -> 0.8.0 (hashes/curves 2.5.0); bundle `noble-pq.min.js` ricostruito (stesso Sostituisce la PR #29 di Dependabot.
   `mlDsa87Verify`/`sha3_256`, API invariata), nuovo sha256 in `web/vendor/README.md`. Vettori KRG4 e KEM ibrido invariati.
 
-### Migrazione a KRG4: chiaro solo in RAM
+### Migrazione a KRG4: chiaro solo in RAM (PR #23)
 - `tools.migrate_to_v4_stream`: il chiaro intermedio resta in un `bytearray` in memoria (azzerato a fine lavoro, anche
   in caso di errore); eliminato lo spool su disco (cartella temporanea + file 0600). La verifica finale resta.
 - `kryptogram migrate --to v4`: la busta KRG4 viene scritta direttamente con `v4.atomic_write` (`.partial` 0600 in
   esclusiva, rinomina atomica, nessun file a errore) invece di essere costruita in memoria. `migrate_to_v4` invariata.
 - `v4.atomic_write` apre il parziale in lettura/scrittura (`w+b`) per consentire la verifica per rilettura.
 
-### Verifica della firma prima dello sblocco (CLI)
+### Verifica della firma prima dello sblocco (CLI) (PR #22)
 - `decrypt` di buste KRG4 firmate verifica firma ibrida e policy (`--verify-key`/`--require-signature`) **prima** di
   chiedere passphrase o quote e di sbloccare l'identita' (`--identity`/`--recovery`): con firma non valida o policy non
   rispettata errore uniforme, nessuna richiesta di segreti, nessun file in uscita. Prima passata in streaming
@@ -184,18 +205,18 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
   se il file cambia tra le due passate fallisce. Formato e specifica invariati; `view`/`open` non cambiano (non
   usano identita').
 
-### Dipendenze (batch Dependabot #11, #12, #13, #16, #17)
+### Dipendenze (PR #21; sostituisce le PR di Dependabot #11, #12, #13, #16; #17, jsdom 31.2.0, unita a parte)
 - GitHub Actions: `actions/checkout` v4 -> v7, `actions/setup-python` v5 -> v7, `actions/setup-node` v4 -> v7 in `ci.yml` e `release.yml` (solo versioni; permessi e logica invariati).
 - `pip-audit>=2.10.1` in `requirements-dev.txt`; `jsdom` 31.0.1 -> 31.1.0 (versione esatta) in `web/`.
 
-### Server MCP «AI cieca»
+### Server MCP «AI cieca» (PR #18)
 - `kryptogram/mcp_server.py` (extra `mcp`, comando `kryptogram-mcp`): server MCP su stdio per il mini PC Proxmox con
   soli strumenti `encrypt_file`, `list_files`, `scan`, `verify_file`, `public_identity`; nessuna decifratura.
 - Configurazione TOML/JSON con chiavi pubbliche e allowlist di cartelle; avvio rifiutato con config non valida o con
   un `.krgid`. Percorsi risolti (symlink compresi) dentro l'allowlist, file aperti con `O_NOFOLLOW`, rifiuto di
   `.krgid`, quote, dispositivi e FIFO; destinazioni solo `.krg`; log senza percorsi né contenuti. `docs/mcp.md`.
 
-### Fase C: destinatari a chiave pubblica e «AI cieca» (anteprima)
+### Fase C: destinatari a chiave pubblica e «AI cieca» (anteprima) (PR #10)
 - KRG4 con destinatari (`docs/spec-krg4-recipients.md`): KEM ibrido **ML-KEM-1024 + ECDH P-384** (`kryptogram/kem.py`,
   confrontato byte per byte con `@noble/post-quantum`), DEK avvolta per ogni destinatario (da 1 a 16, nessun
   identificativo nella busta), slot passphrase facoltativo (`PASS_SLOT`) e modalità `--psk`; `kdf_id` 0 (nessuna KDF) per
@@ -309,7 +330,7 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - `kryptogram calibrate` e profili KDF con nome (`profiles.json`, `encrypt --profile NOME`).
 - Armatura kg32 (`armor` / `dearmor`, bech32m BIP-350 con 32 glifi o ASCII, checksum per riga, correzione suggerita)
   e Sigillo KryptoGram (`sigil`: randomart stile OpenSSH, nome pronunciabile, impronta); `docs/spec-kg32.md`.
-- Prototipo `kryptogram_pq.py` di firma ibrida ML-DSA-87 + ECDSA P-384 (`cryptography >= 47`, extra `pq`) e
+- Prototipo `kryptogram_pq.py` di firma ibrida ML-DSA-87 + ECDSA P-384 (`cryptography >= 47`, extra `pq`; minimo poi portato a 48, PR #48) e
   `docs/pq-design.md`; non ancora usato nel formato delle buste.
 
 ### Sicurezza

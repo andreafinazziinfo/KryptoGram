@@ -18,6 +18,10 @@ limiti residui accettati); **da correggere** 1 (KI-7);
 **da verificare** 9 (KI-1, KI-8, KI-14, KI-21, KI-23, KI-25, KI-26, KI-27, KI-29); **accettato** 10 (KI-3, KI-9, KI-10,
 KI-12, KI-13, KI-15, KI-17, KI-20, KI-22, KI-24).
 
+Decisioni del proprietario ancora **in sospeso** (descritte in `REVIEW.md`, «Decisioni in sospeso»): KI-26 (normalizzazione
+Unicode della passphrase) e AUD-10 (key commitment nelle buste multi-destinatario, finding del rapporto
+`AUDIT_2026-12.md`, che non ha una voce KI propria). Entrambe richiedono di cambiare derivazione o formato.
+
 Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto: è un'informazione preziosa.
 
 ## 1. Limiti dichiarati in `SECURITY.md` e nella documentazione
@@ -68,7 +72,7 @@ Non erano in alcun elenco precedente; sono **ipotesi del proprietario da conferm
 | KI-23 | **`_open_partial` cancella un `.partial` preesistente** con lo stesso nome (anche se non creato dal programma) prima di ricrearlo; nel server MCP il nome di destinazione `.krg` determina quindi un possibile `X.krg.partial` cancellato | da verificare (basso) | `v4._open_partial` |
 | KI-24 | **Il chiaro di una decifratura è scritto nel `.partial` (0600) prima della verifica del blocco `FINAL`** (poi cancellato su errore); `decrypt_stream` su un file object scrive man mano e l'uso dell'uscita prima del ritorno senza eccezioni è responsabilità del chiamante (documentato nella docstring) | accettato | `v4.decrypt_stream`, `decrypt_file` |
 | KI-25 | **HKDF/HMAC implementati nel progetto** (tre copie in Python e una in JavaScript, HMAC-SHA-512 costruito a mano nel browser), non da libreria. HKDF-SHA-512 è confrontato con `cryptography` in un test; mancano vettori ufficiali per HMAC-SHA-512 del browser | da verificare | `v4.hkdf_sha512`, `kem._hkdf_sha512`, `crypto.hkdf_sha256`, `web/krg4.js` (`hmacSha512`, `hkdfSha512`) |
-| KI-26 | **Nessuna normalizzazione Unicode della passphrase** prima di UTF-8 e Argon2id: la stessa passphrase con accenti può dare chiavi diverse su sistemi che compongono diversamente i caratteri | da verificare | `cli.read_passphrase`, `crypto._argon2id`, `web/*.js` |
+| KI-26 | **Nessuna normalizzazione Unicode della passphrase** prima di UTF-8 e Argon2id: la stessa passphrase con accenti può dare chiavi diverse su sistemi che compongono diversamente i caratteri | da verificare (**decisione del proprietario in sospeso**: opzioni in `REVIEW.md`, «Decisioni in sospeso»; avvisi all'utente già in `README.md`, `MANUALE.md`, `SECURITY.md`) | `cli.read_passphrase`, `crypto._argon2id`, `web/*.js` |
 | KI-27 | **Parametri KDF ostili prima dell'autenticazione**: l'intestazione di una busta non firmata può imporre fino a 1 GiB di memoria, t = 10, p = 16 prima di qualsiasi verifica (limiti come difesa DoS); nel browser il costo ricade sulla pagina | da verificare | `crypto.validate_kdf_params`, `v4._parse_fixed_header`, `web/kdf-worker.js` |
 | KI-28 | **Documentazione non allineata** a `package.json`: `web/README.md` e parte di `docs/pq-design.md` e della CI (`NOBLE_VERSION: "0.7.1"` nel job `release-tools`) citavano `@noble/post-quantum` 0.7.1, mentre la versione vendorizzata è 0.8.0; il docstring iniziale di `kryptogram/pq.py` parla ancora di «prototipo… non collegato al formato busta» | corretto in PR #35 (documentazione e docstring di `pq.py`; nessun cambio di codice) | `web/README.md`, `docs/pq-design.md`, `.github/workflows/ci.yml`, `kryptogram/pq.py` |
 | KI-29 | **Mancano misure di temporizzazione** sulle promesse «tempo costante» a livello di protocollo (provare tutti gli slot e identità) e prove di robustezza con parametri estremi (file di molti GiB, 16 destinatari, `chunk_size` minimo) | da verificare | `v4._try_identities`, `tests/test_fuzzing_properties.py` |

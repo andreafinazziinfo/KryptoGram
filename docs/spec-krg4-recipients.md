@@ -104,6 +104,15 @@ presenti in buste legacy sono ignorati, vedi sopra).
 Il tempo dei tentativi non deve rivelare quale slot ha funzionato oltre al minimo inevitabile (provare tutti gli slot
 anche dopo un successo è raccomandato).
 
+## Da verificare: key commitment (AUD-10, decisione aperta)
+
+Nelle buste con piu' destinatari ogni slot avvolge la DEK con XChaCha20-Poly1305 e il flusso e' un secretstream, che non
+sono AEAD «committing»: un mittente malevolo potrebbe in teoria costruire slot con DEK diverse e blocchi che si
+autenticano con piu' chiavi, cosi' che la stessa busta si apra in modo diverso con identita' e recupero. Non e' stato
+costruito un attacco (nessun «invisible salamander» provato) e l'impatto e' basso per un utente singolo. Aggiungere un
+impegno sulla DEK (ad esempio un valore derivato con HKDF dalla DEK, nel TLV o nel primo blocco) cambierebbe il formato:
+questa specifica **non** lo prevede finche' non c'e' una decisione (`docs/review/AUDIT_2026-12.md`, AUD-10).
+
 ## Vettori
 
 `tests/vectors/krg4_recipients_vectors.json`, di sola decifratura: identità con seed fissi, destinatario di recupero da
