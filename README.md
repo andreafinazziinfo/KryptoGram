@@ -143,7 +143,7 @@ Le passphrase si leggono **solo** dal terminale (senza eco). Per automazioni (es
 serve il flag esplicito `--passphrase-stdin`; le passphrase non vengono mai accettate da argomenti o variabili
 d'ambiente. `encrypt` interattivo chiede la passphrase due volte.
 
-Le lettere accentate funzionano allo stesso modo su ogni sistema: la passphrase è normalizzata (Unicode NFKC) prima della
+Le lettere accentate funzionano allo stesso modo su ogni sistema: la passphrase è normalizzata (Unicode NFC) prima della
 derivazione della chiave. I file cifrati con versioni precedenti si aprono ancora; se compare l'avviso «passphrase non
 normalizzata», ricifrali (dettagli in [docs/MANUALE.md](./docs/MANUALE.md), sezione 2).
 

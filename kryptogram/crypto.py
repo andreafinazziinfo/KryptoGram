@@ -235,8 +235,8 @@ def derive_key_argon2id(
 ) -> bytes:
     """Deriva una chiave a 256 bit con Argon2id (nessun fallback).
 
-    La passphrase e' normalizzata NFKC (KI-26). Qui non c'e' un dato autenticato che dica se la chiave e' giusta, quindi
-    non c'e' un secondo tentativo: chi ha chiavi derivate in passato da una passphrase con caratteri che NFKC modifica
+    La passphrase e' normalizzata NFC (KI-26). Qui non c'e' un dato autenticato che dica se la chiave e' giusta, quindi
+    non c'e' un secondo tentativo: chi ha chiavi derivate in passato da una passphrase con caratteri che NFC modifica
     le ritrova con ``normalize=False`` (forma grezza). Per passphrase solo ASCII non cambia nulla.
 
     ``pepper`` (opzionale, segreto di infrastruttura) viene mescolato con HMAC-SHA256 prima della
@@ -850,7 +850,7 @@ def unpack_envelope(
     senza chiavetta o con il fattore sbagliato la decifratura fallisce (``AuthenticationError`` generico se lo
     unwrap non riesce, ``Fido2NoDeviceError`` se nessuna chiavetta adatta e' presente).
 
-    Passphrase (KI-26): si prova la forma normalizzata NFKC; solo se l'autenticazione fallisce e la forma grezza e'
+    Passphrase (KI-26): si prova la forma normalizzata NFC; solo se l'autenticazione fallisce e la forma grezza e'
     diversa si prova anche quella (al massimo una KDF in piu'; ``legacy_passphrase`` = True nel risultato).
     """
     if not passphrase:

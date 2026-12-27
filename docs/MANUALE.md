@@ -96,11 +96,13 @@ Le passphrase si digitano **solo nel terminale** (senza eco). Mai da argomenti o
 ### Passphrase con accenti e caratteri speciali
 
 La stessa lettera `é` può arrivare dalla tastiera in due modi: un carattere solo, oppure `e` più un accento separato. Prima
-davano chiavi diverse. Ora KryptoGram **normalizza** la passphrase (Unicode NFKC) prima di usarla, nella CLI e nella Web
+davano chiavi diverse. Ora KryptoGram **normalizza** la passphrase (Unicode NFC) prima di usarla, nella CLI e nella Web
 Terminal:
 
 - i file **nuovi** si aprono da Windows, Android, macOS e browser, comunque sia composto l'accento;
 - con una passphrase **senza accenti** (solo ASCII, come quelle di `passgen`) non cambia nulla;
+- caratteri davvero diversi restano diversi: la legatura `ﬁ` non è `fi`, le lettere a larghezza piena non sono quelle
+  normali;
 - i file **vecchi** si aprono ancora: se la forma normalizzata non funziona, KryptoGram prova una volta quella
   originale. In quel caso (e quando sbagli una passphrase di questo tipo) l'attesa raddoppia;
 - se vedi l'avviso «**file cifrato con passphrase non normalizzata**», decifra il file e cifralo di nuovo: da quel momento

@@ -97,23 +97,23 @@ chunk_ad    = SHA-512(PREFIX)          # PREFIX = PREFIX0 || ss_header, uguale p
 La passphrase è una stringa Unicode; i byte in ingresso ad Argon2id sono definiti così (KI-26):
 
 ```
-nfkc = UTF-8(NFKC(passphrase))        # Unicode Standard Annex #15
+nfc  = UTF-8(NFC(passphrase))         # Unicode Standard Annex #15
 raw  = UTF-8(passphrase)              # forma grezza: solo per aprire i file esistenti
 ```
 
-1. **Cifratura**: si DEVE usare `nfkc`. Il formato della busta non cambia e non registra quale forma è stata usata.
-2. **Decifratura**: si prova `nfkc`. Solo se l'**autenticazione** fallisce **e** `raw ≠ nfkc` si ripete la derivazione con
+1. **Cifratura**: si DEVE usare `nfc`. Il formato della busta non cambia e non registra quale forma è stata usata.
+2. **Decifratura**: si prova `nfc`. Solo se l'**autenticazione** fallisce **e** `raw ≠ nfc` si ripete la derivazione con
    `raw`, per le buste create prima di questa regola. Al massimo **un** secondo tentativo, mai altri; gli errori diversi
    dall'autenticazione (formato, firma, policy, chiavetta assente, memoria) non lo fanno scattare.
 3. **Costo**: il secondo tentativo è un'altra Argon2id con gli stessi parametri della busta. Capita solo quando
-   l'apertura fallisce e la passphrase non è già normalizzata. Con passphrase solo ASCII `raw = nfkc`: byte, risultato e
+   l'apertura fallisce e la passphrase non è già normalizzata. Con passphrase solo ASCII `raw = nfc`: byte, risultato e
    costo sono quelli di sempre. I controlli di limiti, firma e policy restano **prima** di ogni KDF.
 4. **Errori**: se falliscono entrambi i tentativi l'errore è lo stesso di un tentativo solo. Se apre la forma grezza,
    l'implementazione DOVREBBE avvisare (`legacy_passphrase` in Python, `legacyPassphrase` nel web), senza mostrare la
    passphrase.
 5. **YubiKey**: l'output PRF non dipende dalla passphrase e si riusa nel secondo tentativo (un solo PIN e un solo tocco).
 6. **Dove si vede il fallimento**: con YubiKey, PASS_SLOT o PSK è l'unwrap della DEK; con la sola passphrase è il primo
-   blocco dello stream, che il decifratore controlla **prima** di emettere metadati o dati (solo se `raw ≠ nfkc`). Un
+   blocco dello stream, che il decifratore controlla **prima** di emettere metadati o dati (solo se `raw ≠ nfc`). Un
    errore nei blocchi successivi non fa scattare il secondo tentativo. Gli slot provati con un'identità senza PSK non
    dipendono dalla passphrase e si provano una volta sola.
 7. **Identità** (`.krgid`): sono buste KRG4, vale la stessa regola.
@@ -124,9 +124,10 @@ stabile per i caratteri già assegnati, ma un carattere aggiunto a Unicode di re
 da due sistemi con tabelle Unicode di versioni diverse (Python 3.10: Unicode 13; versioni e browser più recenti: tabelle
 più nuove).
 
-NFKC è la scelta del progetto, tra le due forme indicate da NIST SP 800-63B rev. 3 (NFKC o NFKD); la rev. 4 indica NFC.
-Rispetto a NFC unifica anche i caratteri di compatibilità (`ﬁ` = `fi`, larghezza piena = normale, spazio unificatore =
-spazio).
+**Perché NFC.** È la forma indicata da NIST SP 800-63B rev. 4 e risolve il problema reale: lo stesso carattere scritto
+precomposto (`é`) oppure come base + accento combinante. Non unifica caratteri distinti: `ﬁ` (legatura) e `fi`, larghezza
+piena e normale, spazio unificatore e spazio restano passphrase **diverse**, come nelle versioni precedenti. NFKC (o NFKD,
+le forme della rev. 3) li appiattirebbe in silenzio e dipenderebbe da più dati delle tabelle Unicode.
 
 Implementazioni: `kryptogram/passphrase.py` e `web/passphrase.js`, uniche per tutti i percorsi. Vettori:
 `tests/vectors/passphrase_unicode_vectors.json`, prodotti e verificati da

@@ -146,9 +146,11 @@ sono elencati in `SECURITY.md`; restano copie evitabili in modo semplice (es. `c
 
 **Q21. Normalizzazione e codifica della passphrase.** `kryptogram/passphrase.py` → `passphrase_bytes`,
 `open_with_passphrase`; `web/passphrase.js`; `crypto.py` → `_unpack_nxs3`, `_unpack_nxs2`, `_unpack_nexa1`; `v4.py` →
-`_open_passphrase_envelope`, `_check_first_block`, `_open_recipients_envelope`. La passphrase è normalizzata NFKC in
-cifratura; in apertura un solo secondo tentativo con la forma grezza (KI-26). (a) NFKC è la scelta giusta rispetto a NFC
-(indicata da NIST SP 800-63B rev. 4)? (b) Il secondo tentativo, osservabile dal tempo, rivela qualcosa di utile oltre al
+`_open_passphrase_envelope`, `_check_first_block`, `_open_recipients_envelope`. La passphrase è normalizzata NFC in
+cifratura; in apertura un solo secondo tentativo con la forma grezza (KI-26). **Decisione: NFC**, non
+NFKC, perché è la forma indicata da NIST SP 800-63B rev. 4, non appiattisce in silenzio caratteri distinti (legature,
+larghezza piena), dipende meno dalla versione di Unicode e basta per il problema reale (`é` precomposto e `e` + accento
+combinante). (a) Condividete la scelta? (b) Il secondo tentativo, osservabile dal tempo, rivela qualcosa di utile oltre al
 fatto che la passphrase digitata non è normalizzata? (c) Il controllo del primo blocco prima dello streaming apre un
 problema di partizionamento della chiave? (d) I limiti KI-30 e KI-31 sono accettabili?
 

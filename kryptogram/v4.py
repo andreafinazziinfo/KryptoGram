@@ -1194,7 +1194,7 @@ def decrypt_stream(
     YubiKey. Con il flag PSK servono identita' **e** passphrase. Se nessuna apre la busta: errore di autenticazione
     generico (identico per ogni causa).
 
-    Passphrase (KI-26): prima la forma normalizzata NFKC; solo se l'autenticazione fallisce e la forma grezza e' diversa
+    Passphrase (KI-26): prima la forma normalizzata NFC; solo se l'autenticazione fallisce e la forma grezza e' diversa
     si prova anche quella, una volta sola e prima di scrivere dati (``legacy_passphrase`` = True nel risultato).
 
     ``verified``: esito di :func:`verify_envelope_signature` sullo stesso file. La prima passata (hash + firma) non

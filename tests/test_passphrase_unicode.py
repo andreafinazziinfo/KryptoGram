@@ -1,4 +1,4 @@
-"""KI-26: normalizzazione NFKC della passphrase e secondo tentativo con la forma grezza."""
+"""KI-26: normalizzazione NFC della passphrase e secondo tentativo con la forma grezza."""
 
 from __future__ import annotations
 
@@ -36,6 +36,8 @@ FAST = KDFParams(8192, 1, 1)
 NFC = "perch\u00e9 cos\u00ec"
 NFD = "perche\u0301 cosi\u0300"
 LIGATURE = "\ufb01losofia segreta"
+OTHER_NFD = "caffe\u0300 lungo"  # non normalizzata, diversa da NFC/NFD
+OHM = "\u2126 resistenza"  # singoletto canonico: NFC -> U+03A9
 ASCII = "solo ascii ~!@#$ 0123"
 DATA = b"dati " * 3000
 Pack = Callable[[str], bytes]
@@ -93,8 +95,17 @@ def test_ascii_is_byte_for_byte_unchanged() -> None:
 def test_normalization_forms() -> None:
     assert passphrase_bytes(NFC) == passphrase_bytes(NFD) == NFC.encode()
     assert raw_passphrase_bytes(NFD) == NFD.encode() != raw_passphrase_bytes(NFC)
-    assert passphrase_bytes(LIGATURE) == b"filosofia segreta"
-    assert passphrase_bytes("\uff30\uff11") == b"P1"
+    assert passphrase_bytes(OHM) == "\u03a9 resistenza".encode()
+
+
+@pytest.mark.parametrize("pw", [LIGATURE, "\uff30\uff11", "due\u00a0parole", "x\u00b2"])
+def test_compatibility_characters_are_not_flattened(pw: str) -> None:
+    assert unicodedata.normalize("NFKC", pw) != pw
+    assert passphrase_bytes(pw) == pw.encode()
+    env = nxs3(pw)
+    assert nc.unpack_envelope(env, pw).legacy_passphrase is False
+    with pytest.raises(AuthenticationError):
+        nc.unpack_envelope(env, unicodedata.normalize("NFKC", pw))
 
 
 @pytest.mark.parametrize("fn", [passphrase_bytes, raw_passphrase_bytes, recovery.encode_passphrase_secret])
@@ -149,7 +160,7 @@ def test_new_files_open_with_both_forms(pack: Pack, typed: str, kdf_calls: list[
 
 
 @both
-@pytest.mark.parametrize("pw", [NFD, LIGATURE])
+@pytest.mark.parametrize("pw", [NFD, OHM])
 def test_old_files_open_with_second_attempt(pack: Pack, pw: str, kdf_calls: list[bytes]) -> None:
     with before_normalization():
         env = pack(pw)
@@ -184,7 +195,7 @@ def test_old_files_with_normalized_passphrase_need_one_attempt(pack: Pack, kdf_c
 def test_wrong_passphrase_uniform_error(pack: Pack, kdf_calls: list[bytes]) -> None:
     env = pack(ASCII)
     errors = []
-    for wrong, attempts in (("sbagliata", 1), (NFC, 1), (NFD, 2), (LIGATURE, 2)):
+    for wrong, attempts in (("sbagliata", 1), (NFC, 1), (NFD, 2), (LIGATURE, 1), (OTHER_NFD, 2)):
         kdf_calls.clear()
         with pytest.raises(AuthenticationError) as info:
             open_any(env, wrong)
@@ -262,7 +273,7 @@ def test_fido2_second_attempt_does_not_touch_the_key_again(pack: Any, kdf_calls:
     prf.evaluations = 0
     kdf_calls.clear()
     with pytest.raises(AuthenticationError):
-        open_any(new, LIGATURE, prf_provider=prf)
+        open_any(new, OTHER_NFD, prf_provider=prf)
     assert prf.evaluations == 1 and len(kdf_calls) == 2
     prf.connected = False
     kdf_calls.clear()
@@ -292,7 +303,7 @@ def test_recipients_pass_slot_psk_and_fido2(kdf_calls: list[bytes]) -> None:
             assert res.payload == DATA and not res.legacy_passphrase and len(kdf_calls) == 1
         kdf_calls.clear()
         with pytest.raises(AuthenticationError, match="identità o passphrase errata"):
-            open_any(new, LIGATURE, **open_kw)
+            open_any(new, OTHER_NFD, **open_kw)
         assert len(kdf_calls) == 2
     psk = krg4(NFC, recipients=[pk], psk=True)
     with pytest.raises(AuthenticationError, match="identità o passphrase errata"):
@@ -310,7 +321,7 @@ def test_identity_opens_without_kdf_and_is_tried_once(monkeypatch: pytest.Monkey
     real = kem.decapsulate
     monkeypatch.setattr(kem, "decapsulate", lambda s, c: tries.append(1) or real(s, c))
     with pytest.raises(AuthenticationError):
-        open_any(env, LIGATURE, identities=[wrong])
+        open_any(env, OTHER_NFD, identities=[wrong])
     assert len(tries) == 1 and len(kdf_calls) == 2
 
 
@@ -322,7 +333,7 @@ def test_identity_file(tmp_path: Path) -> None:
         old = identity.create_identity("vecchia", NFD, kdf_params=FAST, directory=tmp_path)
     assert identity.load_identity("vecchia", NFD, directory=tmp_path).public_key() == old
     with pytest.raises(AuthenticationError):
-        identity.load_identity("vecchia", LIGATURE, directory=tmp_path)
+        identity.load_identity("vecchia", OTHER_NFD, directory=tmp_path)
 
 
 # --------------------------------------------------------------------------------------
@@ -348,7 +359,7 @@ def test_nxs2_nexa1_and_migration(monkeypatch: pytest.MonkeyPatch, kdf_calls: li
                 assert res.payload == b"vecchio" and not res.legacy_passphrase
         kdf_calls.clear()
         with pytest.raises(AuthenticationError):
-            nc.unpack_envelope(env, LIGATURE)
+            nc.unpack_envelope(env, OTHER_NFD)
         assert len(kdf_calls) == 2
     for env in _legacy_envelopes(ASCII):
         kdf_calls.clear()
@@ -431,11 +442,11 @@ def test_passphrase_vectors_are_reproducible() -> None:
 @pytest.mark.parametrize("case", _doc()["cases"], ids=lambda c: c["name"])
 def test_passphrase_vectors(case: dict[str, Any]) -> None:
     pw = case["passphrase"]
-    assert passphrase_bytes(pw).hex() == case["nfkc_utf8_hex"]
+    assert passphrase_bytes(pw).hex() == case["nfc_utf8_hex"]
     assert raw_passphrase_bytes(pw).hex() == case["raw_utf8_hex"]
     for n in (16, 32):
         key = nc._argon2id(passphrase_bytes(pw), bytes.fromhex(case[f"salt{n}_hex"]), FAST)
-        assert key.hex() == case[f"argon2id_nfkc_salt{n}_hex"]
+        assert key.hex() == case[f"argon2id_nfc_salt{n}_hex"]
     env = base64.urlsafe_b64decode(case["envelope_b64url"] + "=" * (-len(case["envelope_b64url"]) % 4))
     res = nc.unpack_envelope(env, pw)
     assert res.payload.hex() == case["payload_hex"] and res.legacy_passphrase is case["legacy"]
@@ -446,10 +457,14 @@ def test_passphrase_vectors(case: dict[str, Any]) -> None:
 
 def test_passphrase_vectors_cover_the_required_cases() -> None:
     cases = {c["name"]: c for c in _doc()["cases"]}
-    assert cases["ascii"]["nfkc_utf8_hex"] == cases["ascii"]["raw_utf8_hex"]
+    assert cases["ascii"]["nfc_utf8_hex"] == cases["ascii"]["raw_utf8_hex"]
     a, b = cases["accents-precomposed"], cases["accents-combining"]
     assert a["passphrase"] != b["passphrase"] and a["envelope_b64url"] == b["envelope_b64url"]
     assert any(c["legacy"] for c in cases.values())
+    for name in ("ligature-fi", "fullwidth", "no-break-space"):  # NFC non li tocca, NFKC si'
+        case = cases[name]
+        assert case["nfc_utf8_hex"] == case["raw_utf8_hex"] and not case["legacy"]
+        assert case["rejected"] == [unicodedata.normalize("NFKC", case["passphrase"])]
 
 
 def test_existing_krg4_vectors_open_with_decomposed_passphrase() -> None:

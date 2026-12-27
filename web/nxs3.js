@@ -78,7 +78,7 @@
   const isAuthError = (err) => err instanceof NXS3Error && err.code === 'E_AUTH';
 
   /* ------------------------------------------------------------------ dipendenze */
-  // Passphrase -> byte (NFKC, KI-26): un solo modulo per NXS3 e KRG4
+  // Passphrase -> byte (NFC, KI-26): un solo modulo per NXS3 e KRG4
   const Pass = isNode ? require('./passphrase.js') : root.KryptoPassphrase;
   let sodium = null;
   let hashwasm = null;
@@ -414,7 +414,7 @@
     prefix.set(salt, 16);
     prefix.set(nonce, 32);
 
-    const pass = typeof passphrase === 'string' ? Pass.passphraseBytes(passphrase) : passphrase; // sempre NFKC
+    const pass = typeof passphrase === 'string' ? Pass.passphraseBytes(passphrase) : passphrase; // sempre NFC
     let key;
     try {
       key = await deriveKey(pass, salt, kdf);

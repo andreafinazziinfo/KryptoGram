@@ -321,7 +321,7 @@ test('UI: avviso «passphrase non normalizzata» solo se e\' servito il secondo 
       st = await app.decrypt({ pass: nfd, text: await make(nfc) });
       assert.match(st, /decifrata/);
       assert.ok(!notice.test(st));
-      st = await app.decrypt({ pass: '\ufb01losofia', text: await make(nfc) });
+      st = await app.decrypt({ pass: 'caffe\u0300 lungo', text: await make(nfc) });
       assert.match(st, /Rifiutato: Autenticazione fallita/);
       assert.ok(!notice.test(st));
     }

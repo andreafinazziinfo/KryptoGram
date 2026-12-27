@@ -2,7 +2,7 @@
  * KryptoGram - unico punto in cui una passphrase diventa byte nel browser (KI-26). Equivale a kryptogram/passphrase.py.
  *
  * Regola (docs/spec-nxs3.md e docs/spec-krg4.md, sezione «Passphrase»):
- *   - cifratura: sempre UTF-8(NFKC(passphrase));
+ *   - cifratura: sempre UTF-8(NFC(passphrase));
  *   - apertura: prima la forma normalizzata; solo se l'autenticazione fallisce E la forma grezza ha byte diversi si
  *     prova anche quella (file creati prima della normalizzazione). Al massimo UN secondo tentativo (una Argon2id in
  *     piu'). Per una passphrase solo ASCII le due forme coincidono: nessun secondo tentativo.
@@ -25,10 +25,10 @@
     return new TextEncoder().encode(passphrase);
   }
 
-  /** Byte della passphrase per la KDF: UTF-8(NFKC(passphrase)). */
+  /** Byte della passphrase per la KDF: UTF-8(NFC(passphrase)). */
   function passphraseBytes(passphrase) {
     if (typeof passphrase !== 'string') throw new TypeError('la passphrase deve essere una stringa');
-    return new TextEncoder().encode(passphrase.normalize('NFKC'));
+    return new TextEncoder().encode(passphrase.normalize('NFC'));
   }
 
   function sameBytes(a, b) {

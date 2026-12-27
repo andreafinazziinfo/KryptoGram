@@ -135,11 +135,11 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
   sicurezza simmetrica a 256 bit scende a ~128, comunque ampia.
 - Nessuna forward secrecy: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
 - La sicurezza dipende dalla forza della passphrase: Argon2id rallenta il brute force ma non lo impedisce.
-- Passphrase con caratteri non ASCII (KI-26, KI-30): in cifratura e' sempre normalizzata NFKC. In apertura, se
+- Passphrase con caratteri non ASCII (KI-26, KI-30): in cifratura e' sempre normalizzata NFC. In apertura, se
   l'autenticazione fallisce e la forma digitata e' diversa da quella normalizzata, si prova anche quella, **una volta
   sola**: al massimo una Argon2id in piu', mai prima dei controlli di firma e policy. Un file vecchio cifrato con una forma
-  non normalizzata si apre solo digitando la stessa forma. NFKC unifica caratteri simili (`ﬁ` = `fi`): la perdita di
-  entropia e' trascurabile per una passphrase lunga.
+  non normalizzata si apre solo digitando la stessa forma. NFC unisce solo le
+  scritture equivalenti dello stesso carattere: `ﬁ` e `fi`, o larghezza piena e normale, restano passphrase diverse.
 - L'alfabeto a glifi (anche con chiave) e' una sostituzione monoalfabetica: **non e' cifratura** e si rompe con
   l'analisi delle frequenze. Non affidarvi alcuna riservatezza. Anche l'armatura kg32 e il Sigillo sono solo presentazione.
 - La dimensione del file rivela solo l'ordine di grandezza (padding a bucket in NXS3, Padme in KRG4), non e' protezione

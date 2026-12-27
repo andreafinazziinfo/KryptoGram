@@ -11,7 +11,7 @@
  * (+ PRF e unwrap della DEK) -> blocchi secretstream uno per uno. Nessun dato e' restituito prima di FINAL verificato.
  *
  * Dipendenze (iniettate o globali):
- *   - web/passphrase.js (global `KryptoPassphrase`): passphrase -> byte (NFKC, KI-26)
+ *   - web/passphrase.js (global `KryptoPassphrase`): passphrase -> byte (NFC, KI-26)
  *   - libsodium-wrappers-sumo (global `sodium`): secretstream, XChaCha20-Poly1305, SHA-512
  *   - hash-wasm (global `hashwasm`) oppure setKdfProvider(fn) (Web Worker): Argon2id
  *   - NoblePQ (web/vendor/noble-pq.min.js): ML-DSA-87 (solo verifica) e SHA3-256
@@ -100,7 +100,7 @@
   const isAuthError = (err) => err instanceof KRG4Error && err.code === 'E_AUTH';
 
   /* ------------------------------------------------------------------ dipendenze */
-  // Passphrase -> byte (NFKC, KI-26): un solo modulo per NXS3 e KRG4
+  // Passphrase -> byte (NFC, KI-26): un solo modulo per NXS3 e KRG4
   const Pass = isNode ? require('./passphrase.js') : root.KryptoPassphrase;
   let sodium = null;
   let hashwasm = null;

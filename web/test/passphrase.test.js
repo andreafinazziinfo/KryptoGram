@@ -1,5 +1,5 @@
 'use strict';
-// KI-26: passphrase -> byte (NFKC) nel browser, stessi vettori di Python (tests/test_passphrase_unicode.py).
+// KI-26: passphrase -> byte (NFC) nel browser, stessi vettori di Python (tests/test_passphrase_unicode.py).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const hashwasm = require('hash-wasm');
@@ -15,7 +15,7 @@ const hex = (b) => Buffer.from(b).toString('hex');
 const unhex = (s) => Uint8Array.from(Buffer.from(s, 'hex'));
 const NFC = 'perch\u00e9 cos\u00ec';
 const NFD = 'perche\u0301 cosi\u0300';
-const LIGATURE = '\ufb01losofia segreta';
+const OTHER_NFD = 'caffe\u0300 lungo';
 const raw = (s) => Uint8Array.from(Buffer.from(s, 'utf8'));
 const KDF = { m: 8192, t: 1, p: 1 };
 const argon = (password, salt, k) => hashwasm.argon2id({ password, salt, parallelism: k.p, iterations: k.t, memorySize: k.m, hashLength: 32, outputType: 'binary' });
@@ -37,18 +37,25 @@ test('ASCII: byte identici a prima', () => {
   assert.equal(hex(Pass.rawPassphraseBytes(all)), Buffer.from(all, 'latin1').toString('hex'));
 });
 
+test('NFC non appiattisce i caratteri di compatibilita\'', () => {
+  for (const s of ['\ufb01losofia', '\uff30\uff11', 'due\u00a0parole']) {
+    assert.notEqual(s.normalize('NFKC'), s);
+    assert.equal(hex(Pass.passphraseBytes(s)), hex(raw(s)));
+  }
+});
+
 for (const c of V.cases) {
   test(`vettore ${c.name}: byte, Argon2id e busta come in Python`, async () => {
-    assert.equal(hex(Pass.passphraseBytes(c.passphrase)), c.nfkc_utf8_hex);
+    assert.equal(hex(Pass.passphraseBytes(c.passphrase)), c.nfc_utf8_hex);
     assert.equal(hex(Pass.rawPassphraseBytes(c.passphrase)), c.raw_utf8_hex);
     for (const n of [16, 32]) {
-      assert.equal(hex(await argon(Pass.passphraseBytes(c.passphrase), unhex(c[`salt${n}_hex`]), V.kdf)), c[`argon2id_nfkc_salt${n}_hex`]);
+      assert.equal(hex(await argon(Pass.passphraseBytes(c.passphrase), unhex(c[`salt${n}_hex`]), V.kdf)), c[`argon2id_nfc_salt${n}_hex`]);
     }
     const env = NXS3.fromB64url(c.envelope_b64url);
     const { result, calls } = await counting(NXS3, () => NXS3.decrypt(env, c.passphrase));
     assert.equal(hex(result.payload), c.payload_hex);
     assert.equal(result.legacyPassphrase, c.legacy);
-    assert.deepEqual(calls, c.legacy ? [c.nfkc_utf8_hex, c.raw_utf8_hex] : [c.nfkc_utf8_hex]);
+    assert.deepEqual(calls, c.legacy ? [c.nfc_utf8_hex, c.raw_utf8_hex] : [c.nfc_utf8_hex]);
     for (const w of c.rejected) await assert.rejects(NXS3.decrypt(env, w), authError);
   });
 }
@@ -89,7 +96,7 @@ test('KRG4: forma normalizzata, busta vecchia con secondo tentativo, errore unif
     assert.equal(calls.length, n);
   }
   const messages = new Set();
-  for (const [pw, n] of [['sbagliata', 1], [LIGATURE, 2]]) {
+  for (const [pw, n] of [['sbagliata', 1], [OTHER_NFD, 2]]) {
     const { calls } = await counting(KRG4, () => assert.rejects(KRG4.decrypt(fresh, pw, {}), (e) => { messages.add(e.message); return authError(e); }));
     assert.equal(calls.length, n);
   }

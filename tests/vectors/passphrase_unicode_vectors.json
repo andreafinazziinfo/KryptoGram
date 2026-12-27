@@ -8,12 +8,12 @@
     {
       "name": "ascii",
       "passphrase": "correct horse battery staple 42!",
-      "nfkc_utf8_hex": "636f727265637420686f727365206261747465727920737461706c6520343221",
+      "nfc_utf8_hex": "636f727265637420686f727365206261747465727920737461706c6520343221",
       "raw_utf8_hex": "636f727265637420686f727365206261747465727920737461706c6520343221",
       "salt16_hex": "a9149c649dd98ff85226b0789b2c90aa",
-      "argon2id_nfkc_salt16_hex": "9e00932f1df70a2766a332f5bdd6144654023f1793b9343bb92c20cd1da5d05e",
+      "argon2id_nfc_salt16_hex": "9e00932f1df70a2766a332f5bdd6144654023f1793b9343bb92c20cd1da5d05e",
       "salt32_hex": "a9149c649dd98ff85226b0789b2c90aad94ec4adbde8a1c337b15eaea6785444",
-      "argon2id_nfkc_salt32_hex": "4425d537fdef3d618d4c94b7dd1a5f268c8011c1ec8ad0c2fa345af29b2e8f57",
+      "argon2id_nfc_salt32_hex": "4425d537fdef3d618d4c94b7dd1a5f268c8011c1ec8ad0c2fa345af29b2e8f57",
       "legacy": false,
       "rejected": [
         "correct horse battery staple 42"
@@ -24,12 +24,12 @@
     {
       "name": "accents-precomposed",
       "passphrase": "perch\u00e9 cos\u00ec",
-      "nfkc_utf8_hex": "7065726368c3a920636f73c3ac",
+      "nfc_utf8_hex": "7065726368c3a920636f73c3ac",
       "raw_utf8_hex": "7065726368c3a920636f73c3ac",
       "salt16_hex": "ac96cd9051219313304a01084fa95107",
-      "argon2id_nfkc_salt16_hex": "cf4a92ac8cc01e0bf153464030ca3459a7a8c5d546b0ea4a31070c2449416344",
+      "argon2id_nfc_salt16_hex": "cf4a92ac8cc01e0bf153464030ca3459a7a8c5d546b0ea4a31070c2449416344",
       "salt32_hex": "ac96cd9051219313304a01084fa95107be3776dcf233cbba4002f877a8999314",
-      "argon2id_nfkc_salt32_hex": "05c415ee3c3173f48574b1b41997383c81aee178ee4bced7d80e4d7af4c17673",
+      "argon2id_nfc_salt32_hex": "05c415ee3c3173f48574b1b41997383c81aee178ee4bced7d80e4d7af4c17673",
       "legacy": false,
       "rejected": [
         "perche cosi"
@@ -40,12 +40,12 @@
     {
       "name": "accents-combining",
       "passphrase": "perche\u0301 cosi\u0300",
-      "nfkc_utf8_hex": "7065726368c3a920636f73c3ac",
+      "nfc_utf8_hex": "7065726368c3a920636f73c3ac",
       "raw_utf8_hex": "706572636865cc8120636f7369cc80",
       "salt16_hex": "ac96cd9051219313304a01084fa95107",
-      "argon2id_nfkc_salt16_hex": "cf4a92ac8cc01e0bf153464030ca3459a7a8c5d546b0ea4a31070c2449416344",
+      "argon2id_nfc_salt16_hex": "cf4a92ac8cc01e0bf153464030ca3459a7a8c5d546b0ea4a31070c2449416344",
       "salt32_hex": "ac96cd9051219313304a01084fa95107be3776dcf233cbba4002f877a8999314",
-      "argon2id_nfkc_salt32_hex": "05c415ee3c3173f48574b1b41997383c81aee178ee4bced7d80e4d7af4c17673",
+      "argon2id_nfc_salt32_hex": "05c415ee3c3173f48574b1b41997383c81aee178ee4bced7d80e4d7af4c17673",
       "legacy": false,
       "rejected": [
         "perche cosi"
@@ -56,60 +56,60 @@
     {
       "name": "ligature-fi",
       "passphrase": "\ufb01losofia segreta",
-      "nfkc_utf8_hex": "66696c6f736f6669612073656772657461",
+      "nfc_utf8_hex": "efac816c6f736f6669612073656772657461",
       "raw_utf8_hex": "efac816c6f736f6669612073656772657461",
       "salt16_hex": "c3e2573b969d6150b8f487ee3a1ec7fd",
-      "argon2id_nfkc_salt16_hex": "80198346cffdf2a3cb0f44975ea7d4419053609b036c11b3eb5caf98883f7d10",
+      "argon2id_nfc_salt16_hex": "ecd5fac40fe72cabd9d825205e1b2d3e60a66ddd1754571ea636edb5df57b512",
       "salt32_hex": "c3e2573b969d6150b8f487ee3a1ec7fdb09a0d7cc2abb43b1b8d3be5900dd32d",
-      "argon2id_nfkc_salt32_hex": "ac89f2424764d9f46b3025bbab1dd64852d9e1e40548b7caa78cfeed834f4365",
+      "argon2id_nfc_salt32_hex": "5abddabcd512d729537a15d33eaf6d28d013991942a986164c9d04179c4284cd",
       "legacy": false,
       "rejected": [
-        "losofia segreta"
+        "filosofia segreta"
       ],
       "payload_hex": "636f6e74656e75746f3a206c69676174757265",
-      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAcPiVzuWnWFQuPSH7joex_2L9cKIahHNn9PUY6e5E03yRhfsZFjKZC9kpkdlDuaHPW_h2EQu1B5-qf984U3g-Ibn4jQGsJCEywyv_YszPMGDKEFVsUATpRdXK2HUGDp7ourGjnEgUF5hGVZIy9PVE2maDzGU0Pli050y_NdnGXiOhaTdTSkNX7WnfEUwdy7QPX5KbdJmFDciUq_7TRZbXxlRmIwgyIFO2Ad4Pe_pkQVgyNyCI0fD2U0m8IKVsOosLdt-gXLy9hgNIZVSUHYtnjih18gZVm603C7ONhdN8VTnqjc8Ba2xV5o4eCZc0S55VkHeJFdiANMzs2_ukMcUXavyi65xQ3_50P9nn__J90Ho7ldAUP4p-3f96Gskqu_E5VyXYR9iU1RisUPa1W-UILvcqdfEA_QMzA"
+      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAcPiVzuWnWFQuPSH7joex_2L9cKIahHNn9PUY6e5E03yRhfsZFjKZC9gQ4ewFAZXn2Snt1CIOU4JdERvOWT-lAg9zvjfcvWtRLL7sVzBfuShlfwtPGDrNZbkzLjqQRe4rg6OW1dKMYaUUUKVVBWuRjW9yKvhidIBKlEr-ecxAHhzBK4BTaCrbwwg6tSQNccmgEN7Mt--u0kai2tH21tFNJJxQHzm5VGnOTUtaQWN8t0xF1c7VGV-E93ObXF_PkZA04L46O8ZiKq-33ACC58A-y2lvd_dXr4-06bm2RUh5uqngQC-y6iCDYHPgjubGD-NIkkiGapIBgnYSehNGv0NBSuRZZTD-DNu7r3l2mCSEwRTCFTpNXP_Ueysk5D1mPJvvrbH3K31kxIE4PP8hos2k6n7dJ4qUGkSog"
     },
     {
       "name": "fullwidth",
       "passphrase": "\uff30\uff41\uff53\uff53\uff11\uff12\uff13",
-      "nfkc_utf8_hex": "50617373313233",
+      "nfc_utf8_hex": "efbcb0efbd81efbd93efbd93efbc91efbc92efbc93",
       "raw_utf8_hex": "efbcb0efbd81efbd93efbd93efbc91efbc92efbc93",
       "salt16_hex": "d1a06146cee589f03976b673d456d5cc",
-      "argon2id_nfkc_salt16_hex": "152fc5a3dcf995a60ff5a99c74342a6eeaf4d441544b794196703b2d9d593e29",
+      "argon2id_nfc_salt16_hex": "3c36bfccc972c3894283f61694fc4d066a66a9e7fa913e23a1bec19457063b9b",
       "salt32_hex": "d1a06146cee589f03976b673d456d5cc7cc3dea7d4cae595faccef37a23c92da",
-      "argon2id_nfkc_salt32_hex": "97c0e09aaec364e108650ccb725911c6b8cfb349deb37932f2104670359b7004",
+      "argon2id_nfc_salt32_hex": "1bce568393c7733abf28865d7fc9b10a87d52d1abfa03864e2ffce2faa7e47f0",
       "legacy": false,
       "rejected": [
-        "pass123"
+        "Pass123"
       ],
       "payload_hex": "636f6e74656e75746f3a2066756c6c7769647468",
-      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAdGgYUbO5YnwOXa2c9RW1cyRbgRwaGR_t9P3am_EQ1SYPXI1_Eyu6mjTyRGRKehXlPXhEtlxNnn4ayZY7UgfGPrAxaibahv1gsmQzIev4VNfL56iA2QrLScHQ28rZbNcFpk7GPhxqoqAjRv4_bQuYU0_ioYdW681G27FIHLnZeHJluMEjHw0OIFOts4QHWJ_pJcPl_U9pcbhQGQWt91tXyqbfxy5oxGffHg50vxo7wqi_3aUzCm3_djHH77unk_15lL0VlVnEnXzllHwAjstvf_5Zj20HmDI1HzMIMYFvziV2tB0aV31topgY5bxDhXHxIYBeQYawseX-jQcKvwRqOwOfWq3oQ1r0bIDTEWeY0LgiKg9iJfeFmMiOa1grx7p4MMn2rZ5jg6u84LOVFelqdWSat7eFx0J1w"
+      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAdGgYUbO5YnwOXa2c9RW1cyRbgRwaGR_t9P3am_EQ1SYPXI1_Eyu6mh8vZ2iVOrdrgUEZYG16BcsIr1HPAGKW2gGFNXPB6k0OgGU0smDuw8BexeC1DvfjWZowendMEQj9BNs4CDDbp4iGKaR20ogjg4OGsue6q6gMXr3lKIJ6LtmbQ3WrN_GwgDBsrI3PXzYTU71lWEFAwZ8ts1SmFkl-OsUhbOA7s_IThA-ltOdOqiKLNhNIPApuH0pRa7TqsKq_pG5XxOkzxk9f7NRc16ssjLAPTAvOFzf-VlC29W03PCBDC-fBuk8UzJ95ajhQI3VZ3ItsVs-gRYWsCPm_yqZfL2U5ZTBPtNg4F5QhvxH5sq5sLY6C0QEpWNMs3vGle6bX_0jAAkfFvxpec_ZZf4JsUeQig34MvUb8g"
     },
     {
       "name": "no-break-space",
       "passphrase": "due\u00a0parole",
-      "nfkc_utf8_hex": "647565207061726f6c65",
+      "nfc_utf8_hex": "647565c2a07061726f6c65",
       "raw_utf8_hex": "647565c2a07061726f6c65",
       "salt16_hex": "4ae6c816461005963cd816d5e3451f69",
-      "argon2id_nfkc_salt16_hex": "24949df030f1256a07f29414b6dc773571de96669624ad53f4df564798604b3c",
+      "argon2id_nfc_salt16_hex": "1254dc8ec1ed610e0ca38cc9ffa5a947bef19f3448a700a6a8ecb4432ec7eb6b",
       "salt32_hex": "4ae6c816461005963cd816d5e3451f695bf448d4d51514257f723a8a899022fa",
-      "argon2id_nfkc_salt32_hex": "d52e18415d6802c47349fad215b5b63417d6c66a21b636c78a415723b221fc74",
+      "argon2id_nfc_salt32_hex": "f4ce7fcf422b7571b4b44d6171bcf7f57063c02c5d9b97b321fd94950e4b87b1",
       "legacy": false,
       "rejected": [
-        "dueparole"
+        "due parole"
       ],
       "payload_hex": "636f6e74656e75746f3a206e627370",
-      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAUrmyBZGEAWWPNgW1eNFH2k1xn0qTmhvsEDEI-6vce1mPcLleH1fA9KQrArVpyyPry9WOndG1OBvagOzWRgs5zSrhsI0WXpg6-1PiYEJ2CIIdVtW1O7NUy3vd6QeH9QvM0YFxDejIIJcj00oLY0V0NqL58BrgpNJc3RK1IGTJV3KSamlOqAAYOmi2XO0cghISguuoFG_lnMaqLK80fx7AM5n9OLigpeAkPRR7tj471MXy1El6x7-tjJKQyE9FIhq0Mzp5CHs9YntuBY-M66hK_uL0HpSz4L2HVtB-GSNYDNS_T-05A4XgRPn3RQmxTSQUu7R54gkrBKP8SIet7b4nD8u_m1xy83E6N5E8qnmACNLwSgVf_380n2HJND7TY7Ifg2ieadQ5V5L3nMsfXzwO0IGNqvvnQ365w"
+      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAUrmyBZGEAWWPNgW1eNFH2k1xn0qTmhvsEDEI-6vce1mPcLleH1fA9Jgz3GoPi4W73wdxVuxGzvlGGZnVytk93wep35CsXEk4ngLz4scTDN-7dfkBeG0h-xJcDfxRQQwv5DqmKJPy5wPKO81G5kMUJ0I5xQ06DEC8SZTL1aHxzoK0hzF5MGADrc6-rgD65kYbIkLS0DtaRpUaH4BPZ9kKI9voDONOPfshqhTbmafO-gRaH8XovK9HO0OXs_guhpQSDyg_Gzk1L0LeZ8cJlJAtoPR7Iiz10qTsF8Ya-hRCImw1dlnt2yUjo5Nf4HHJ_e9Fq1135dOzm4SPvszc8fbjmxxm4p3SorJlAT2k3hBDm9K--0ooSx0vLnpUFxF6OT7OVxSL8NbRmHvstZvIPD9SEZXNJDNhTD5TA"
     },
     {
       "name": "hangul-jamo",
       "passphrase": "\u1112\u1161\u11ab\u1100\u1173\u11af",
-      "nfkc_utf8_hex": "ed959ceab880",
+      "nfc_utf8_hex": "ed959ceab880",
       "raw_utf8_hex": "e18492e185a1e186abe18480e185b3e186af",
       "salt16_hex": "bfe3b1c95572b2eaeb7d63966e018bfb",
-      "argon2id_nfkc_salt16_hex": "a6d265222b41ef2827d421dd7ef3ee3f05f3fd73081c5f28ed4ad3fbe95eb561",
+      "argon2id_nfc_salt16_hex": "a6d265222b41ef2827d421dd7ef3ee3f05f3fd73081c5f28ed4ad3fbe95eb561",
       "salt32_hex": "bfe3b1c95572b2eaeb7d63966e018bfb559db917d1da32a85655bbaf1190fe40",
-      "argon2id_nfkc_salt32_hex": "7a21e50fb63aaaae3393ca5f5d630dadcded1431aeb151951abb7d4fcf7f7c70",
+      "argon2id_nfc_salt32_hex": "7a21e50fb63aaaae3393ca5f5d630dadcded1431aeb151951abb7d4fcf7f7c70",
       "legacy": false,
       "rejected": [],
       "payload_hex": "636f6e74656e75746f3a2068616e67756c",
@@ -118,12 +118,12 @@
     {
       "name": "legacy-accents-combining",
       "passphrase": "perche\u0301 cosi\u0300",
-      "nfkc_utf8_hex": "7065726368c3a920636f73c3ac",
+      "nfc_utf8_hex": "7065726368c3a920636f73c3ac",
       "raw_utf8_hex": "706572636865cc8120636f7369cc80",
       "salt16_hex": "799f8c0065441e06b492f8514fde826d",
-      "argon2id_nfkc_salt16_hex": "6abcf0f228e57c9e59633a0dd3127ca64ab597804d5e46a67b15811f7d383fab",
+      "argon2id_nfc_salt16_hex": "6abcf0f228e57c9e59633a0dd3127ca64ab597804d5e46a67b15811f7d383fab",
       "salt32_hex": "799f8c0065441e06b492f8514fde826dee810c7c13f88f73faf5f7862dcfdc53",
-      "argon2id_nfkc_salt32_hex": "ff302db65f062a43b80fcfb6820d2e877e7d61d5dd607844425e86567351edeb",
+      "argon2id_nfc_salt32_hex": "ff302db65f062a43b80fcfb6820d2e877e7d61d5dd607844425e86567351edeb",
       "legacy": true,
       "rejected": [
         "perch\u00e9 cos\u00ec"
@@ -132,20 +132,20 @@
       "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAXmfjABlRB4GtJL4UU_egm3slPJ90apn5Q1QB-2nV7vgRcJDDfT9ndbLdWxyBJhyJ5OAwceczzjAxeB-P1XQGhkJkU-01hVtFy5KcUF_ZAORN5Z5KQartFi4eCAlOs6RD5gPT47AOC7mfRJ9xjk_tj9A8LWXTxd-Mk7nLeUOhXmFaoyyuinonEj_7RboT_Oezekizm7OyZrcywjkzVkg5z2QfJiknMrd3sqdvfDjJJRopRkl2A83zHAIVLFiiQu0riXRA0UUAluYvze3mNNRUOih4YyGoASGK9mmv8LOF56EP1qtHNPoEa36qMdPkXxvWj7w1FUWLWijQfdAviM2quY4Uuw1sEGwBJgfZD1DVPeWk7DmbJMmLvDTOLWeHIuLXRA7VZAbNWRMQQFDZldCt7I9wEe7Z8ax_w"
     },
     {
-      "name": "legacy-ligature-fi",
-      "passphrase": "\ufb01losofia segreta",
-      "nfkc_utf8_hex": "66696c6f736f6669612073656772657461",
-      "raw_utf8_hex": "efac816c6f736f6669612073656772657461",
-      "salt16_hex": "d2283d838a7d6224434529f7a9727da3",
-      "argon2id_nfkc_salt16_hex": "34dcbef8deff89f035c2e05321de45b82fa3dd78f569951229ad6afe6d637413",
-      "salt32_hex": "d2283d838a7d6224434529f7a9727da353ddeb797040cf34d861c4f0adcc1594",
-      "argon2id_nfkc_salt32_hex": "6de71d5e5f4ca3a31aba0b72042ac3ed6db56e4d4a5d864ecf749937c03f75ed",
+      "name": "legacy-ohm-sign",
+      "passphrase": "\u2126 resistenza",
+      "nfc_utf8_hex": "cea920726573697374656e7a61",
+      "raw_utf8_hex": "e284a620726573697374656e7a61",
+      "salt16_hex": "41e97698fa1bed97da065ef0d08a1887",
+      "argon2id_nfc_salt16_hex": "1822ab4dba0b7d81a23cb71809f0549e7b249c4000d2d993873696f48bb79f6c",
+      "salt32_hex": "41e97698fa1bed97da065ef0d08a18871f67a05766bb3f46e6908ab888fc4f54",
+      "argon2id_nfc_salt32_hex": "e3a04c224d6f122655ae67580cc2ea010d9ba1b6af6a069f94348bcfdc38a8bb",
       "legacy": true,
       "rejected": [
-        "filosofia segreta"
+        "\u03a9 resistenza"
       ],
-      "payload_hex": "636f6e74656e75746f3a206c65676163792d6c69676174757265",
-      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAdIoPYOKfWIkQ0Up96lyfaNASnAyQquDSFZu04hO5iCgs0Gz37VT9Yz-PMHrOG_mSKhVJfU1pZ50MMzmIsC_Al1s_ntiD0EuNpXNqLkedbOnSHto7XKnpos8PDWILyQgAU7aTF6vAqifNG2af6Rdc2B2N6zbjPAjsGx_56NCXT6MlfkSFDFKBJrK66sIsDvY_g7Sp4qG_AXwTyXpKJVvJTZBJfsR9WdJ6jUi39VWezwcMfdiVAFekE407S2PqBlZfT83IvgaYgnHV2qTIy3_Dc17n-92xexsVmmtHj5YshQ2WlgSkBSq6cE0lfRmQpMhpLT9piMfB7z2ENrE07jESeVX4OJGFK6M6ZL8LIR3Dsl0dQmJAMEHXBzeYklzy0cmyeaKLYZ7sE25XI5zvpUBeFxkNtrlk09nAw"
+      "payload_hex": "636f6e74656e75746f3a206c65676163792d6f686d",
+      "envelope_b64url": "TlhTMwMAAQEAACAAAAAAAUHpdpj6G-2X2gZe8NCKGIcYAmot6fadc6R_IoxAtSnebdu7omA4jjybUaogzDJSw_GMtzPEHBb3Y-osC76UeZ9bKQ4ScmrtiIaVzC-cU58KflKmXTCG60A0vrpAQq1iHDe9D6iRqjCwRiMo0rVOA7JhByn9j4Z-88SPeJei011Brp03Hb9lrguXU9lXF6rYLnJ8Xzmnm_Pn5Zce4odaCYAmDollA8VcegBmPp1C2TTA48NHLohJrCSlR7DnFMcCBvtb6bTwy8qFTazWF0rmqSXEuDc791bxKnYijqmUCvFhahpX8aQdBua8H1Mb5aOcJTC6B-uQUSxUcHp8PyTJDdH1k0IvfgK_bRAHgZGZEcISWYZI6oiaBAom8m8uhrcGf0oZh43VbSf8E4X2MdfNE069hcUBOQoywQ"
     }
   ]
 }

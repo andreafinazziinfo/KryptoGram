@@ -2,7 +2,7 @@
 """Genera (o verifica con --check) tests/vectors/passphrase_unicode_vectors.json: passphrase Unicode -> byte (KI-26).
 
 Regola: docs/spec-nxs3.md e docs/spec-krg4.md, sezione «Passphrase». Ogni caso contiene la passphrase, i byte
-normalizzati (UTF-8(NFKC)) e grezzi (UTF-8), l'Argon2id dei primi con sali da 16 (NXS3) e 32 byte (KRG4) e una busta
+normalizzati (UTF-8(NFC)) e grezzi (UTF-8), l'Argon2id dei primi con sali da 16 (NXS3) e 32 byte (KRG4) e una busta
 NXS3 deterministica. ``legacy`` = la busta e' stata cifrata con la forma grezza (come prima della normalizzazione): si
 apre solo con il secondo tentativo. Le passphrase in ``rejected`` NON devono aprire la busta.
 
@@ -36,6 +36,7 @@ NFC = "perch\u00e9 cos\u00ec"  # e con accento acuto, i con accento grave: un ca
 NFD = "perche\u0301 cosi\u0300"  # stesse lettere: base + accento combinante
 LIGATURE = "\ufb01losofia segreta"  # U+FB01, legatura "fi"
 FULLWIDTH = "\uff30\uff41\uff53\uff53\uff11\uff12\uff13"  # "Pass123" a larghezza piena
+OHM = "\u2126 resistenza"  # U+2126, segno di ohm: NFC lo cambia in U+03A9 (omega), stesso carattere
 NBSP = "due\u00a0parole"  # spazio unificatore
 HANGUL_NFD = "\u1112\u1161\u11ab\u1100\u1173\u11af"  # jamo separati (macOS) -> due sillabe
 
@@ -44,13 +45,15 @@ CASES: list[tuple[str, str, str, bool, list[str]]] = [
     ("ascii", "ascii", "correct horse battery staple 42!", False, ["correct horse battery staple 42"]),
     ("accents-precomposed", "accents", NFC, False, ["perche cosi"]),
     ("accents-combining", "accents", NFD, False, ["perche cosi"]),
-    ("ligature-fi", "ligature", LIGATURE, False, ["losofia segreta"]),
-    ("fullwidth", "fullwidth", FULLWIDTH, False, ["pass123"]),
-    ("no-break-space", "nbsp", NBSP, False, ["dueparole"]),
+    # caratteri di compatibilita': NFC NON li tocca (NFKC li cambierebbe), le due scritture restano passphrase diverse
+    ("ligature-fi", "ligature", LIGATURE, False, ["filosofia segreta"]),
+    ("fullwidth", "fullwidth", FULLWIDTH, False, ["Pass123"]),
+    ("no-break-space", "nbsp", NBSP, False, ["due parole"]),
+    # composizione canonica fuori dal latino
     ("hangul-jamo", "hangul", HANGUL_NFD, False, []),
     # buste cifrate prima della normalizzazione: la forma normalizzata (qui sotto in ``rejected``) non le apre
     ("legacy-accents-combining", "legacy-accents", NFD, True, [NFC]),
-    ("legacy-ligature-fi", "legacy-ligature", LIGATURE, True, ["filosofia segreta"]),
+    ("legacy-ohm-sign", "legacy-ohm", OHM, True, ["\u03a9 resistenza"]),
 ]
 
 
@@ -66,12 +69,12 @@ def build_one(name: str, seed: str, passphrase: str, legacy: bool, rejected: lis
     return {
         "name": name,
         "passphrase": passphrase,
-        "nfkc_utf8_hex": normalized.hex(),
+        "nfc_utf8_hex": normalized.hex(),
         "raw_utf8_hex": raw_passphrase_bytes(passphrase).hex(),
         "salt16_hex": salt16.hex(),
-        "argon2id_nfkc_salt16_hex": crypto._argon2id(normalized, salt16, KDF).hex(),
+        "argon2id_nfc_salt16_hex": crypto._argon2id(normalized, salt16, KDF).hex(),
         "salt32_hex": salt32.hex(),
-        "argon2id_nfkc_salt32_hex": crypto._argon2id(normalized, salt32, KDF).hex(),
+        "argon2id_nfc_salt32_hex": crypto._argon2id(normalized, salt32, KDF).hex(),
         "legacy": legacy,
         "rejected": rejected,
         "payload_hex": payload.hex(),

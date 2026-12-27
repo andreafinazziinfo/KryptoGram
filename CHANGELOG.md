@@ -4,17 +4,19 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
-### Passphrase con accenti: normalizzazione Unicode NFKC (KI-26)
+### Passphrase con accenti: normalizzazione Unicode NFC (KI-26)
 - La stessa passphrase accentata poteva dare chiavi diverse su sistemi diversi (`é` precomposto oppure `e` + accento). Ora i
-  byte sono sempre `UTF-8(NFKC(passphrase))` in cifratura e creazione (NXS3, KRG4, identita' `.krgid`, `migrate`, Web
+  byte sono sempre `UTF-8(NFC(passphrase))` in cifratura e creazione (NXS3, KRG4, identita' `.krgid`, `migrate`, Web
   Terminal), con un solo modulo per lato: `kryptogram/passphrase.py` e `web/passphrase.js`.
+- Scelta NFC e non NFKC: e' la forma indicata da NIST SP 800-63B rev. 4 e unisce solo scritture equivalenti dello stesso
+  carattere. Legature, larghezza piena e spazio unificatore restano distinti dai caratteri normali, come prima.
 - **I file esistenti si aprono ancora**: se la forma normalizzata non si autentica e quella digitata e' diversa, si prova
   anche quella, una volta sola (NXS3, KRG4, NXS2, NEXA1). La CLI, `view`/`open` e la pagina web avvisano che conviene
   ricifrare. Una Argon2id in piu' solo in quel caso o con una passphrase errata non normalizzata; con la YubiKey PIN e tocco
   restano uno solo.
 - Nessun cambio di formato; passphrase solo ASCII identiche byte per byte; vettori esistenti invariati. Firma e policy
   restano prima di ogni KDF.
-- Compatibilita': le versioni precedenti non aprono un file nuovo se NFKC modifica la passphrase digitata. L'API
+- Compatibilita': le versioni precedenti non aprono un file nuovo se NFC modifica la passphrase digitata. L'API
   `derive_key_argon2id` / `derive_dual_part_credential` normalizza anch'essa: `normalize=False` restituisce la chiave di prima.
   `recovery split --passphrase` conserva invece la forma esatta, per non perdere l'accesso ai file vecchi.
 - Una passphrase non codificabile in UTF-8 da' un errore che non ne riporta piu' i caratteri.

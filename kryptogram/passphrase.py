@@ -2,9 +2,9 @@
 
 La stessa passphrase con accenti puo' arrivare da tastiere e sistemi diversi con sequenze Unicode diverse (``é`` come
 un solo carattere, oppure ``e`` + accento combinante). Regola (``docs/spec-nxs3.md`` e ``docs/spec-krg4.md``, sezione
-«Passphrase»; NFKC come in NIST SP 800-63B rev. 3, la rev. 4 indica NFC):
+«Passphrase»; NFC come indicato da NIST SP 800-63B rev. 4):
 
-- **cifratura e creazione**: sempre ``UTF-8(NFKC(passphrase))`` (:func:`passphrase_bytes`);
+- **cifratura e creazione**: sempre ``UTF-8(NFC(passphrase))`` (:func:`passphrase_bytes`);
 - **apertura**: prima la forma normalizzata; solo se l'autenticazione fallisce **e** la forma grezza ha byte diversi si
   prova anche quella (:func:`open_with_passphrase`), per i file creati prima della normalizzazione. Al massimo **un**
   secondo tentativo, quindi al massimo una Argon2id in piu'. Per una passphrase solo ASCII le due forme coincidono:
@@ -25,7 +25,7 @@ __all__ = ["LEGACY_PASSPHRASE_NOTICE", "open_with_passphrase", "passphrase_bytes
 
 LEGACY_PASSPHRASE_NOTICE = (
     "Avviso: file cifrato con passphrase non normalizzata (versione precedente di KryptoGram). Si apre ancora, ma su "
-    "un altro sistema la stessa passphrase potrebbe non bastare: ricifralo per usare la forma normalizzata (NFKC)."
+    "un altro sistema la stessa passphrase potrebbe non bastare: ricifralo per usare la forma normalizzata (NFC)."
 )
 
 _T = TypeVar("_T")
@@ -42,8 +42,8 @@ def raw_passphrase_bytes(passphrase: str) -> bytes:
 
 
 def passphrase_bytes(passphrase: str) -> bytes:
-    """Byte della passphrase per la KDF: ``UTF-8(NFKC(passphrase))``."""
-    return raw_passphrase_bytes(unicodedata.normalize("NFKC", passphrase))
+    """Byte della passphrase per la KDF: ``UTF-8(NFC(passphrase))``."""
+    return raw_passphrase_bytes(unicodedata.normalize("NFC", passphrase))
 
 
 def open_with_passphrase(
