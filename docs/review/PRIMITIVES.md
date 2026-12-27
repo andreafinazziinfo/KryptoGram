@@ -13,7 +13,7 @@ primitiva viene da una libreria nota. Quello che è specifico del progetto è **
 | --- | --- | --- | --- | --- |
 | PyNaCl | `>=1.5,<2` (obbligatoria) | 1.6.2 | libsodium: XChaCha20-Poly1305, secretstream, Ed25519 | `crypto.py`, `v4.py` |
 | argon2-cffi | `>=23.1` (obbligatoria) | 25.1.0 | Argon2id (`hash_secret_raw`, `Type.ID`) | `crypto._argon2id` |
-| cryptography | `>=47,<52` (extra `pq`, `mcp`, `dev`) | 51.0.0 (OpenSSL incluso nella wheel) | ML-DSA-87, ML-KEM-1024, ECDSA/ECDH P-384 | `pq.py`, `kem.py` |
+| cryptography | `>=48,<52` (extra `pq`, `mcp`, `dev`) | 51.0.0 (OpenSSL incluso nella wheel) | ML-DSA-87, ML-KEM-1024, ECDSA/ECDH P-384 | `pq.py`, `kem.py` |
 | fido2 (python-fido2) | `>=2.0,<3` (extra `yubikey`, `dev`) | 2.2.1 | CTAP2 `hmac-secret` / WebAuthn PRF con la YubiKey | `fido2.py` |
 | mcp | `>=1.2` (extra `mcp`) | 2.3.0 | trasporto e schema del server MCP | `mcp_server.py` |
 | liboqs-python + liboqs | opzionali; CI: liboqs 0.16.0, `liboqs-python==0.16.0.2` | non installata | (a) backend alternativo **di sola verifica** ML-DSA-87 (`pq._LiboqsBackend`); (b) firma delle release SLH-DSA-SHA2-256s | `pq.py`, `scripts/release/slhdsa.py` |

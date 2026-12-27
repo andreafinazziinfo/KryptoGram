@@ -24,8 +24,8 @@ CLI rifiuta di proseguire con un errore. Non metterla mai nel profilo della shel
 
 ## 1. GitHub: protezioni e dipendenze
 
-Tutte le PR di codice (#1–#10, #18–#23, #33–#37) sono già **unite in `main`**; qui restano solo le impostazioni del
-repository che puoi cambiare tu.
+Tutte le PR di codice e di documentazione fino alla #50 (tranne quelle di Dependabot chiuse e sostituite) sono già **unite in `main`**;
+qui restano solo le impostazioni del repository che puoi cambiare tu.
 
 - [ ] Settings → Branches: **protezione di `main`** (PR obbligatoria, controlli obbligatori: lint, type-check, security,
   test-matrix, web, interop).
@@ -43,8 +43,9 @@ repository che puoi cambiare tu.
 - [ ] Alla prima release reale: verifica `gh attestation verify ... --source-ref refs/tags/vX.Y.Z --signer-workflow
   andreafinazziinfo/KryptoGram/.github/workflows/release.yml` (docs/RELEASE.md sez. 3). Il job `release` non gira
   sulle PR e non e' stato provato prima di un tag.
-- [ ] Facoltativo: un job macOS a volte viene annullato perché GitHub non assegna una macchina in tempo (non è un
-  errore del codice). Se succede spesso, riduci la matrice macOS a due versioni di Python.
+- [ ] Facoltativo: il job macOS (`macos-15`, solo Python 3.10, non bloccante) a volte viene annullato perché GitHub non
+  assegna una macchina in tempo (non è un errore del codice) e non blocca le PR. Non metterlo tra i controlli
+  obbligatori della protezione di `main`; se vuoi renderlo bloccante, prima osserva che parta in modo affidabile.
 
 ## 2. I tuoi file
 
@@ -157,6 +158,8 @@ Guida completa: [docs/mcp.md](./docs/mcp.md).
 - [ ] Crea l'utente `krgmcp` senza shell, il venv in `/opt/krg-mcp` e installa dal clone (`pip install '/percorso/clone[mcp]'`).
 - [ ] Copia sul server **solo** i `.krgpub` (principale ed eventuale recupero), mai i `.krgid`; scrivi
   `/etc/krg-mcp/mcp.toml`.
+- [ ] Sul PC: `kryptogram identity list --full` mostra il `rid` completo (64 esadecimali); mettilo in `mcp.toml` come
+  `recipient_rid = "<rid>"` (AUD-14). Prova anche un valore sbagliato: il server deve rifiutare di partire.
 - [ ] `python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check` stampa le impronte: confrontale con
   `kryptogram identity list` sul PC.
 - [ ] Config volutamente sbagliata (chiave inesistente, un `.krgid`, cartella mancante): il server rifiuta di avviarsi.
@@ -165,7 +168,10 @@ Guida completa: [docs/mcp.md](./docs/mcp.md).
 - [ ] Fai cifrare un file di prova nella cartella autorizzata; copia il `.krg` sul PC e aprilo con
   `kryptogram decrypt --identity` (e con `--recovery --shares-file` se hai configurato il recupero).
 - [ ] Percorsi vietati (`/etc/passwd`, `../`, un symlink verso fuori, un `.krgid`, una destinazione non `.krg`): tutti
-  rifiutati con messaggio in italiano, senza percorsi esterni nel testo.
+  rifiutati con messaggio in italiano, senza percorsi esterni nel testo. Nomi vietati (AUD-12): `x.krgid`, `quota-1.txt`,
+  `ms1abc.txt`, `CON.txt`, un nome con `:`; mentre `aliquota.pdf` e `quotazioni.xlsx` si cifrano.
+- [ ] Le dimensioni che l'AI vede (`list_files`, `scan`, `encrypt_file`) sono potenze di 2 (minimo 1 KiB) e `scan` non
+  mostra la percentuale di glifi (AUD-13).
 - [ ] Riprova a cifrare lo stesso file: rifiuta (il file esiste: scegli un altro nome); l'originale resta. Anche con `overwrite=true` extra: busta intatta.
 - [ ] Permessi: `krgmcp` legge solo la cartella autorizzata e i `.krgpub`; nessuna porta in ascolto; nei log
   (`journalctl`/stderr) nessun contenuto né percorso.
@@ -194,8 +200,8 @@ Procedura completa: `docs/RELEASE.md`.
 - [ ] Installa liboqs e crea **offline** la chiave di release: `python scripts/release/slhdsa.py keygen --out kg-release`.
   Custodisci la chiave segreta come indicato (cifrata con KryptoGram su una chiavetta USB offline, più una copia di
   recupero) e pubblica l'impronta in README e SECURITY.
-- [ ] GitHub: ambiente `pypi` con revisori obbligatori, regola che protegge i tag `v*`; fissa le azioni a SHA
-  (`gh api repos/<owner>/<azione>/commits/<tag> --jq .sha`); prova una release su un tag di test.
+- [ ] GitHub: ambiente `pypi` con revisori obbligatori, regola che protegge i tag `v*` (le azioni sono già fissate a SHA
+  nei workflow; per aggiornarle a mano vedi `docs/RELEASE.md` sez. 1.6); prova una release su un tag di test.
 - [ ] PyPI, solo quando vuoi pubblicare: Trusted Publisher per `release.yml` e variabile `KRYPTOGRAM_PUBLISH_PYPI=true`.
 
 ## 10. Decisioni e revisione esterna
@@ -212,13 +218,15 @@ Procedura completa: `docs/RELEASE.md`.
   - [ ] **Confermare con il revisore la finestra di divulgazione di 90 giorni** (le segnalazioni restano private fino a
     una correzione o, al più tardi, 90 giorni dalla consegna del rapporto; risposta del proprietario entro 7 giorni).
   - [ ] **Rileggere** `docs/review/KNOWN_ISSUES.md` (soprattutto la sezione 3, ipotesi da confermare) e decidere se
-    correggere prima i punti ancora «da correggere» (KI-5, KI-6, KI-7) per non farli scoprire a pagamento. KI-2, KI-4,
-    KI-18, KI-19 e KI-28 sono già corretti in `main` (PR #33, #35, #36, #37).
+    correggere prima l'unico punto ancora «da correggere», KI-7 (prima release firmata, vedi sezione 9). KI-5 è
+    migliorato (PR #47, limiti residui accettati); KI-2, KI-4, KI-6, KI-11, KI-16, KI-18, KI-19, KI-26 e KI-28 sono già
+    corretti in `main`; AUD-10 è corretto in #52. KI-30 e KI-31 sono limiti documentati (KI-31 si prova in locale, vedi sopra).
   - [ ] **Generare il pacchetto** dal commit di `main` che vuoi far esaminare (ramo pulito, CI verde):
     `python scripts/make_review_bundle.py` (oppure `--commit <hash>`, `--out-dir <cartella>`); annota il nome
     `krg-review-<commit>.tar.gz` e lo SHA-256 stampato (viene scritto anche in `dist/<nome>.tar.gz.sha256`; `dist/` non va
     committata, e l'hash non va scritto nei documenti del repository). Il pacchetto contiene solo il commit indicato:
-    generalo **dopo** l'unione della PR di allineamento della documentazione.
+    generalo **dopo** l'unione della PR di allineamento della documentazione (#51): il formato KRG4 è cambiato con
+    AUD-10 (#52), quindi un pacchetto più vecchio non va consegnato.
   - [ ] **Inviarlo** al revisore e comunicare l'hash dell'archivio **su un canale diverso** da quello dell'invio.
   - [ ] **Ricevere il rapporto** (canale privato concordato o GitHub Security Advisory), aprire un lavoro dedicato per
     ogni segnalazione (una PR per correzione, vettori di test aggiornati solo con motivazione), chiedere al revisore una

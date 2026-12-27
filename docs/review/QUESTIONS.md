@@ -173,8 +173,10 @@ mancano `O_NOFOLLOW` e `O_NONBLOCK`: i controlli bastano?
 `load_config`, `_load_public`, `_is_forbidden_name`, `_SECRET_PREFIXES`. Nessuno strumento restituisce contenuti, ma i
 risultati contengono `note`, messaggi di errore (`str(exc)`) e metadati letti dall'intestazione: ci sono canali per far
 uscire dati (nomi file, testo di errori, lunghezze) o per far leggere a `scan` file che dovrebbero restare privati
-(quote, `.krgid` rinominati: il filtro è per suffisso/nome/prefisso `ms1`, quindi aggirabile con un altro nome)? Un
-agente può indurre nel server un comportamento che cifra verso una chiave diversa?
+(quote, `.krgid` rinominati: il filtro, ora normalizzato e per parole (AUD-12), resta basato su nome e prefisso `ms1`,
+quindi aggirabile con un altro nome)? I metadati verso l'AI (dimensioni a potenza di 2, niente percentuale di glifi:
+AUD-13) bastano a non rivelare il contenuto? Un agente può indurre nel server un comportamento che cifra verso una chiave
+diversa (con `recipient_rid` il server non parte se la chiave caricata non coincide: AUD-14)?
 
 **Q24. CSP, vendoring e integrità della Web Terminal.** `index.html` (meta CSP; nessun attributo `integrity` sui
 `<script>` locali), `web/vendor/README.md` (hash), `web/test/vendor.test.js`, `web/scripts/build-vendor.mjs`,

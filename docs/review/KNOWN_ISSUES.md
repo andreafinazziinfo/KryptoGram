@@ -18,6 +18,9 @@ limiti residui accettati); **da correggere** 1 (KI-7);
 **da verificare** 9 (KI-1, KI-8, KI-14, KI-21, KI-23, KI-25, KI-27, KI-29, KI-31); **accettato** 11 (KI-3, KI-9, KI-10,
 KI-12, KI-13, KI-15, KI-17, KI-20, KI-22, KI-24, KI-30).
 
+Decisioni prese: KI-26 (normalizzazione Unicode della passphrase, NFC, PR #53) e AUD-10 (impegno sulla chiave in KRG4, PR #52;
+finding del rapporto `AUDIT_2026-12.md`, senza voce KI propria). Vedi `REVIEW.md`, «Decisioni prese».
+
 Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto: è un'informazione preziosa.
 
 ## 1. Limiti dichiarati in `SECURITY.md` e nella documentazione
