@@ -32,6 +32,7 @@ function plainStream(data, { meta = null, padTo = 256, rawMeta = null } = {}) {
 
 /**
  * @param {object} o  pass, plain (Buffer, flusso gia' completo), chunkSize, flags, ext (Buffer di TLV), tags(i,n)->tag,
+ *                    commit ('auto' = TLV KEY_COMMIT calcolato e aggiunto in coda; null = nessuno; Buffer = valore dato),
  *                    dek (Buffer: se presente ikm = dek, altrimenti ikm = pw_key), mutateHeader(h), kdf {m,t,p}
  * @returns {Promise<{envelope:Buffer, prefix:Buffer, chunks:Buffer[], start:number, ssHeader:Buffer, pwKey:Buffer}>}
  */
@@ -40,10 +41,16 @@ async function build(o) {
   const kdf = o.kdf || { m: 8192, t: 1, p: 1 };
   const chunkSize = o.chunkSize || 4096;
   const salt = o.salt || crypto.randomBytes(32);
-  const ext = o.ext || Buffer.alloc(0);
-  const header = fixedHeader({ flags: o.flags || 0, p: kdf.p, m: kdf.m, t: kdf.t, salt, chunkSize, extLen: ext.length, ...(o.header || {}) });
+  const commit = o.commit === undefined ? 'auto' : o.commit;
+  let ext = o.ext || Buffer.alloc(0);
+  const extLen = ext.length + (commit === null ? 0 : 6 + 32);
+  const header = fixedHeader({ flags: o.flags || 0, p: kdf.p, m: kdf.m, t: kdf.t, salt, chunkSize, extLen, ...(o.header || {}) });
   const pwKey = Buffer.from(await hashwasm.argon2id({ password: o.pass, salt, parallelism: kdf.p, iterations: kdf.t, memorySize: kdf.m, hashLength: 32, outputType: 'binary' }));
   const ikm = o.ikm ? Buffer.from(o.ikm(pwKey, header)) : pwKey;
+  if (commit !== null) {
+    const value = commit === 'auto' ? hkdf(ikm, salt, Buffer.concat([Buffer.from('KRG4 key commitment v1\x00'), header]), 32) : commit;
+    ext = Buffer.concat([ext, tlv(0x0005, value)]);
+  }
   const prefix0 = Buffer.concat([header, ext]);
   const key = hkdf(ikm, salt, Buffer.concat([Buffer.from('KRYPTOGRAM-KRG4-CONTENT\x00'), sha512(prefix0)]), 32);
   const init = sodium.crypto_secretstream_xchacha20poly1305_init_push(key);

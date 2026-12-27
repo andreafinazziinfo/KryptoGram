@@ -101,10 +101,43 @@ test('KRG4: forma normalizzata, busta vecchia con secondo tentativo, errore unif
     assert.equal(calls.length, n);
   }
   assert.equal(messages.size, 1);
-  // ultimo blocco alterato: la chiave e' gia' confermata dal primo, nessun secondo tentativo
+  // ultimo blocco alterato: la chiave e' gia' confermata dall'impegno, nessun secondo tentativo
   const bad = Uint8Array.from(fresh); bad[bad.length - 1] ^= 1;
   const { calls } = await counting(KRG4, () => assert.rejects(KRG4.decrypt(bad, NFD, {}), authError));
   assert.equal(calls.length, 1);
+});
+
+test('KRG4: impegno sulla chiave e passphrase (AUD-10 + KI-26): errore uniforme dopo il ripiego, mai blocchi decifrati', async () => {
+  const plain = B.plainStream(Buffer.from('dati'));
+  const good = new Uint8Array((await B.build({ pass: raw(NFC), plain })).envelope);
+  const bad = new Uint8Array((await B.build({ pass: raw(NFC), plain, commit: Buffer.alloc(32) })).envelope);
+  const seen = new Set();
+  for (const [env, pw, n] of [[bad, NFC, 1], [bad, NFD, 2], [good, 'errata', 1], [good, OTHER_NFD, 2]]) {
+    const stages = [];
+    const { calls } = await counting(KRG4, () => assert.rejects(KRG4.decrypt(env, pw, { onProgress: (p) => stages.push(p.stage) }), (e) => { seen.add(e.message); return authError(e); }));
+    assert.equal(calls.length, n);
+    assert.ok(!stages.includes('decrypt'));
+  }
+  assert.equal(seen.size, 1);
+  // YubiKey: slot valido con DEK diversa da quella impegnata. La passphrase e' gia' confermata dall'unwrap: un solo
+  // tentativo e un solo tocco, come in Python, anche se la forma digitata non e' normalizzata.
+  const sodium = require('libsodium-wrappers-sumo');
+  const [salt, dek, prfOut, credId] = [1, 2, 3, 4].map((x) => Buffer.alloc(32, x));
+  const rp = Buffer.from('kryptogram.local');
+  const nonce = Buffer.alloc(24, 5);
+  const blockLen = 1 + 1 + rp.length + 2 + credId.length + 32 + 24 + 48;
+  const header = B.fixedHeader({ flags: 2, salt, extLen: 6 + blockLen + 38 });
+  const slotKey = B.hkdf(Buffer.concat([Buffer.from(await argon(raw(NFC), salt, KDF)), prfOut]), salt, Buffer.concat([Buffer.from('KRYPTOGRAM-KRG4-FIDO2-SLOT\x00'), rp, credId]), 32);
+  const wrapped = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(dek, header, null, nonce, slotKey);
+  const ext = B.tlv(1, Buffer.concat([Buffer.from([1, rp.length]), rp, B.u16(credId.length), credId, Buffer.alloc(32, 6), nonce, wrapped]));
+  for (const [commit, ok] of [['auto', true], [Buffer.alloc(32), false]]) {
+    const b = await B.build({ pass: raw(NFC), plain, salt, flags: 2, ext, ikm: () => dek, commit });
+    let touches = 0;
+    const open = () => KRG4.decrypt(new Uint8Array(b.envelope), NFD, { prf: async () => { touches += 1; return { credId: new Uint8Array(credId), prfOut: new Uint8Array(prfOut) }; } });
+    const { calls } = await counting(KRG4, () => (ok ? open() : assert.rejects(open, authError)));
+    assert.equal(calls.length, 1);
+    assert.equal(touches, 1);
+  }
 });
 
 test('KRG4: il vettore Python con passphrase accentata si apre anche in NFD', async () => {

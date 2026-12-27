@@ -134,6 +134,18 @@ successiva nella stessa cartella lo cancella se ha più di un'ora (solo i file c
 con permessi 0600; mai link né file di altri). Puoi anche cancellarlo a mano.
 `--force` sovrascrive un file di destinazione esistente.
 
+**Buste KRG4 create con una versione precedente.** Dal dicembre 2026 ogni busta KRG4 contiene un impegno sulla chiave: garantisce
+che si apra con lo stesso contenuto per tutti i destinatari. Le buste più vecchie non ce l'hanno e sono rifiutate con
+«busta KRG4 senza impegno sulla chiave: ricifra». Per trovarle e aggiornarle:
+
+```bash
+kryptogram scan ./cartella                                                  # le vecchie hanno rischio «migrare»
+kryptogram decrypt --in vecchio.krg --out archivio.zip --allow-uncommitted   # con --identity o --recovery se serve
+kryptogram encrypt --v4 --in archivio.zip --out nuovo.krg                    # stesse opzioni di prima (--to, --fido2...)
+```
+
+Le identità (`.krgid`) già create continuano a funzionare. I file NXS3 non sono interessati.
+
 ### Firma ibrida (KRG4) e firma Ed25519 (NXS3)
 
 ```bash
@@ -470,6 +482,7 @@ release resta offline e non va mai in CI o su GitHub.
 | Una passphrase accentata giusta è rifiutata | File vecchio creato su un altro sistema: aprilo dal dispositivo dove l'hai creato e ricifralo. Con l'estensione VS Code su Windows vedi KI-31 in `docs/review/KNOWN_ISSUES.md`. |
 | `Questa busta si apre solo con un'identità o con il recupero` | Busta creata con `--no-passphrase`: usa `decrypt --identity NOME` o `--recovery`; `view`/`open` non la aprono. |
 | Errore su KRG4, firma ibrida o `identity` per libreria mancante | Installa l'extra: `python -m pip install ".[pq]"`. |
+| `busta KRG4 senza impegno sulla chiave: ricifra` | Busta KRG4 di una versione precedente: aprila con `decrypt --allow-uncommitted` e ricifrala (sezione «Cifrare e decifrare in KRG4»). |
 | `fido2` non trovato | Installa l'extra: `python -m pip install ".[yubikey]"`. |
 | La YubiKey non apre una busta | Non era collegata e registrata durante la cifratura; ricifra con tutte le chiavi collegate. |
 | Il file di output esiste già | Aggiungi `--force` (sovrascrive) oppure scegli un altro nome. |

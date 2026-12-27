@@ -95,11 +95,77 @@ test('vettori: firmatario atteso come hex e come file .pqpk (testo con a capo)',
 const toHexStr = (b) => Buffer.from(b).toString('hex');
 
 test('vettori di rifiuto: ogni caso e\' rifiutato con la classe attesa', async () => {
-  const map = { EnvelopeError: ['E_FORMAT', 'E_INNER', 'E_META'], AuthenticationError: ['E_AUTH'], SignatureError: ['E_SIGNATURE'] };
+  const map = { EnvelopeError: ['E_FORMAT', 'E_INNER', 'E_META', 'E_UNCOMMITTED'], AuthenticationError: ['E_AUTH'], SignatureError: ['E_SIGNATURE'] };
   for (const r of V.reject) {
     const allowed = r.name === 'bytes-after-final' ? ['E_FORMAT', 'E_AUTH'] : map[r.error];
-    await rejects(() => KRG4.decrypt(b64(r.envelope_b64url), r.passphrase, {}), allowed, null);
+    await rejects(() => KRG4.decrypt(b64(r.envelope_b64url), r.passphrase, { prf: prfFor(r) }), allowed, null).catch((e) => { throw new Error(r.name + ': ' + e.message); });
   }
+});
+
+/* ------------------------------------------------------------------ AUD-10: impegno sulla chiave */
+const UNCOMMITTED = require('../../tests/vectors/krg4_uncommitted_vectors.json');
+
+/** Esegue fn contando gli avvii di secretstream: 0 = nessun blocco toccato. */
+async function countStreams(fn) {
+  let n = 0;
+  const spy = Object.create(sodium);
+  spy.crypto_secretstream_xchacha20poly1305_init_pull = (...a) => { n += 1; return sodium.crypto_secretstream_xchacha20poly1305_init_pull(...a); };
+  await KRG4.ready({ sodium: spy });
+  try { await fn(); } finally { await KRG4.ready({ sodium }); }
+  return n;
+}
+
+test('AUD-10: vettore puro dell\'impegno (HKDF di KRG4 e di node:crypto)', () => {
+  const c = V.commitment;
+  const header = hex(c.header_hex);
+  const info = Buffer.concat([Buffer.from('KRG4 key commitment v1\x00'), header]);
+  assert.equal(toHexStr(KRG4.hkdfSha512(hex(c.key_hex), header.subarray(18, 50), new Uint8Array(info), 32)), c.commit_hex);
+  assert.equal(toHexStr(B.hkdf(hex(c.key_hex), header.subarray(18, 50), info, 32)), c.commit_hex);
+});
+
+test('AUD-10: DEK diverse tra slot o impegno alterato -> stesso errore di una chiave errata, nessun blocco decifrato', async () => {
+  const by = Object.fromEntries(V.reject.map((r) => [r.name, r]));
+  const messages = new Set();
+  const attempt = async (r, pass) => {
+    let meta = 0;
+    const n = await countStreams(() => assert.rejects(
+      () => KRG4.decrypt(b64(r.envelope_b64url), pass, { prf: prfFor(r), onMeta: () => { meta += 1; } }),
+      (e) => { assert.equal(e.code, 'E_AUTH'); messages.add(e.message); return true; }));
+    assert.equal(n, 0, r.name + ': secretstream avviato');
+    assert.equal(meta, 0);
+  };
+  for (const name of ['commitment-other-dek-in-slot', 'commitment-altered']) {
+    await attempt(by[name], by[name].passphrase);
+    await attempt(by[name], 'passphrase errata');
+  }
+  assert.equal(messages.size, 1, 'errore uniforme');
+  // solo passphrase: impegno sbagliato, contenuto coerente
+  const plain = B.plainStream(Buffer.from('ciao'));
+  const bad = await B.build({ pass: PASS, plain, commit: Buffer.alloc(32) });
+  const seen = [];
+  const n = await countStreams(async () => {
+    for (const p of [PASS, 'errata']) await assert.rejects(() => KRG4.decrypt(new Uint8Array(bad.envelope), p), (e) => { seen.push(e.code + e.message); return true; });
+  });
+  assert.equal(n, 0);
+  assert.equal(new Set(seen).size, 1);
+});
+
+test('AUD-10: buste senza impegno (anteprima precedente) rifiutate prima della KDF con messaggio chiaro', async () => {
+  const re = /^busta KRG4 senza impegno sulla chiave: ricifra/;
+  spyKdf();
+  try {
+    for (const c of UNCOMMITTED.cases.filter((x) => !x.identities.length)) {
+      assert.equal(KRG4.parse(b64(c.envelope_b64url)).keyCommit, null, 'l\'ispettore puo\' leggerne la struttura');
+      await rejects(() => KRG4.decrypt(b64(c.envelope_b64url), c.passphrase, { prf: prfFor(c) }), 'E_UNCOMMITTED', re);
+    }
+    const b = await B.build({ pass: PASS, plain: B.plainStream(Buffer.from('x')), commit: null });
+    await rejects(() => KRG4.decrypt(new Uint8Array(b.envelope), PASS), 'E_UNCOMMITTED', re);
+    for (const len of [0, 31, 33]) {
+      const s = await B.build({ pass: PASS, plain: B.plainStream(Buffer.from('x')), commit: null, ext: B.tlv(5, Buffer.alloc(len)) });
+      await rejects(() => KRG4.decrypt(new Uint8Array(s.envelope), PASS), 'E_FORMAT', /KEY_COMMIT di lunghezza errata/);
+    }
+    assert.equal(kdfCalls, 0);
+  } finally { noSpy(); }
 });
 
 /* ------------------------------------------------------------------ HKDF */
