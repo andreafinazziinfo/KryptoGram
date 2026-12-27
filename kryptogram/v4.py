@@ -9,6 +9,10 @@ ECDH P-384, ``docs/spec-krg4-recipients.md``): si cifra senza alcun segreto (mod
 solo per chiavi pubbliche, e si apre con un'identita' (anche derivata dal segreto di recupero) oppure, se prevista,
 con la passphrase (``PASS_SLOT``).
 
+Ogni busta contiene nel TLV ``KEY_COMMIT`` un impegno sulla chiave (AUD-10): chi apre lo verifica dopo aver ottenuto la
+DEK (o la chiave della passphrase) e prima di decifrare qualsiasi blocco, quindi tutti gli slot devono portare la stessa
+DEK. Le buste dell'anteprima precedente, senza impegno, sono rifiutate salvo ``allow_uncommitted=True``.
+
 API:
 - :func:`encrypt_stream` / :func:`decrypt_stream`: file object (la sorgente della decifratura deve essere
   ricercabile: la firma richiede due passate);
@@ -68,7 +72,15 @@ from .crypto import (
     encrypt_xchacha20,
     validate_kdf_params,
 )
-from .fido2 import Credential, Fido2EncryptParams, Fido2Error, Fido2NoDeviceError, PrfProvider
+from .fido2 import (
+    Credential,
+    Fido2EncryptParams,
+    Fido2Error,
+    Fido2NoDeviceError,
+    OncePrfProvider,
+    PrfProvider,
+)
+from .passphrase import open_with_passphrase, passphrase_bytes, raw_passphrase_bytes
 
 NACL_SECRETSTREAM_AVAILABLE = False
 try:
@@ -88,6 +100,8 @@ __all__ = [
     "VerifiedSignature",
     "FLAG_RECIPIENTS",
     "FLAG_PSK",
+    "TLV_KEY_COMMIT",
+    "UNCOMMITTED_MESSAGE",
     "padme",
     "hkdf_sha512",
     "inspect_header",
@@ -127,6 +141,8 @@ TLV_FIDO2_SLOTS = 0x0001
 TLV_SIGNER = 0x0002
 TLV_RECIPIENTS = 0x0003
 TLV_PASS_SLOT = 0x0004
+TLV_KEY_COMMIT = 0x0005
+KEY_COMMIT_LEN = 32
 RECIPIENTS_MAX = 16
 WRAP_NONCE_LEN = 24
 WRAPPED_DEK_LEN = KEY_LEN + 16
@@ -139,6 +155,7 @@ KEY_INFO_CONTENT = b"KRYPTOGRAM-KRG4-CONTENT\x00"
 KEY_INFO_SLOT = b"KRYPTOGRAM-KRG4-FIDO2-SLOT\x00"
 KEY_INFO_RECIPIENT = b"KRYPTOGRAM-KRG4-RECIPIENT\x00"
 KEY_INFO_PASS_SLOT = b"KRYPTOGRAM-KRG4-PASS-SLOT\x00"
+KEY_INFO_COMMIT = b"KRG4 key commitment v1\x00"
 _HEADER_STRUCT = struct.Struct(">4sBBHBBII32sII")
 # `meta.ts` deve essere un intero sicuro per JavaScript (|ts| <= 2^53-1): il Web Terminal rifiuta valori maggiori
 # (KI-16 / AUD-11); Python e JS devono accettare e rifiutare le stesse buste.
@@ -148,6 +165,8 @@ _ALLOWED_PROFILES = frozenset({"desktop", "mobile", "custom"})
 _READ_BLOCK = 1 << 20
 _GENERIC_AUTH = "Autenticazione fallita: passphrase errata o busta alterata"
 _GENERIC_AUTH_RECIPIENTS = "Autenticazione fallita: identità o passphrase errata, oppure busta alterata"
+UNCOMMITTED_MESSAGE = ("busta KRG4 senza impegno sulla chiave: ricifra (creata da un'anteprima precedente; per "
+                       "recuperarne il contenuto: 'kryptogram decrypt --allow-uncommitted')")
 
 assert _HEADER_STRUCT.size == FIXED_HEADER_LEN  # noqa: S101  (controllo di costruzione del modulo)
 
@@ -214,6 +233,7 @@ class V4Result:
     opened_with: str | None = None  # "passphrase", "fido2", "identity" o "pass-slot" (solo informativo)
     identity_index: int | None = None  # indice in ``identities`` dell'identita' che ha aperto la busta
     recipient_slot: int | None = None  # indice dello slot RECIPIENTS aperto
+    legacy_passphrase: bool = False  # True = aperta solo con la passphrase non normalizzata (KI-26)
 
 
 @dataclass(frozen=True)
@@ -245,6 +265,7 @@ class V4Info:
     kdf_id: int = KDF_ID_ARGON2ID
     recipients: tuple[_RecipientSlot, ...] = ()
     pass_slot: _PassSlot | None = None
+    key_commit: bytes | None = None  # None: busta di un'anteprima precedente (AUD-10), rifiutata in decifratura
 
     @property
     def signed(self) -> bool:
@@ -342,7 +363,7 @@ def _parse_recipients(value: bytes) -> tuple[_RecipientSlot, ...]:
 
 def _parse_tlvs(
     ext: bytes, flags: int, kdf_id: int = KDF_ID_ARGON2ID
-) -> tuple[tuple[_Slot, ...], bytes | None, tuple[_RecipientSlot, ...], _PassSlot | None]:
+) -> tuple[tuple[_Slot, ...], bytes | None, tuple[_RecipientSlot, ...], _PassSlot | None, bytes | None]:
     """TLV rigorosi: max 16, ordine crescente, unici, tipi noti, coerenti con i flag. Nessuna crittografia."""
     entries: list[tuple[int, bytes]] = []
     pos = 0
@@ -361,6 +382,7 @@ def _parse_tlvs(
     signer_value: bytes | None = None
     recipients_value: bytes | None = None
     pass_value: bytes | None = None
+    commit_value: bytes | None = None
     last_type = -1
     for tlv_type, value in entries:  # seconda passata: ordine, unicita', tipi
         if tlv_type == last_type:
@@ -376,6 +398,8 @@ def _parse_tlvs(
             recipients_value = value
         elif tlv_type == TLV_PASS_SLOT:
             pass_value = value
+        elif tlv_type == TLV_KEY_COMMIT:
+            commit_value = value
         else:
             raise EnvelopeError(f"Estensione sconosciuta 0x{tlv_type:04x}: busta rifiutata")
     if bool(flags & FLAG_FIDO2) != (slots_value is not None):
@@ -408,22 +432,25 @@ def _parse_tlvs(
         if len(pass_value) != PASS_SLOT_LEN:
             raise EnvelopeError("TLV PASS_SLOT di lunghezza errata")
         pass_slot = _PassSlot(bytes(pass_value[:WRAP_NONCE_LEN]), bytes(pass_value[WRAP_NONCE_LEN:]))
-    return slots, signer_value, recipients, pass_slot
+    if commit_value is not None and len(commit_value) != KEY_COMMIT_LEN:
+        raise EnvelopeError("TLV KEY_COMMIT di lunghezza errata")
+    return slots, signer_value, recipients, pass_slot, commit_value
 
 
 def inspect_header(head: bytes) -> V4Info:
     """Analizza intestazione e TLV da un buffer che inizia all'offset 0 (nessuna KDF, nessuna crittografia).
 
-    ``head`` deve contenere almeno ``58 + ext_len`` byte, altrimenti ``EnvelopeError``.
+    ``head`` deve contenere almeno ``58 + ext_len`` byte, altrimenti ``EnvelopeError``. Una busta senza ``KEY_COMMIT``
+    qui non e' un errore (``key_commit`` e' ``None``: serve a ``scan`` e agli ispettori); la rifiuta chi la apre.
     """
     flags, params, salt, chunk_size, ext_len = _parse_fixed_header(head)
     if len(head) < FIXED_HEADER_LEN + ext_len:
         raise EnvelopeError("Estensioni KRG4 troncate")
     ext = bytes(head[FIXED_HEADER_LEN : FIXED_HEADER_LEN + ext_len])
     kdf_id = head[8]
-    slots, signer, recipients, pass_slot = _parse_tlvs(ext, flags, kdf_id)
+    slots, signer, recipients, pass_slot, key_commit = _parse_tlvs(ext, flags, kdf_id)
     return V4Info(flags, params, salt, chunk_size, ext_len, bytes(head[:FIXED_HEADER_LEN]), ext, slots, signer,
-                  kdf_id, recipients, pass_slot)
+                  kdf_id, recipients, pass_slot, key_commit)
 
 
 @dataclass(frozen=True)
@@ -569,6 +596,33 @@ def _slot_key(pw_key: bytes, prf_out: bytes, salt: bytes, rp_id: bytes, cred_id:
 
 def _content_key(ikm: bytes, salt: bytes, prefix0: bytes) -> bytes:
     return hkdf_sha512(ikm, salt, KEY_INFO_CONTENT + hashlib.sha512(prefix0).digest(), KEY_LEN)
+
+
+def _key_commitment(ikm: bytes, salt: bytes, header: bytes) -> bytes:
+    """Impegno sulla chiave (AUD-10): ``HKDF-SHA512(ikm, salt, KEY_INFO_COMMIT || header[0:58], 32)``.
+
+    ``ikm`` e' la DEK o, senza slot, ``pw_key``. A differenza del tag Poly1305, trovare due ``ikm`` con lo stesso
+    impegno richiede una collisione su 256 bit di uscita di HMAC-SHA-512 (circa 2^128 operazioni).
+    """
+    return hkdf_sha512(ikm, salt, KEY_INFO_COMMIT + header, KEY_COMMIT_LEN)
+
+
+def _require_commitment(info: V4Info, allow_uncommitted: bool) -> None:
+    """Rifiuta le buste senza ``KEY_COMMIT`` (dato pubblico: prima di firma e KDF), salvo richiesta esplicita."""
+    if info.key_commit is None and not allow_uncommitted:
+        raise EnvelopeError(UNCOMMITTED_MESSAGE)
+
+
+def _generic_auth_message(info: V4Info) -> str:
+    return _GENERIC_AUTH_RECIPIENTS if info.flags & FLAG_RECIPIENTS else _GENERIC_AUTH
+
+
+def _check_commitment(info: V4Info, ikm: bytes) -> None:
+    """Confronto a tempo costante; stesso errore di uno slot che non si apre o di un blocco alterato."""
+    if info.key_commit is None:
+        return  # possibile solo con allow_uncommitted: vedi _require_commitment
+    if not hmac.compare_digest(_key_commitment(ikm, info.salt, info.header), info.key_commit):
+        raise AuthenticationError(_generic_auth_message(info))
 
 
 def _tlv(tlv_type: int, value: bytes) -> bytes:
@@ -769,7 +823,7 @@ def encrypt_stream(
     total = max(min_pad, padme(logical))
 
     salt = os.urandom(SALT_LEN)
-    pw_key = _argon2id(passphrase.encode("utf-8"), salt, params) if passphrase is not None else b""
+    pw_key = _argon2id(passphrase_bytes(passphrase), salt, params) if passphrase is not None else b""
     ikm = pw_key
     pending: list[_PendingSlot] = []
     dek = b""
@@ -786,7 +840,7 @@ def encrypt_stream(
     slots_len = (1 + sum(s.block_len() for s in pending)) if pending else 0
     ext_len = ((6 + slots_len if pending else 0) + (6 + SIGNER_PK_LEN if signer_pk is not None else 0)
                + (6 + 1 + len(recips) * RECIPIENT_ENTRY_LEN if recips else 0)
-               + (6 + PASS_SLOT_LEN if with_pass_slot else 0))
+               + (6 + PASS_SLOT_LEN if with_pass_slot else 0) + 6 + KEY_COMMIT_LEN)
     p_hdr = params if use_kdf else KDFParams(0, 0, 0)
     header = _HEADER_STRUCT.pack(MAGIC_KRG4, KRG4_VERSION, flags, SUITE_KRG4_1,
                                  KDF_ID_ARGON2ID if use_kdf else KDF_ID_NONE, p_hdr.parallelism,
@@ -807,6 +861,7 @@ def encrypt_stream(
         pass_nonce = os.urandom(WRAP_NONCE_LEN)
         ext += _tlv(TLV_PASS_SLOT, pass_nonce + encrypt_xchacha20(dek, _pass_slot_key(pw_key, salt), pass_nonce,
                                                                   aad=header))
+    ext += _tlv(TLV_KEY_COMMIT, _key_commitment(ikm, salt, header))
     if len(ext) != ext_len:  # pragma: no cover - difesa in profondita'
         raise RuntimeError("lunghezza estensioni incoerente")
     prefix0 = header + ext
@@ -899,6 +954,7 @@ class _Opened:
     cred_id: bytes | None = None
     identity_index: int | None = None
     recipient_slot: int | None = None
+    legacy_passphrase: bool = False
 
 
 def _try_identities(
@@ -941,16 +997,20 @@ def _open_recipients_envelope(
         raise EnvelopeError("Questa busta si apre solo con un'identità o con il recupero (nessun segreto fornito)")
     if not identities and info.pass_slot is None and not info.slots:
         raise EnvelopeError("Questa busta si apre solo con un'identità o con il recupero (nessuno slot passphrase)")
-    pw_key: bytes | None = None
-    if passphrase is not None and info.kdf_id == KDF_ID_ARGON2ID and (info.psk or not identities):
-        pw_key = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
-    if identities:
-        found = _try_identities(info, identities, pw_key if info.psk and pw_key is not None else b"")
+    if identities and not info.psk:  # non dipendono dalla passphrase: prima della KDF e una volta sola
+        found = _try_identities(info, identities, b"")
         if found is not None:
             return _Opened(found[0], "identity", None, found[1], found[2])
-    if passphrase is not None and info.kdf_id == KDF_ID_ARGON2ID:
-        if pw_key is None:  # le identita' non hanno aperto: ora serve la KDF
-            pw_key = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
+    if passphrase is None or info.kdf_id != KDF_ID_ARGON2ID:
+        raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
+    once = OncePrfProvider(provider) if provider is not None else None
+
+    def attempt(secret: bytes) -> _Opened:
+        pw_key = _argon2id(secret, info.salt, info.params)
+        if info.psk:
+            found = _try_identities(info, identities, pw_key)
+            if found is not None:
+                return _Opened(found[0], "identity", None, found[1], found[2])
         if info.pass_slot is not None:
             try:
                 dek = decrypt_xchacha20(info.pass_slot.wrapped_dek, _pass_slot_key(pw_key, info.salt),
@@ -961,13 +1021,53 @@ def _open_recipients_envelope(
         # AUD-4: una busta PSK si apre solo dagli slot dei destinatari (identita' E passphrase). Le buste legacy
         # PSK+FIDO2 (oggi rifiutate in cifratura) restano leggibili con l'identita', ma qui gli slot FIDO2 non sono
         # mai provati: altrimenti passphrase + YubiKey + un'identita' qualsiasi (sbagliata) aprirebbero la busta.
-        if info.slots and provider is not None and not info.psk:
+        if info.slots and once is not None and not info.psk:
             try:
-                dek, cred = _unwrap_dek(info, pw_key, provider)
+                dek, cred = _unwrap_dek(info, pw_key, once)
             except AuthenticationError:
                 raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS) from None  # stesso messaggio di ogni altro modo
             return _Opened(dek, "fido2", cred)
-    raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
+        raise AuthenticationError(_GENERIC_AUTH_RECIPIENTS)
+
+    opened, legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
+    return replace(opened, legacy_passphrase=legacy)
+
+
+def _open_passphrase_envelope(
+    src: BinaryIO, info: V4Info, passphrase: str, provider: PrfProvider | None, prefix: bytes, layout: _Layout
+) -> _Opened:
+    """Apre una busta senza destinatari: passphrase, oppure passphrase + YubiKey (slot FIDO2)."""
+    once = OncePrfProvider(provider) if info.slots and provider is not None else None
+    # Senza slot e' l'impegno (KEY_COMMIT) a dire se la passphrase e' giusta. Le buste senza impegno (allow_uncommitted)
+    # non hanno nulla che autentichi la chiave prima del primo blocco: si controlla quello, ma solo se esiste una forma
+    # grezza diversa da provare.
+    probe = once is None and raw_passphrase_bytes(passphrase) != passphrase_bytes(passphrase)
+
+    def attempt(secret: bytes) -> _Opened:
+        pw_key = _argon2id(secret, info.salt, info.params)
+        if once is not None:
+            dek, cred = _unwrap_dek(info, pw_key, once)
+            return _Opened(dek, "fido2", cred)
+        _check_commitment(info, pw_key)  # se non torna scatta il tentativo con la forma grezza
+        if probe and info.key_commit is None:
+            _check_first_block(src, info, pw_key, prefix, layout)
+        return _Opened(pw_key, "passphrase")
+
+    opened, legacy = open_with_passphrase(passphrase, attempt, AuthenticationError)
+    return replace(opened, legacy_passphrase=legacy)
+
+
+def _check_first_block(src: BinaryIO, info: V4Info, ikm: bytes, prefix: bytes, layout: _Layout) -> None:
+    """``AuthenticationError`` se il primo blocco non si autentica con ``ikm``. Il chiaro e' scartato, mai scritto."""
+    state = _nb.crypto_secretstream_xchacha20poly1305_state()
+    src.seek(info.prefix_len)
+    piece = _read_exact(src, min(info.chunk_size + SS_ABYTES, layout.cipher_len), "blocco")
+    try:
+        _nb.crypto_secretstream_xchacha20poly1305_init_pull(
+            state, prefix[info.prefix0_len :], _content_key(ikm, info.salt, prefix[: info.prefix0_len]))
+        _nb.crypto_secretstream_xchacha20poly1305_pull(state, piece, hashlib.sha512(prefix).digest())
+    except (_nexc.RuntimeError, _nexc.CryptoError, _nexc.ValueError) as exc:
+        raise AuthenticationError(_GENERIC_AUTH) from exc
 
 
 def _hash_cipher_region(src: BinaryIO, info: V4Info, layout: _Layout) -> bytes:
@@ -1019,13 +1119,15 @@ def verify_envelope_signature(
     *,
     expected_signer: pq.CompositePublicKey | bytes | None = None,
     require_signature: bool = False,
+    allow_uncommitted: bool = False,
 ) -> VerifiedSignature | None:
     """Verifica firma e policy del firmatario di una busta KRG4 **senza alcun segreto** (nessuna KDF).
 
     Ordine come in :func:`decrypt_stream`: struttura e limiti, firma (hash in streaming dal file ``src``,
     ricercabile), poi policy (``expected_signer``/``require_signature``). Restituisce ``None`` per una busta non firmata
     (che soddisfa la policy) oppure il :class:`VerifiedSignature` da passare a ``decrypt_stream(verified=...)``,
-    che salta la prima passata ma ricontrolla file, intestazione e hash durante la decifratura.
+    che salta la prima passata ma ricontrolla file, intestazione e hash durante la decifratura. ``allow_uncommitted``:
+    come in :func:`decrypt_stream` (una busta senza impegno sulla chiave e' rifiutata prima di chiedere segreti).
     """
     _require_secretstream()
     file_size = _file_size(src)
@@ -1036,6 +1138,7 @@ def verify_envelope_signature(
     info = inspect_header(fixed + _read_exact(src, ext_len, "estensioni"))
     ss_header = _read_exact(src, SS_HEADER_LEN, "header dello stream")
     layout = stream_layout(info, file_size)
+    _require_commitment(info, allow_uncommitted)
     verified: VerifiedSignature | None = None
     if info.signed and info.signer_pk is not None:
         verified = _verify_signed_envelope(src, info, ss_header, layout, file_size)
@@ -1130,6 +1233,7 @@ def decrypt_stream(
     on_meta: Callable[[dict[str, Any]], None] | None = None,
     identities: Sequence[kem.RecipientSecretKey] = (),
     verified: VerifiedSignature | None = None,
+    allow_uncommitted: bool = False,
 ) -> V4Result:
     """Decifra una busta KRG4 da ``src`` (percorso o file ricercabile) scrivendo i dati su ``dst``.
 
@@ -1142,9 +1246,17 @@ def decrypt_stream(
     YubiKey. Con il flag PSK servono identita' **e** passphrase. Se nessuna apre la busta: errore di autenticazione
     generico (identico per ogni causa).
 
+    Passphrase (KI-26): prima la forma normalizzata NFC; solo se l'autenticazione fallisce e la forma grezza e' diversa
+    si prova anche quella, una volta sola e prima di scrivere dati (``legacy_passphrase`` = True nel risultato).
+
     ``verified``: esito di :func:`verify_envelope_signature` sullo stesso file. La prima passata (hash + firma) non
     si ripete, ma intestazione, dimensione e firma devono coincidere con quelli verificati e l'hash calcolato durante
     la decifratura deve essere identico a quello verificato; altrimenti errore (il file e' cambiato).
+
+    Impegno sulla chiave (AUD-10): la chiave ottenuta, da qualunque slot, deve corrispondere al TLV ``KEY_COMMIT``;
+    il controllo precede la decifratura di qualsiasi blocco e fallisce con lo stesso errore generico. Una busta senza
+    impegno (anteprima precedente) e' rifiutata con ``EnvelopeError``; ``allow_uncommitted=True`` la apre senza questa
+    garanzia, solo per recuperarne il contenuto e ricifrarlo. Un impegno presente e' sempre verificato.
     """
     if isinstance(src, (str, os.PathLike)):
         if verified is not None:
@@ -1153,7 +1265,7 @@ def decrypt_stream(
         with open(src, "rb") as fh:
             return decrypt_stream(fh, dst, passphrase, expected_signer=expected_signer,
                                   require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta,
-                                  identities=identities)
+                                  identities=identities, allow_uncommitted=allow_uncommitted)
     _require_secretstream()
     _require_argon2()
     ids = list(identities)
@@ -1171,6 +1283,7 @@ def decrypt_stream(
     info = inspect_header(fixed + _read_exact(src, ext_len, "estensioni"))
     ss_header = _read_exact(src, SS_HEADER_LEN, "header dello stream")
     layout = stream_layout(info, file_size)
+    _require_commitment(info, allow_uncommitted)
     prefix = info.header + info.ext + ss_header
 
     stream_hash: bytes | None = None
@@ -1188,28 +1301,23 @@ def decrypt_stream(
     opened: _Opened
     if info.flags & FLAG_RECIPIENTS:
         opened = _open_recipients_envelope(info, passphrase, ids, prf_provider)
-        ikm, cred_used = opened.ikm, opened.cred_id
     else:
         if passphrase is None:
             raise EnvelopeError("Questa busta non ha destinatari: si apre con la passphrase, non con un'identità")
         if info.slots and prf_provider is None:
             raise EnvelopeError("Questa busta richiede la YubiKey (secondo fattore FIDO2)")
-        ikm = _argon2id(passphrase.encode("utf-8"), info.salt, info.params)
-        cred_used = None
-        if info.slots:
-            assert prf_provider is not None  # noqa: S101  (garantito dal controllo sopra, per mypy)
-            ikm, cred_used = _unwrap_dek(info, ikm, prf_provider)
-        opened = _Opened(ikm, "fido2" if cred_used is not None else "passphrase", cred_used)
-    key = _content_key(ikm, info.salt, prefix[: info.prefix0_len])
+        opened = _open_passphrase_envelope(src, info, passphrase, prf_provider, prefix, layout)
+    _check_commitment(info, opened.ikm)  # prima di derivare la chiave del contenuto e di toccare qualsiasi blocco
+    key = _content_key(opened.ikm, info.salt, prefix[: info.prefix0_len])
     chunk_ad = hashlib.sha512(prefix).digest()
 
     state = _nb.crypto_secretstream_xchacha20poly1305_state()
     try:
         _nb.crypto_secretstream_xchacha20poly1305_init_pull(state, ss_header, key)
     except Exception as exc:  # noqa: BLE001 - qualunque errore di init e' un errore di autenticazione generico
-        raise AuthenticationError(_GENERIC_AUTH) from exc
+        raise AuthenticationError(_generic_auth_message(info)) from exc
     # Chiavi ``bytes`` (richieste da PyNaCl): non azzerabili, ma non servono piu' durante lo streaming.
-    key = ikm = b""
+    key = b""
     opened = replace(opened, ikm=b"")
 
     parser = _PlainParser(layout.plain_len, dst, on_meta)
@@ -1226,7 +1334,7 @@ def decrypt_stream(
             try:
                 block, tag = _nb.crypto_secretstream_xchacha20poly1305_pull(state, piece, chunk_ad)
             except (_nexc.RuntimeError, _nexc.CryptoError, _nexc.ValueError) as exc:
-                raise AuthenticationError(_GENERIC_AUTH) from exc
+                raise AuthenticationError(_generic_auth_message(info)) from exc
             is_last = index == layout.n_chunks - 1
             if tag == _nb.crypto_secretstream_xchacha20poly1305_TAG_FINAL:
                 if not is_last:
@@ -1244,11 +1352,12 @@ def decrypt_stream(
         meta=meta,
         signed=info.signed,
         signer_pk=info.signer_pk,
-        fido2_cred_id=cred_used,
+        fido2_cred_id=opened.cred_id,
         signature_strength=pq.classify_signature(info.signed, pq.SUITE_MLDSA87_P384 if info.signed else None),
         opened_with=opened.how,
         identity_index=opened.identity_index,
         recipient_slot=opened.recipient_slot,
+        legacy_passphrase=opened.legacy_passphrase,
     )
 
 
@@ -1388,6 +1497,7 @@ def decrypt_file(
     prf_provider: PrfProvider | None = None,
     identities: Sequence[kem.RecipientSecretKey] = (),
     verified: VerifiedSignature | None = None,
+    allow_uncommitted: bool = False,
 ) -> tuple[V4Result, Path]:
     """Decifra in ``<dst>.partial`` (0600) e rinomina in modo atomico solo dopo ``FINAL`` verificato.
 
@@ -1419,7 +1529,7 @@ def decrypt_file(
         with out:
             result = decrypt_stream(src, out, passphrase, expected_signer=expected_signer,
                                     require_signature=require_signature, prf_provider=prf_provider, on_meta=on_meta,
-                                    identities=identities, verified=verified)
+                                    identities=identities, verified=verified, allow_uncommitted=allow_uncommitted)
             out.flush()
             with contextlib.suppress(OSError):
                 os.fsync(out.fileno())
@@ -1452,14 +1562,17 @@ def unpack_krg4(
     require_signature: bool = False,
     prf_provider: PrfProvider | None = None,
     identities: Sequence[kem.RecipientSecretKey] = (),
+    allow_uncommitted: bool = False,
 ) -> DecryptResult:
     """Decifra una busta KRG4 in memoria; restituisce un :class:`~kryptogram.crypto.DecryptResult` (format "KRG4")."""
     out = io.BytesIO()
     try:
         res = decrypt_stream(io.BytesIO(envelope), out, passphrase, expected_signer=expected_signer,
-                             require_signature=require_signature, prf_provider=prf_provider, identities=identities)
+                             require_signature=require_signature, prf_provider=prf_provider, identities=identities,
+                             allow_uncommitted=allow_uncommitted)
     except BaseException:
         wipe_bytesio(out)  # chiaro parziale, scritto prima della verifica di FINAL
         raise
-    return DecryptResult(out.getvalue(), res.meta, "KRG4", res.signed, res.signer_pk, res.fido2_cred_id)
+    return DecryptResult(out.getvalue(), res.meta, "KRG4", res.signed, res.signer_pk, res.fido2_cred_id,
+                         res.legacy_passphrase)
 

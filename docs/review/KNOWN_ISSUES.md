@@ -13,14 +13,13 @@ Stati:
 - **corretto in PR #N**: difetto già sistemato in `main`; resta qui perché chiediamo di controllare che la correzione
   sia sufficiente.
 
-Riepilogo (29 voci): **corretto** 8 (KI-2, KI-4, KI-6, KI-11, KI-16, KI-18, KI-19, KI-28); **migliorato** 1 (KI-5,
+Riepilogo (31 voci): **corretto** 9 (KI-2, KI-4, KI-6, KI-11, KI-16, KI-18, KI-19, KI-26, KI-28); **migliorato** 1 (KI-5,
 limiti residui accettati); **da correggere** 1 (KI-7);
-**da verificare** 9 (KI-1, KI-8, KI-14, KI-21, KI-23, KI-25, KI-26, KI-27, KI-29); **accettato** 10 (KI-3, KI-9, KI-10,
-KI-12, KI-13, KI-15, KI-17, KI-20, KI-22, KI-24).
+**da verificare** 9 (KI-1, KI-8, KI-14, KI-21, KI-23, KI-25, KI-27, KI-29, KI-31); **accettato** 11 (KI-3, KI-9, KI-10,
+KI-12, KI-13, KI-15, KI-17, KI-20, KI-22, KI-24, KI-30).
 
-Decisioni del proprietario ancora **in sospeso** (descritte in `REVIEW.md`, «Decisioni in sospeso»): KI-26 (normalizzazione
-Unicode della passphrase) e AUD-10 (key commitment nelle buste multi-destinatario, finding del rapporto
-`AUDIT_2026-12.md`, che non ha una voce KI propria). Entrambe richiedono di cambiare derivazione o formato.
+Decisioni prese: KI-26 (normalizzazione Unicode della passphrase, NFC, PR #53) e AUD-10 (impegno sulla chiave in KRG4, PR #52;
+finding del rapporto `AUDIT_2026-12.md`, senza voce KI propria). Vedi `REVIEW.md`, «Decisioni prese».
 
 Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto: è un'informazione preziosa.
 
@@ -49,7 +48,7 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
 ## 2. Cose già annotate come «da verificare» nelle specifiche
 
 - `docs/spec-krg4.md`, «Da verificare prima della versione definitiva»: revisione indipendente della costruzione
-  `content_key` / `chunk_ad`; allineamento della firma composita con RFC 10073 (suite 0x03); supporto Web (fatto: solo
+  `content_key` / `chunk_ad` / `KEY_COMMIT`; allineamento della firma composita con RFC 10073 (suite 0x03); supporto Web (fatto: solo
   decifratura e verifica).
 - `docs/pq-design.md`, sezione 7 «Ancora aperte»: valori di RFC 10073; `cryptography` come extra o dipendenza di base;
   combinatore KEM sul testo di `draft-irtf-cfrg-hybrid-kems`; verifica P-384 nel browser (scelto WebCrypto).
@@ -57,6 +56,11 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
   costante (mitigazione: solo verifica nel browser).
 - `docs/spec-krg4-recipients.md`: il tempo dei tentativi non deve rivelare quale slot ha funzionato oltre al minimo
   inevitabile (implementato provando tutti gli slot; da verificare con misure).
+
+- **AUD-10** (nessun impegno sulla chiave nelle buste multi-destinatario): corretto in questa PR (#52) con il TLV `KEY_COMMIT`.
+  Residui accettati: un cifratore malevolo può ancora scrivere uno slot inservibile (non rilevabile da chi apre con un
+  altro slot); `--allow-uncommitted` e i `.krgid` vecchi si aprono senza questa garanzia; NXS3 (slot FIDO2) non ha
+  impegno e non cambia, perché il formato è congelato.
 
 ## 3. Rischi residui trovati leggendo il codice per questo pacchetto
 
@@ -72,7 +76,9 @@ Non erano in alcun elenco precedente; sono **ipotesi del proprietario da conferm
 | KI-23 | **`_open_partial` cancella un `.partial` preesistente** con lo stesso nome (anche se non creato dal programma) prima di ricrearlo; nel server MCP il nome di destinazione `.krg` determina quindi un possibile `X.krg.partial` cancellato | da verificare (basso) | `v4._open_partial` |
 | KI-24 | **Il chiaro di una decifratura è scritto nel `.partial` (0600) prima della verifica del blocco `FINAL`** (poi cancellato su errore); `decrypt_stream` su un file object scrive man mano e l'uso dell'uscita prima del ritorno senza eccezioni è responsabilità del chiamante (documentato nella docstring) | accettato | `v4.decrypt_stream`, `decrypt_file` |
 | KI-25 | **HKDF/HMAC implementati nel progetto** (tre copie in Python e una in JavaScript, HMAC-SHA-512 costruito a mano nel browser), non da libreria. HKDF-SHA-512 è confrontato con `cryptography` in un test; mancano vettori ufficiali per HMAC-SHA-512 del browser | da verificare | `v4.hkdf_sha512`, `kem._hkdf_sha512`, `crypto.hkdf_sha256`, `web/krg4.js` (`hmacSha512`, `hkdfSha512`) |
-| KI-26 | **Nessuna normalizzazione Unicode della passphrase** prima di UTF-8 e Argon2id: la stessa passphrase con accenti può dare chiavi diverse su sistemi che compongono diversamente i caratteri | da verificare (**decisione del proprietario in sospeso**: opzioni in `REVIEW.md`, «Decisioni in sospeso»; avvisi all'utente già in `README.md`, `MANUALE.md`, `SECURITY.md`) | `cli.read_passphrase`, `crypto._argon2id`, `web/*.js` |
+| KI-26 | **Nessuna normalizzazione Unicode della passphrase** prima di UTF-8 e Argon2id: la stessa passphrase con accenti poteva dare chiavi diverse su sistemi che compongono diversamente i caratteri. **Corretto**: NFC sempre in cifratura; in apertura forma normalizzata e poi, solo se l'autenticazione fallisce e i byte sono diversi, un unico tentativo con la forma grezza (file esistenti). Nessun cambio di formato, vettori esistenti invariati. Limiti residui: KI-30, KI-31 | corretto in PR #53 | `kryptogram/passphrase.py`, `web/passphrase.js`, `crypto.py`, `v4.py`; `docs/spec-krg4.md` («Passphrase») |
 | KI-27 | **Parametri KDF ostili prima dell'autenticazione**: l'intestazione di una busta non firmata può imporre fino a 1 GiB di memoria, t = 10, p = 16 prima di qualsiasi verifica (limiti come difesa DoS); nel browser il costo ricade sulla pagina | da verificare | `crypto.validate_kdf_params`, `v4._parse_fixed_header`, `web/kdf-worker.js` |
 | KI-28 | **Documentazione non allineata** a `package.json`: `web/README.md` e parte di `docs/pq-design.md` e della CI (`NOBLE_VERSION: "0.7.1"` nel job `release-tools`) citavano `@noble/post-quantum` 0.7.1, mentre la versione vendorizzata è 0.8.0; il docstring iniziale di `kryptogram/pq.py` parla ancora di «prototipo… non collegato al formato busta» | corretto in PR #35 (documentazione e docstring di `pq.py`; nessun cambio di codice) | `web/README.md`, `docs/pq-design.md`, `.github/workflows/ci.yml`, `kryptogram/pq.py` |
 | KI-29 | **Mancano misure di temporizzazione** sulle promesse «tempo costante» a livello di protocollo (provare tutti gli slot e identità) e prove di robustezza con parametri estremi (file di molti GiB, 16 destinatari, `chunk_size` minimo) | da verificare | `v4._try_identities`, `tests/test_fuzzing_properties.py` |
+| KI-30 | **Limiti della normalizzazione della passphrase**: (a) una busta vecchia creata con una forma non normalizzata si apre solo digitando la stessa forma (dalla forma composta non si ricava quella grezza; provare altre forme supererebbe il limite di un secondo tentativo); (b) Python e browser possono avere tabelle Unicode di versioni diverse: un carattere aggiunto di recente può essere normalizzato in modo diverso; (c) un surrogato isolato è rifiutato da Python e sostituito con U+FFFD da `TextEncoder` nel browser; (d) le versioni precedenti di KryptoGram non aprono una busta nuova se NFC modifica la passphrase digitata; (e) NFC non unifica i caratteri di compatibilità: legature, larghezza piena (tastiere asiatiche) e spazio unificatore restano diversi dai corrispondenti normali, per scelta | accettato | `docs/spec-krg4.md` («Passphrase»), `kryptogram/passphrase.py` |
+| KI-31 | **Codifica di `--passphrase-stdin` su Windows**: l'estensione VS Code scrive la passphrase in UTF-8, ma Python legge stdin con la codifica predefinita del sistema (es. cp1252) se non è attiva la modalità UTF-8. Una passphrase accentata può diventare un'altra stringa, coerente con sé stessa ma diversa da quella digitata nel terminale o nel browser, oppure dare un errore di decodifica. Riprodotto solo simulando la codifica su Linux. Correggere la lettura senza un ripiego renderebbe illeggibili i file già creati così | da verificare | `cli._read_secret_line`, `vscode-kryptogram/extension.js` (`runCli`), `kryptogram/gui.py` |

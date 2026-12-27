@@ -27,6 +27,12 @@ ragionamento in `docs/spec-krg4.md` («Da verificare prima della versione defini
 `ikm = pw_key` (senza slot) contro `ikm = DEK` (con slot FIDO2 o destinatari)? Il `salt` da 32 byte è usato sia per
 Argon2id sia come `salt` HKDF di tutte le derivazioni: è un problema?
 
+**Q3b. Impegno sulla chiave (AUD-10).** `v4.py` → `_key_commitment`, `_check_commitment`, `_require_commitment`; `krg4.js` →
+`keyCommitment`. `KEY_COMMIT = HKDF-SHA512(ikm, salt, "KRG4 key commitment v1\x00" ‖ header[0:58], 32)`. (a) 32 byte (collisioni
+a circa 2^128) bastano o serve un'uscita più lunga, coerente con ML-KEM-1024? (b) È corretto legare solo l'header fisso e
+affidare il resto a `content_key`? (c) Con `ikm = pw_key` l'impegno aiuta in qualche modo chi prova passphrase offline?
+(d) È accettabile che i `.krgid` senza impegno si aprano ancora, e che `--allow-uncommitted` esista?
+
 **Q4. Ambiguità di concatenazione nelle etichette HKDF.** `v4.py` → `_slot_key`: `info = KEY_INFO_SLOT ‖ rp_id ‖ cred_id`
 senza lunghezze (in `crypto.py` stessa cosa per NXS3). `rp_id` e `cred_id` sono di lunghezza variabile: due coppie
 diverse possono dare la stessa `info`? Il rischio ci sembra annullato dal fatto che `ikm` contiene `prf_out`, specifico
@@ -144,14 +150,16 @@ perdita di dati su crash, o esposizione del chiaro parziale?
 richiesti da PyNaCl: rilasciati prima dello streaming, non azzerati). L'azzeramento è dichiarato «best effort» e i residui
 sono elencati in `SECURITY.md`; restano copie evitabili in modo semplice (es. `combine_strings(...).seed`)? (KI-5)
 
-**Q21. Normalizzazione e codifica della passphrase.** `cli.py` → `read_passphrase`; `crypto.py`/`v4.py` →
-`passphrase.encode("utf-8")` prima di Argon2id; `web/*.js` → passphrase da UTF-8 (`TextEncoder`). Nessuna normalizzazione
-Unicode (NFC/NFKC): la stessa passphrase digitata su sistemi diversi (macOS NFD, Windows NFC, tastiere virtuali) può dare
-chiavi diverse. È un rischio di perdita di dati, e va corretto con una normalizzazione (che però cambierebbe il formato)?
-**Decisione in sospeso del proprietario** (KI-26; opzioni in `REVIEW.md`, «Decisioni in sospeso»): NFC solo nelle nuove
-cifrature con indicatore di versione, oppure nessun cambio di formato e, in decifratura, tentativi con la passphrase così
-com'è, NFC e NFD? NFC o NFKC? Quale ripiego per le buste esistenti? Ci sono rischi nuovi (ad esempio passphrase diverse
-che dopo NFKC coincidono)?
+**Q21. Normalizzazione e codifica della passphrase.** `kryptogram/passphrase.py` → `passphrase_bytes`,
+`open_with_passphrase`; `web/passphrase.js`; `crypto.py` → `_unpack_nxs3`, `_unpack_nxs2`, `_unpack_nexa1`; `v4.py` →
+`_open_passphrase_envelope`, `_check_first_block`, `_open_recipients_envelope`. La passphrase è normalizzata NFC in
+cifratura; in apertura un solo secondo tentativo con la forma grezza (KI-26). **Decisione: NFC**, non
+NFKC, perché è la forma indicata da NIST SP 800-63B rev. 4, non appiattisce in silenzio caratteri distinti (legature,
+larghezza piena), dipende meno dalla versione di Unicode e basta per il problema reale (`é` precomposto e `e` + accento
+combinante). (a) Condividete la scelta? (b) Il secondo tentativo, osservabile dal tempo, rivela qualcosa di utile oltre al
+fatto che la passphrase digitata non è normalizzata? (c) In KRG4 il secondo tentativo
+scatta quando `KEY_COMMIT` non torna (Q3b); il controllo del primo blocco resta solo per le buste senza impegno
+(`--allow-uncommitted`, `.krgid` vecchi): è sufficiente? (d) I limiti KI-30 e KI-31 sono accettabili?
 
 **Q22. Server MCP: allowlist, symlink, TOCTOU.** `mcp_server.py` → `BlindPolicy._resolve`, `_open_source`, `_output_path`,
 `_resolve_loose`, `_inside`, `encrypt_file`, `verify_file`, `_entries`. I percorsi sono risolti con `realpath` e il file
@@ -206,12 +214,3 @@ pubblico? (KI-6, KI-7)
 **Q30. Quello che non abbiamo pensato.** Cosa farebbe un attaccante intelligente che non figura in `THREAT_MODEL.md`? Ci
 sono scelte di progetto (un formato nuovo invece di uno standard come age/HPKE per i destinatari, combinatore proprio,
 firma composita non IETF) che sconsigliereste, e con quale alternativa?
-
-**Q31. Key commitment nelle buste multi-destinatario (AUD-10).** `v4.py` → `encrypt_stream`, `_recipient_key`,
-`_try_identities`, `_open_recipients_envelope`. Gli slot avvolgono la DEK con XChaCha20-Poly1305 e il flusso è un
-`secretstream`: nessuno dei due è «committing». Un mittente malevolo può costruire una busta con slot che avvolgono DEK
-diverse (o un blocco che si autentica con due chiavi) in modo che identità e recupero la aprano con contenuti diversi?
-Nel nostro modello (utente singolo, l'AI cifra verso le chiavi dell'utente, nessun oracolo di decifratura) l'impatto ci
-sembra basso. **Decisione in sospeso del proprietario** (opzioni in `REVIEW.md`, «Decisioni in sospeso»): lasciare così e
-documentare, oppure aggiungere un impegno sulla DEK (ad esempio `HKDF(DEK, "commit")` in un TLV autenticato o nel primo
-blocco) con cambio di formato. Quale costruzione consigliate, e conviene farlo prima di congelare KRG4?

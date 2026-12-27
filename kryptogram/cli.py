@@ -92,6 +92,7 @@ from .fido2 import (
     origin_for_rp_id,
     parse_credential_descriptor,
 )
+from .passphrase import LEGACY_PASSPHRASE_NOTICE
 from .tools import (
     BITS_PER_WORD,
     DEFAULT_WORDS,
@@ -491,6 +492,8 @@ def cmd_decrypt(args: argparse.Namespace) -> int:
         provider = _get_provider()
     result = unpack_envelope(envelope, passphrase, expected_signer=expected,
                              require_signature=args.require_signature, prf_provider=provider)
+    if result.legacy_passphrase:
+        print(LEGACY_PASSPHRASE_NOTICE, file=sys.stderr)
     orig = result.metadata.get("orig")
     if isinstance(orig, str):
         final = orig.encode("utf-8")
@@ -750,10 +753,15 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
                       "KryptoGram la apre solo con identita' E passphrase, ma la garanzia non e' crittografica: "
                       "passphrase + YubiKey bastano a un decifratore diverso. Ricifrare senza --fido2.",
                       file=sys.stderr)
+            if info.key_commit is None and args.allow_uncommitted:
+                print("Avviso: busta KRG4 senza impegno sulla chiave (anteprima precedente, AUD-10): chi l'ha creata "
+                      "potrebbe averla costruita per dare contenuti diversi a chiavi diverse. Ricifrare il contenuto "
+                      "con 'encrypt --v4'.", file=sys.stderr)
             # firma e policy (--verify-key/--require-signature) PRIMA di chiedere qualsiasi segreto, sbloccare
             # un'identita' o derivare dal recupero: prima passata in streaming sullo stesso descrittore
             verified = kryptogram_v4.verify_envelope_signature(src, expected_signer=expected,
-                                                               require_signature=args.require_signature)
+                                                               require_signature=args.require_signature,
+                                                               allow_uncommitted=args.allow_uncommitted)
             passphrase, identities, labels = _collect_decrypt_secrets(args, info)
             try:
                 alphabet_key = _resolve_alphabet_key(args) if args.glyphs else None
@@ -834,7 +842,9 @@ def _run_decrypt_v4(
     result, final = kryptogram_v4.decrypt_file(
         src, target, passphrase, overwrite=args.force, partial_dir=partial_dir, finalize=finalize,
         expected_signer=expected, require_signature=args.require_signature, prf_provider=provider,
-        identities=identities or (), verified=verified)
+        identities=identities or (), verified=verified, allow_uncommitted=args.allow_uncommitted)
+    if result.legacy_passphrase:
+        print(LEGACY_PASSPHRASE_NOTICE, file=sys.stderr)
     info = "formato KRG4 (anteprima)"
     if result.signed and result.signer_pk is not None:
         fingerprint = pq.CompositePublicKey.from_bytes(result.signer_pk).fingerprint().hex()
@@ -1438,6 +1448,9 @@ def build_parser() -> argparse.ArgumentParser:
     dec.add_argument("--verify-key", default=None,
                      help="File con la chiave pubblica attesa (esadecimale): Ed25519 per NXS3, PREFIX.pqpk per KRG4")
     dec.add_argument("--require-signature", action="store_true", help="Rifiuta buste non firmate")
+    dec.add_argument("--allow-uncommitted", action="store_true",
+                     help="Solo KRG4: apre anche le buste di un'anteprima precedente, senza impegno sulla chiave "
+                          "(AUD-10), per recuperarne il contenuto e ricifrarlo")
     dec.add_argument("--identity", action="append", default=[], metavar="NOME",
                      help="Solo KRG4 con destinatari: apre con questa identita' (ripetibile; la passphrase di "
                           "ognuna e' chiesta in ordine)")

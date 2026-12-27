@@ -98,6 +98,27 @@ kryptogram decrypt --in prova.nxs3 --out prova_ok.txt
 Le passphrase si digitano **solo nel terminale** (senza eco). Mai da argomenti o variabili d'ambiente.
 `--passphrase-stdin` esiste solo per script e automazioni tue: non usarlo con un'AI.
 
+### Passphrase con accenti e caratteri speciali
+
+La stessa lettera `é` può arrivare dalla tastiera in due modi: un carattere solo, oppure `e` più un accento separato. Prima
+davano chiavi diverse. Ora KryptoGram **normalizza** la passphrase (Unicode NFC) prima di usarla, nella CLI e nella Web
+Terminal:
+
+- i file **nuovi** si aprono da Windows, Android, macOS e browser, comunque sia composto l'accento;
+- con una passphrase **senza accenti** (solo ASCII, come quelle di `passgen`) non cambia nulla;
+- caratteri davvero diversi restano diversi: la legatura `ﬁ` non è `fi`, le lettere a larghezza piena non sono quelle
+  normali;
+- i file **vecchi** si aprono ancora: se la forma normalizzata non funziona, KryptoGram prova una volta quella
+  originale. In quel caso (e quando sbagli una passphrase di questo tipo) l'attesa raddoppia;
+- se vedi l'avviso «**file cifrato con passphrase non normalizzata**», decifra il file e cifralo di nuovo: da quel momento
+  si apre ovunque. `migrate` lo fa da solo quando converte un formato vecchio;
+- se un file vecchio con accenti non si apre su un dispositivo, prova su quello **dove l'hai creato**: serve la forma
+  originale. Non cancellarlo;
+- le versioni di KryptoGram precedenti a questa modifica possono non aprire i file nuovi se la passphrase contiene
+  caratteri che la normalizzazione cambia: aggiorna tutti i dispositivi.
+
+Consiglio: una passphrase generata con `kryptogram passgen` evita del tutto il problema.
+
 ## 3. Uso quotidiano
 
 ### Cifrare e decifrare in KRG4
@@ -117,6 +138,18 @@ chiusura forzata, spegnimento) quel file può restare e contenere testo in chiar
 successiva nella stessa cartella lo cancella se ha più di un'ora (solo i file con quel nome esatto, file regolari tuoi
 con permessi 0600; mai link né file di altri). Puoi anche cancellarlo a mano.
 `--force` sovrascrive un file di destinazione esistente.
+
+**Buste KRG4 create con una versione precedente.** Dal dicembre 2026 ogni busta KRG4 contiene un impegno sulla chiave: garantisce
+che si apra con lo stesso contenuto per tutti i destinatari. Le buste più vecchie non ce l'hanno e sono rifiutate con
+«busta KRG4 senza impegno sulla chiave: ricifra». Per trovarle e aggiornarle:
+
+```bash
+kryptogram scan ./cartella                                                  # le vecchie hanno rischio «migrare»
+kryptogram decrypt --in vecchio.krg --out archivio.zip --allow-uncommitted   # con --identity o --recovery se serve
+kryptogram encrypt --v4 --in archivio.zip --out nuovo.krg                    # stesse opzioni di prima (--to, --fido2...)
+```
+
+Le identità (`.krgid`) già create continuano a funzionare. I file NXS3 non sono interessati.
 
 ### Firma ibrida (KRG4) e firma Ed25519 (NXS3)
 
@@ -446,10 +479,8 @@ release resta offline e non va mai in CI o su GitHub.
 - Non provare PIN a caso sulla YubiKey (8 errori = blocco). Non perdere tutte le chiavi con slot.
 - Non migrare senza backup; non eliminare gli originali prima di aver aperto a mano qualche file nuovo.
 - Non usare KRG4 come unica difesa di dati critici (anteprima, senza revisione esterna).
-- Passphrase con lettere accentate o simboli: la passphrase non viene normalizzata in Unicode (KI-26, decisione in
-  sospeso), quindi la stessa frase digitata su un sistema o una tastiera che compone i caratteri in modo diverso potrebbe
-  non aprire la busta. Meglio una passphrase generata con `passgen` (solo parole della lista, senza accenti) o che puoi
-  riscrivere in modo identico ovunque.
+- Passphrase con lettere accentate (KI-26): in cifratura è normalizzata NFC e i file esistenti si aprono ancora, ma una
+  passphrase generata con `passgen` (solo parole senza accenti) evita ogni dubbio tra sistemi e tastiere.
 - Non lanciare la CLI da un terminale amministratore con la YubiKey; non incollare comandi di cui non capisci le opzioni.
 - Non mettere la chiave segreta di release (SLH-DSA) su GitHub o in CI.
 
@@ -458,8 +489,11 @@ release resta offline e non va mai in CI o su GitHub.
 | Sintomo | Causa probabile e rimedio |
 | --- | --- |
 | `stdin non interattivo: i segreti si leggono solo dal terminale` | Normale: la passphrase si digita nel terminale. Per script tuoi usa `--passphrase-stdin`. |
+| `file cifrato con passphrase non normalizzata` | Il file è aperto correttamente. È stato creato da una versione precedente: ricifralo (sezione 2, «Passphrase con accenti»). |
+| Una passphrase accentata giusta è rifiutata | File vecchio creato su un altro sistema: aprilo dal dispositivo dove l'hai creato e ricifralo. Con l'estensione VS Code su Windows vedi KI-31 in `docs/review/KNOWN_ISSUES.md`. |
 | `Questa busta si apre solo con un'identità o con il recupero` | Busta creata con `--no-passphrase`: usa `decrypt --identity NOME` o `--recovery`; `view`/`open` non la aprono. |
 | Errore su KRG4, firma ibrida o `identity` per libreria mancante | Installa l'extra: `python -m pip install ".[pq]"`. |
+| `busta KRG4 senza impegno sulla chiave: ricifra` | Busta KRG4 di una versione precedente: aprila con `decrypt --allow-uncommitted` e ricifrala (sezione «Cifrare e decifrare in KRG4»). |
 | `fido2` non trovato | Installa l'extra: `python -m pip install ".[yubikey]"`. |
 | La YubiKey non apre una busta | Non era collegata e registrata durante la cifratura; ricifra con tutte le chiavi collegate. |
 | Il file di output esiste già | Aggiungi `--force` (sovrascrive) oppure scegli un altro nome. |

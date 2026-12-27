@@ -107,6 +107,8 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
 `127.0.0.1`). La Web Terminal **verifica** le firme ma non le crea.
 
 - [ ] **Chrome/Edge e Firefox sul PC**: cifra e decifra una frase. Atteso: nessun errore CSP in console (F12).
+- [ ] **Passphrase con accenti** (KI-26): cifra dal PC con `perché così` (CLI) e apri nella pagina su Chrome/Edge, Firefox e
+  Chrome Android; poi al contrario. Atteso: si apre ovunque, senza l'avviso «passphrase non normalizzata».
 - [ ] **YubiKey nel browser**: «Registra YubiKey per questo sito» → PIN e tocco → scarica il descrittore →
   `kryptogram fido2 import <file>` → `kryptogram encrypt --fido2` → decifra nella pagina. Atteso: badge «Secondo
   fattore YubiKey verificato».
@@ -124,9 +126,6 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
   (es. GitHub Pages: l'rp_id diventa `<utente>.github.io`). Registra lì la chiavetta, importa il descrittore nella CLI,
   cifra con `--fido2` e decifra sul telefono avvicinando la YubiKey all'antenna. Per i file da aprire sul telefono usa
   il profilo `mobile`.
-- [ ] **Passphrase con accento (KI-26)**: cifra con la CLI su Windows una busta con una passphrase di prova con una
-  lettera accentata (es. `è`), poi aprila nella Web Terminal sul PC e sul telefono digitando la stessa frase con la
-  tastiera del telefono. Se non si apre, annota sistema e tastiera: è il dato che serve per decidere KI-26.
 - [ ] Durante Argon2id la pagina resta reattiva; aprendo da `file://` compare la nota gialla del ripiego.
 - [ ] I glifi (⊕ ≋ ∿ ⌁ ⟦ ⟧) si vedono senza quadratini.
 - [ ] **Header HTTP se pubblichi la pagina su un'origine web** (AUD-15): la CSP e' solo nel `<meta>`, quindi
@@ -182,6 +181,9 @@ Guida completa: [docs/mcp.md](./docs/mcp.md).
 - [ ] **VS Code**: copia `vscode-kryptogram` in `%USERPROFILE%\.vscode\extensions\kryptogram`, riavvia. Cifra e
   decifra una selezione; nessuna cartella `kryptogram-*` rimasta in `%TEMP%`, anche dopo una passphrase errata. In una
   cartella in modalità Restricted con un falso `kryptogram/cli.py`, lo script non deve essere eseguito.
+- [ ] **VS Code con passphrase accentata su Windows** (KI-31): cifra una selezione con `perché` dall'estensione, poi apri lo
+  stesso file con `kryptogram decrypt` dal terminale. Se è rifiutato, KI-31 è confermato: annota la versione di Python e,
+  fino alla correzione, usa nell'estensione passphrase senza accenti.
 - [ ] **Obsidian**: copia `obsidian-kryptogram` in `<vault>/.obsidian/plugins/kryptogram/`. I blocchi ```` ```kryptogram ````
   mostrano «offuscamento visivo, non cifratura»; i blocchi ```` ```kryptogram-encrypted ```` mostrano la busta e il
   pulsante «Copia busta», senza mai decifrare.
@@ -215,20 +217,16 @@ Procedura completa: `docs/RELEASE.md`.
     divulgazione coordinata (proposta in `docs/review/REVIEW.md`, sezione 8). Non condividere passphrase, quote o `.krgid`.
   - [ ] **Confermare con il revisore la finestra di divulgazione di 90 giorni** (le segnalazioni restano private fino a
     una correzione o, al più tardi, 90 giorni dalla consegna del rapporto; risposta del proprietario entro 7 giorni).
-  - [ ] **Decidere AUD-10 e KI-26** (`docs/review/REVIEW.md`, «Decisioni in sospeso», con le opzioni): key commitment
-    nelle buste multi-destinatario (cambio di formato) e normalizzazione Unicode della passphrase (cambio di derivazione
-    con ripiego). Meglio **prima** di consegnare il pacchetto, così il revisore giudica il formato che resterà; se scegli
-    di non fare nulla, annotalo qui e in `SECURITY.md` (i limiti sono già dichiarati).
   - [ ] **Rileggere** `docs/review/KNOWN_ISSUES.md` (soprattutto la sezione 3, ipotesi da confermare) e decidere se
     correggere prima l'unico punto ancora «da correggere», KI-7 (prima release firmata, vedi sezione 9). KI-5 è
-    migliorato (PR #47, limiti residui accettati); KI-2, KI-4, KI-6, KI-11, KI-16, KI-18, KI-19 e KI-28 sono già
-    corretti in `main`.
+    migliorato (PR #47, limiti residui accettati); KI-2, KI-4, KI-6, KI-11, KI-16, KI-18, KI-19, KI-26 e KI-28 sono già
+    corretti in `main`; AUD-10 è corretto in #52. KI-30 e KI-31 sono limiti documentati (KI-31 si prova in locale, vedi sopra).
   - [ ] **Generare il pacchetto** dal commit di `main` che vuoi far esaminare (ramo pulito, CI verde):
     `python scripts/make_review_bundle.py` (oppure `--commit <hash>`, `--out-dir <cartella>`); annota il nome
     `krg-review-<commit>.tar.gz` e lo SHA-256 stampato (viene scritto anche in `dist/<nome>.tar.gz.sha256`; `dist/` non va
     committata, e l'hash non va scritto nei documenti del repository). Il pacchetto contiene solo il commit indicato:
-    generalo **dopo** l'unione della PR di allineamento della documentazione (e dopo le decisioni AUD-10/KI-26 se
-    cambiano il formato).
+    generalo **dopo** l'unione della PR di allineamento della documentazione (#51): il formato KRG4 è cambiato con
+    AUD-10 (#52), quindi un pacchetto più vecchio non va consegnato.
   - [ ] **Inviarlo** al revisore e comunicare l'hash dell'archivio **su un canale diverso** da quello dell'invio.
   - [ ] **Ricevere il rapporto** (canale privato concordato o GitHub Security Advisory), aprire un lavoro dedicato per
     ogni segnalazione (una PR per correzione, vettori di test aggiornati solo con motivazione), chiedere al revisore una

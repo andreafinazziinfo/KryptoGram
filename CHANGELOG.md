@@ -4,16 +4,51 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### KRG4: impegno sulla chiave obbligatorio (AUD-10, cambio di formato dell'anteprima) (PR #52)
+- Ogni busta KRG4 porta il nuovo TLV `KEY_COMMIT` (0x0005): `HKDF-SHA512(DEK, salt, "KRG4 key commitment v1\0" || header, 32)`,
+  o sulla chiave della passphrase se non ci sono slot. Chi apre lo verifica a tempo costante dopo aver ottenuto la chiave e
+  prima di decifrare qualsiasi blocco. Un cifrante malevolo (anche l'AI) non puo' piu' costruire una busta con contenuti
+  diversi per identita' diverse. Stesso controllo in Python e nel Web Terminal.
+- Errore uniforme: slot che non si apre, DEK diversa, impegno alterato e blocco alterato danno lo stesso messaggio (prima, in
+  una busta con destinatari, il blocco alterato ne dava uno diverso).
+- **Compatibilita'**: le buste KRG4 create prima sono rifiutate («busta KRG4 senza impegno sulla chiave: ricifra»). Si
+  recuperano con il nuovo `decrypt --allow-uncommitted`, poi si ricifrano; `scan` le segnala come «migrare». Le identita'
+  `.krgid` esistenti si aprono ancora. Le versioni precedenti di KryptoGram non aprono le buste nuove. NXS3, NXS2 e NEXA1
+  invariati.
+- Vettori KRG4 rigenerati, con buste malevole (DEK diverse tra slot); buste vecchie congelate in
+  `tests/vectors/krg4_uncommitted_vectors.json`. Test in `tests/test_key_commitment.py` e `web/test/krg4.test.js`.
+- **Cosa fare con i file KRG4 dell'anteprima gia' creati:** aprirli con `kryptogram decrypt --allow-uncommitted` e
+  ricifrarli. **PC, server MCP e Web Terminal vanno aggiornati insieme**: una versione precedente non apre le buste nuove
+  e una nuova rifiuta le vecchie senza il flag.
+
+### Passphrase con accenti: normalizzazione Unicode NFC (KI-26) (PR #53)
+- La stessa passphrase accentata poteva dare chiavi diverse su sistemi diversi (`é` precomposto oppure `e` + accento). Ora i
+  byte sono sempre `UTF-8(NFC(passphrase))` in cifratura e creazione (NXS3, KRG4, identita' `.krgid`, `migrate`, Web
+  Terminal), con un solo modulo per lato: `kryptogram/passphrase.py` e `web/passphrase.js`.
+- Scelta NFC e non NFKC: e' la forma indicata da NIST SP 800-63B rev. 4 e unisce solo scritture equivalenti dello stesso
+  carattere. Legature, larghezza piena e spazio unificatore restano distinti dai caratteri normali, come prima.
+- **I file esistenti si aprono ancora**: se la forma normalizzata non si autentica e quella digitata e' diversa, si prova
+  anche quella, una volta sola (NXS3, KRG4, NXS2, NEXA1). La CLI, `view`/`open` e la pagina web avvisano che conviene
+  ricifrare. Una Argon2id in piu' solo in quel caso o con una passphrase errata non normalizzata; con la YubiKey PIN e tocco
+  restano uno solo.
+- Nessun cambio di formato; passphrase solo ASCII identiche byte per byte; vettori esistenti invariati. Firma e policy
+  restano prima di ogni KDF.
+- Compatibilita': le versioni precedenti non aprono un file nuovo se NFC modifica la passphrase digitata. L'API
+  `derive_key_argon2id` / `derive_dual_part_credential` normalizza anch'essa: `normalize=False` restituisce la chiave di prima.
+  `recovery split --passphrase` conserva invece la forma esatta, per non perdere l'accesso ai file vecchi.
+- Una passphrase non codificabile in UTF-8 da' un errore che non ne riporta piu' i caratteri.
+- Nuovi vettori `tests/vectors/passphrase_unicode_vectors.json` (`--check` in CI, verificati anche dai test web). Limiti
+  noti: KI-30 e KI-31 in `docs/review/KNOWN_ISSUES.md`.
+
 ### Documentazione: allineamento dopo l'audit (PR #51)
-- Solo documentazione e commenti, nessun cambio a codice, formati o vettori. `README.md`, `docs/MANUALE.md`, `SECURITY.md`,
-  `web/README.md`: lockfile e `scripts/update_locks.sh`, matrice CI (macOS solo 3.10, non bloccante), `identity list --full` e
-  `recipient_rid`, filtri e dimensioni dell'MCP, cosa si azzera in memoria e cosa no, limiti aperti KI-26 (passphrase senza
-  normalizzazione Unicode) e AUD-10 (nessun key commitment). Specifiche: nota sulla passphrase UTF-8 e su AUD-10 (la
-  bozza di KRG4 resta «anteprima»).
-- Pacchetto per il revisore: sezione «Decisioni in sospeso» in `docs/review/REVIEW.md` con le opzioni, nuova Q31
-  in `QUESTIONS.md`, righe di codice e risultati dei test aggiornati (1129 test Python, 122 test web), minimo
-  `cryptography>=48` in `PRIMITIVES.md` e `pq-design.md`, tabella di stato di `AUDIT_2026-12.md` con le PR giuste.
-  `CONTINUA.md` e `LOCAL_TODO.md` aggiornati; voci di questo changelog ordinate e con il numero di PR.
+- Solo documentazione e commenti. `README.md`, `docs/MANUALE.md`, `SECURITY.md`, `web/README.md`: lockfile e
+  `scripts/update_locks.sh`, matrice CI (macOS solo 3.10, non bloccante), `identity list --full` e `recipient_rid`, filtri e
+  dimensioni dell'MCP, cosa si azzera in memoria e cosa no.
+- Pacchetto per il revisore: sezione «Decisioni prese» in `docs/review/REVIEW.md` (AUD-10 e KI-26, con la motivazione),
+  righe di codice e risultati dei test ricalcolati (1206 test Python, 144 test web), minimo `cryptography>=48` in `PRIMITIVES.md` e `pq-design.md`, tabella
+  di stato di `AUDIT_2026-12.md` con le PR giuste. `CONTINUA.md` e `LOCAL_TODO.md` aggiornati; voci di questo changelog
+  ordinate e con il numero di PR.
+- Annotata una differenza minore: `web/nxs3.js` rifiuta un `ts` negativo, Python lo accetta.
 
 ### CI: macOS non bloccante, interoperabilita' indipendente (PR #50)
 - Il job macOS (`continue-on-error`) e' informativo: il job di interoperabilita' non dipende piu' da `test-matrix`, cosi' un runner macOS mai assegnato non lo fa saltare. Linux e Windows restano bloccanti.

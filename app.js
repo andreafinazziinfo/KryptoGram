@@ -516,6 +516,7 @@
       kdf: res.kdf,
       fido2: !!res.fido2,
       credId: res.credId || null,
+      legacyPassphrase: !!res.legacyPassphrase,
     };
   }
 
@@ -1446,6 +1447,7 @@
           const parts = [document.createTextNode('✓ Busta KRG4 decifrata: integrità autenticata (secretstream XChaCha20-Poly1305, blocco finale verificato).')];
           if (dec.fido2) parts.push(makeBadge('badge-emerald', 'Secondo fattore YubiKey verificato'));
           parts.push(makeBadge(lab.cls, lab.text));
+          if (dec.legacyPassphrase) parts.push(makeBadge('badge-amber', window.KryptoPassphrase.LEGACY_NOTICE));
           if (dec.signed) {
             const pk = document.createElement('div');
             pk.className = 'mono-small';
@@ -1472,6 +1474,7 @@
         if (dec.fido2) {
           parts.push(makeBadge('badge-emerald', `Secondo fattore YubiKey verificato (credenziale ${NXS3.toB64url(dec.credId).slice(0, 12)}…)`));
         }
+        if (dec.legacyPassphrase) parts.push(makeBadge('badge-amber', window.KryptoPassphrase.LEGACY_NOTICE));
         if (dec.signed) {
           const fp = NXS3.fingerprint(dec.signerPk);
           // Ed25519: mai rifiutata, sempre ambra (avviso NSA dic. 2026). signerVerified = firmatario atteso coincidente
@@ -1652,6 +1655,8 @@
           detail = `${info.slots.length} slot: ${info.slots.map((sl) => KRG4.displayName(sl.rpId, 60)).join(', ')}`;
         } else if (t.name === 'SIGNER') {
           detail = `chiave pubblica composita (suite 0x02: ML-DSA-87 2592 B + P-384 97 B) • SHA3-256 ${groupHex(KRG4.fingerprint(info.signerPk))}`;
+        } else if (t.name === 'KEY_COMMIT') {
+          detail = `impegno sulla chiave ${groupHex(KRG4.toHex(info.keyCommit))}, controllato solo alla decifratura`;
         }
         R(`TLV 0x${t.type.toString(16).padStart(4, '0')} ${t.name}`, t.offset, 6 + t.length, `valore ${t.length} B${detail ? ' • ' + detail : ''} (autenticato e firmato)`);
       }
@@ -1662,6 +1667,10 @@
       inspPaddingSize.textContent = 'non visibile senza chiave';
       inspTagStatus.textContent = 'NON VERIFICATA (serve la decifratura)';
       inspTagStatus.className = 's-val text-amber';
+      if (info.keyCommit === null) {
+        setInspectNote("Busta KRG4 senza impegno sulla chiave (anteprima precedente): qui non si apre. Recuperala con la CLI (decrypt --allow-uncommitted) e ricifrala.", 'text-amber');
+        return;
+      }
       setInspectNote('Solo struttura: nessuna chiave, nessuna decifratura, nessuna verifica di firma.', '');
     }
 

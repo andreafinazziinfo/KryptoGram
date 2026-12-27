@@ -1,6 +1,6 @@
 # Specifica del formato KryptoGram v4 (KRG4)
 
-Stato: **normativa, bozza 1** (4 dicembre 2026). Sostituisce NXS3 come formato di scrittura quando l'utente sceglie
+Stato: **normativa, bozza 2** (23 dicembre 2026: impegno sulla chiave obbligatorio, AUD-10; la bozza 1 è del 4 dicembre). Sostituisce NXS3 come formato di scrittura quando l'utente sceglie
 `--v4`; NXS3, NXS2 e NEXA1 restano leggibili per sempre. Riferimenti: `docs/spec-nxs3.md`,
 `docs/spec-nxs3-fido2.md`, `docs/pq-design.md`.
 
@@ -16,6 +16,7 @@ P-384, identificativo di suite per cambiare algoritmi senza cambiare formato, es
 | Derivazioni | HKDF-SHA-512 (RFC 5869) |
 | Contenuto | libsodium `crypto_secretstream_xchacha20poly1305` (blocchi autenticati, ordine e troncamento protetti) |
 | Avvolgimento DEK (slot FIDO2) | XChaCha20-Poly1305 IETF |
+| Impegno sulla chiave | HKDF-SHA-512 con etichetta propria, 32 byte |
 | Hash del prefisso / del flusso | SHA-512 |
 | Firma (opzionale) | composita ML-DSA-87 + ECDSA P-384, suite firma 0x02 di `kryptogram/pq.py` |
 
@@ -50,26 +51,23 @@ Interi big-endian.
 Ogni TLV: `u16 type || u32 len || value`. Al massimo 16 TLV; ogni tipo al massimo una volta; i TLV devono essere in
 ordine crescente di tipo; tipo sconosciuto → busta rifiutata (tutte le estensioni sono critiche). Le estensioni sono
 dentro `PREFIX`, quindi autenticate e firmate. I TLV riempiono **esattamente** `ext_len` (nessun byte in eccesso, nessun
-TLV troncato); il conteggio (> 16) si controlla prima di ogni altro controllo sui tipi. `ext_len` = 0 è ammesso (né
-FIDO2 né SIGNED). Il valore del TLV FIDO2_SLOTS è il blocco slot e lo riempie esattamente; il valore del TLV SIGNER
+TLV troncato); il conteggio (> 16) si controlla prima di ogni altro controllo sui tipi. KEY_COMMIT è
+obbligatorio, quindi in una busta valida `ext_len` ≥ 38. Il valore del TLV FIDO2_SLOTS è il blocco slot e lo riempie esattamente; il valore del TLV SIGNER
 deve essere una chiave composita valida (lunghezza 2690, suite 0x02, punto P-384 sulla curva).
 
 | Tipo | Nome | Contenuto | Obbligo |
 | --- | --- | --- | --- |
 | 0x0001 | FIDO2_SLOTS | stesso layout del blocco slot di `spec-nxs3-fido2.md` (n_slots, rp_id, cred_id, prf_input, wrap_nonce, wrapped_dek) | presente sse flag FIDO2 |
 | 0x0002 | SIGNER | chiave pubblica composita di `pq.py` (2690 byte, primo byte = suite firma 0x02) | presente sse flag SIGNED |
-| 0x0003 | RECIPIENTS | riservato alla modalità a chiave pubblica (Fase C): rifiutato finché non specificato | — |
+| 0x0003 | RECIPIENTS | `docs/spec-krg4-recipients.md` | presente sse flag RECIPIENTS |
+| 0x0004 | PASS_SLOT | `docs/spec-krg4-recipients.md` | facoltativo, solo con RECIPIENTS |
+| 0x0005 | KEY_COMMIT | impegno sulla chiave, esattamente 32 byte (sezione «Impegno sulla chiave») | **sempre** presente |
 
 ## Chiavi
 
 ```
-pw_key      = Argon2id(passphrase, salt, m, t, p)                     # 32 byte
+pw_key      = Argon2id(byte della passphrase, salt, m, t, p)          # 32 byte; vedi «Passphrase»
 ```
-
-`passphrase` e' la stringa digitata codificata in UTF-8 **senza normalizzazione Unicode** (nessun NFC/NFKC): e' il
-comportamento attuale di Python e del Web Terminal. Se la normalizzazione verra' introdotta (KI-26, decisione aperta in
-`docs/review/KNOWN_ISSUES.md`), cambiera' la derivazione e richiedera' una migrazione con ripiego; questa specifica non
-cambia finche' non c'e' una decisione.
 
 Senza FIDO2: `ikm = pw_key`.
 
@@ -96,6 +94,100 @@ estensioni), mentre ogni blocco usa come dati aggiuntivi (AD) l'hash dell'intero
 content_key = HKDF-SHA512(ikm, salt, "KRYPTOGRAM-KRG4-CONTENT\x00" || SHA-512(PREFIX0), 32)
 chunk_ad    = SHA-512(PREFIX)          # PREFIX = PREFIX0 || ss_header, uguale per tutti i blocchi
 ```
+
+## Impegno sulla chiave (KEY_COMMIT)
+
+XChaCha20-Poly1305 e `secretstream` non impegnano sulla chiave: un cifratore malevolo potrebbe mettere DEK diverse in
+slot diversi e cercare un cifrato valido per entrambe («invisible salamander»), così che la stessa busta si apra con
+contenuti diversi secondo l'identità usata. Il TLV `KEY_COMMIT` lo impedisce:
+
+```
+commit = HKDF-SHA512(ikm, salt = salt, info = "KRG4 key commitment v1\x00" || header[0:58], L = 32)
+```
+
+`ikm` è lo stesso di `content_key`: la DEK se ci sono slot (FIDO2, RECIPIENTS, PASS_SLOT), altrimenti `pw_key`. Trovare due
+chiavi con lo stesso impegno richiede una collisione su 256 bit di HMAC-SHA-512 (circa 2^128 operazioni). L'impegno è in
+`PREFIX0`: `content_key` dipende da esso e la firma, se presente, lo copre. Non può coprire le altre estensioni né sé
+stesso, e non serve: le lega già `content_key`. Non rivela la DEK (uscita di una PRF su 32 byte casuali); con la sola
+passphrase non dà a chi prova a indovinarla più di quanto dia già il primo blocco (il costo per tentativo resta Argon2id).
+
+Chi apre DEVE:
+
+```
+ikm = apri_uno_slot(...)  oppure  pw_key                 # se nessuno slot si apre: ERRORE_AUTENTICAZIONE
+atteso = HKDF-SHA512(ikm, salt, "KRG4 key commitment v1\x00" || header[0:58], 32)
+se non confronto_tempo_costante(atteso, KEY_COMMIT): ERRORE_AUTENTICAZIONE
+content_key = ...                                        # solo ora si deriva la chiave e si decifra il primo blocco
+```
+
+`ERRORE_AUTENTICAZIONE` è lo stesso (tipo e messaggio) di uno slot che non si apre e di un blocco alterato; nessun byte
+di chiaro è prodotto.
+
+Vettore (`commitment` in `krg4_vectors.json`):
+
+```
+ikm    = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+header = 4b5247340400000101010000200000000001202122232425262728292a
+         2b2c2d2e2f303132333435363738393a3b3c3d3e3f0000100000000026
+commit = d9cc9febc76e49485fa6345db44979f12cadd8554cf8e23827424b995c1dce73
+```
+
+### Compatibilità
+
+Il byte di versione resta 0x04: la presenza del TLV distingue le due revisioni. Un lettore precedente rifiuta le buste nuove
+(tipo 0x0005 sconosciuto). Una busta **senza** `KEY_COMMIT` (anteprima fino al 23 dicembre 2026) è rifiutata prima di firma
+e KDF con «busta KRG4 senza impegno sulla chiave: ricifra»: KRG4 è un'anteprima e accettarla in silenzio permetterebbe a
+un cifratore malevolo di omettere l'impegno. Per non perdere dati esistono due eccezioni, solo nella CLI/libreria Python:
+
+- `decrypt --allow-uncommitted` (API: `allow_uncommitted=True`): richiesta esplicita, con avviso, per recuperare il
+  contenuto e ricifrarlo. Un impegno presente è comunque verificato, e toglierlo da una busta nuova non serve
+  (`content_key` cambia);
+- i file di identità `.krgid` già esistenti si aprono ancora: rifiutarli renderebbe illeggibile ogni file cifrato verso
+  quell'identità. Sono file locali e la chiave è confrontata con il `.krgpub`, se presente.
+
+`scan` segnala le buste vecchie con rischio «migrare». NXS3, NXS2 e NEXA1 non cambiano.
+
+## Passphrase
+
+La passphrase è una stringa Unicode; i byte in ingresso ad Argon2id sono definiti così (KI-26):
+
+```
+nfc  = UTF-8(NFC(passphrase))         # Unicode Standard Annex #15
+raw  = UTF-8(passphrase)              # forma grezza: solo per aprire i file esistenti
+```
+
+1. **Cifratura**: si DEVE usare `nfc`. Il formato della busta non cambia e non registra quale forma è stata usata.
+2. **Decifratura**: si prova `nfc`. Solo se l'**autenticazione** fallisce **e** `raw ≠ nfc` si ripete la derivazione con
+   `raw`, per le buste create prima di questa regola. Al massimo **un** secondo tentativo, mai altri; gli errori diversi
+   dall'autenticazione (formato, firma, policy, chiavetta assente, memoria) non lo fanno scattare.
+3. **Costo**: il secondo tentativo è un'altra Argon2id con gli stessi parametri della busta. Capita solo quando
+   l'apertura fallisce e la passphrase non è già normalizzata. Con passphrase solo ASCII `raw = nfc`: byte, risultato e
+   costo sono quelli di sempre. I controlli di limiti, firma e policy restano **prima** di ogni KDF.
+4. **Errori**: se falliscono entrambi i tentativi l'errore è lo stesso di un tentativo solo. Se apre la forma grezza,
+   l'implementazione DOVREBBE avvisare (`legacy_passphrase` in Python, `legacyPassphrase` nel web), senza mostrare la
+   passphrase.
+5. **YubiKey**: l'output PRF non dipende dalla passphrase e si riusa nel secondo tentativo (un solo PIN e un solo tocco).
+6. **Dove si vede il fallimento**: con YubiKey, PASS_SLOT o PSK è l'unwrap della DEK; con la sola passphrase è
+   `KEY_COMMIT`. Solo per le buste senza impegno (`--allow-uncommitted` e `.krgid` vecchi) è il primo blocco dello stream,
+   controllato **prima** di emettere metadati o dati e solo se `raw ≠ nfc`. Una DEK avvolta correttamente ma diversa da
+   quella impegnata, o un errore nei blocchi, non fanno scattare il secondo tentativo. Gli slot provati con un'identità senza PSK non
+   dipendono dalla passphrase e si provano una volta sola.
+7. **Identità** (`.krgid`): sono buste KRG4, vale la stessa regola.
+
+**Limiti noti (KI-30).** (a) Una busta vecchia creata con una forma non normalizzata (es. `e` + accento combinante) si
+apre solo digitando la **stessa** forma: dalla forma composta non si risale a quella grezza. (b) La normalizzazione è
+stabile per i caratteri già assegnati, ma un carattere aggiunto a Unicode di recente può essere trattato in modo diverso
+da due sistemi con tabelle Unicode di versioni diverse (Python 3.10: Unicode 13; versioni e browser più recenti: tabelle
+più nuove).
+
+**Perché NFC.** È la forma indicata da NIST SP 800-63B rev. 4 e risolve il problema reale: lo stesso carattere scritto
+precomposto (`é`) oppure come base + accento combinante. Non unifica caratteri distinti: `ﬁ` (legatura) e `fi`, larghezza
+piena e normale, spazio unificatore e spazio restano passphrase **diverse**, come nelle versioni precedenti. NFKC (o NFKD,
+le forme della rev. 3) li appiattirebbe in silenzio e dipenderebbe da più dati delle tabelle Unicode.
+
+Implementazioni: `kryptogram/passphrase.py` e `web/passphrase.js`, uniche per tutti i percorsi. Vettori:
+`tests/vectors/passphrase_unicode_vectors.json`, prodotti e verificati da
+`tests/vectors/make_passphrase_unicode_vectors.py --check` e letti anche dai test web.
 
 ## Flusso in chiaro
 
@@ -149,10 +241,11 @@ non valida è sempre un errore.
 ## Limiti e ordine di verifica
 
 1. magic, versione, flag riservati, suite, kdf_id, limiti KDF, `chunk_size`, `ext_len` e TLV (struttura, ordine,
-   tipi, coerenza con i flag) — tutto prima della KDF;
+   tipi, coerenza con i flag, presenza di `KEY_COMMIT`) — tutto prima della KDF;
 2. firma (se presente) e policy;
 3. Argon2id, eventuale PRF e unwrap della DEK (errore generico se fallisce);
-4. decifratura dei blocchi in streaming; il chiamante non deve usare l'output prima del blocco `FINAL` verificato
+4. impegno sulla chiave (stesso errore generico);
+5. decifratura dei blocchi in streaming; il chiamante non deve usare l'output prima del blocco `FINAL` verificato
    (scrivere su file temporaneo e rinominare solo alla fine).
 
 ## Codifica testuale e nome del file
@@ -178,13 +271,12 @@ file di qualsiasi dimensione.
 `ss_header` è generato casualmente da libsodium, quindi i vettori sono **di sola decifratura** (non si riproducono byte
 per byte); il generatore ha `--check` che decifra tutti i vettori e confronta `data` e `meta`. Casi: vuoto, testo breve, dati che superano più
 blocchi, con nome, con padding esattamente al confine di un blocco, FIDO2 a 2 slot (PRF finta), firmato (solo verifica:
-la firma ML-DSA non è deterministica, il vettore ne contiene una valida).
+la firma ML-DSA non è deterministica, il vettore ne contiene una valida). Per l'impegno: il vettore puro
+`commitment` e i rifiuti `commitment-*` (DEK diverse tra slot, impegno alterato, impegno assente), costruiti da
+`tests/vectors/krg4_forge.py`. `krg4_uncommitted_vectors.json` contiene buste della bozza 1, congelate.
 
 ## Da verificare prima della versione definitiva
 
 - Revisione indipendente della costruzione `content_key` / `chunk_ad`.
 - Allineamento della firma composita con RFC 10073 (suite futura 0x03).
 - Supporto nella Web Terminal (solo decifratura e verifica).
-- Normalizzazione Unicode della passphrase (KI-26): oggi assente; decisione aperta.
-- Impegno sulla chiave (key commitment) per le buste con piu' destinatari (AUD-10, vedi `spec-krg4-recipients.md`):
-  oggi assente; richiederebbe un cambio di formato; decisione aperta.

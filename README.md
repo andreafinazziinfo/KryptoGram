@@ -149,6 +149,10 @@ Le passphrase si leggono **solo** dal terminale (senza eco). Per automazioni (es
 serve il flag esplicito `--passphrase-stdin`; le passphrase non vengono mai accettate da argomenti o variabili
 d'ambiente. `encrypt` interattivo chiede la passphrase due volte.
 
+Le lettere accentate funzionano allo stesso modo su ogni sistema: la passphrase è normalizzata (Unicode NFC) prima della
+derivazione della chiave. I file cifrati con versioni precedenti si aprono ancora; se compare l'avviso «passphrase non
+normalizzata», ricifrali (dettagli in [docs/MANUALE.md](./docs/MANUALE.md), sezione 2).
+
 ## Armatura kg32 e Sigillo KryptoGram
 
 Strato di presentazione sopra NXS3: **non è cifratura**, la riservatezza viene solo da NXS3.
@@ -168,12 +172,14 @@ Dettagli in `docs/spec-kg32.md`.
 ## Formato KRG4 (anteprima) e firma post-quantum
 
 `kryptogram encrypt --v4` scrive il nuovo formato **KRG4** ([docs/spec-krg4.md](./docs/spec-krg4.md)). NXS3 resta il
-formato predefinito e tutti i formati restano leggibili.
+formato predefinito; NXS3, NXS2 e NEXA1 restano leggibili.
 
 - File di qualsiasi dimensione cifrati **a blocchi** in streaming (memoria costante), padding **Padmé** (al massimo
   ~12% in più), nome del file e metadati sempre cifrati, derivazioni **HKDF-SHA-512**.
 - Firma ibrida post-quantum **ML-DSA-87 + ECDSA P-384**, verificata prima di derivare la chiave. Richiede
   `pip install ".[pq]"` (`cryptography >= 48`).
+- **Impegno sulla chiave**: una busta con più destinatari non può contenere dati diversi secondo la chiave usata. Le buste
+  KRG4 create prima di questa modifica vanno ricifrate (`decrypt --allow-uncommitted`, poi `encrypt --v4`).
 - YubiKey come in NXS3; file decifrato rinominato solo dopo la verifica dell'ultimo blocco.
 
 ```bash
@@ -313,13 +319,9 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 - Protezione post-quantum asimmetrica solo nella modalità a destinatari di KRG4 (ML-KEM-1024 + P-384, anteprima) e nelle firme ibride ML-DSA-87 + ECDSA P-384; NXS3 usa solo firme Ed25519, che un computer quantistico potrebbe falsificare.
 - Python non può azzerare la memoria in modo affidabile: segreti possono restare in RAM/swap. `MemoryLock` e l'azzeramento delle chiavi dopo l'uso sono best effort.
 - La Web Terminal non è ancora stata provata in browser reali (solo test automatici con jsdom).
-- La passphrase è codificata in UTF-8 **senza normalizzazione Unicode** (KI-26): una passphrase con lettere accentate
-  digitata su sistemi o tastiere che compongono i caratteri in modo diverso potrebbe non coincidere. Se usi
-  accenti o simboli, scegli una frase che puoi riscrivere identica o preferisci caratteri ASCII. È una decisione ancora
-  aperta (`docs/review/KNOWN_ISSUES.md`).
-- Le buste KRG4 con più destinatari non hanno un «key commitment» (AUD-10): un mittente malevolo potrebbe in teoria
-  produrre una busta che si apre in modo diverso con due chiavi diverse. Impatto basso per un uso personale; correggerlo
-  richiede un cambio di formato, ancora in discussione (`docs/review/AUDIT_2026-12.md`).
+- La passphrase è normalizzata NFC in cifratura e i file esistenti si aprono con un ripiego (KI-26); i limiti (KI-30, KI-31)
+  sono in `SECURITY.md`. Le buste KRG4 portano un impegno sulla chiave (AUD-10): quelle dell'anteprima precedente si
+  recuperano con `decrypt --allow-uncommitted` e si ricifrano.
 - Un dispositivo compromesso (malware, keylogger) annulla ogni protezione.
 
 ## Componenti

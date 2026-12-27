@@ -38,6 +38,7 @@ from .crypto import (
     unpack_envelope,
     verify_signature,
 )
+from .passphrase import passphrase_bytes
 
 
 class VaultMode(Enum):
@@ -307,7 +308,7 @@ class DuressVaultManager:
         kdf_params: KDFParams | None = None,
         min_pad: int = 8192,
     ) -> None:
-        if hmac.compare_digest(real_passphrase.encode("utf-8"), duress_passphrase.encode("utf-8")):
+        if hmac.compare_digest(passphrase_bytes(real_passphrase), passphrase_bytes(duress_passphrase)):
             raise ValueError("Le passphrase reale e duress devono essere diverse")
         self._real_envelope = self._seal(real_payload, real_passphrase, profile, kdf_params, min_pad)
         self._decoy_envelope = self._seal(decoy_payload, duress_passphrase, profile, kdf_params, min_pad)

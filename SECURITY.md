@@ -116,7 +116,7 @@ un crash dump. Si azzerano solo i `bytearray` posseduti da KryptoGram.
 **Non azzerabili (limite accettato):**
 
 - passphrase, PIN della YubiKey e quote digitate: `getpass` e `stdin` restituiscono `str`; `argon2-cffi` accetta solo
-  `bytes`, quindi serve anche la copia UTF-8;
+  `bytes`, quindi serve anche la copia UTF-8 (due, normalizzata e grezza, durante un'apertura);
 - chiave da Argon2id, DEK, chiavi di slot e chiave del contenuto: `argon2-cffi`, `hashlib`/`hmac` e `os.urandom` le
   restituiscono come `bytes`, e PyNaCl accetta solo `bytes`. In KRG4 i riferimenti sono rilasciati prima di elaborare i
   blocchi, ma **rilasciato non vuol dire azzerato**; una seconda copia `bytearray` non eliminerebbe l'originale;
@@ -140,6 +140,11 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
   sicurezza simmetrica a 256 bit scende a ~128, comunque ampia.
 - Nessuna forward secrecy: chi ottiene la passphrase decifra tutte le buste cifrate con essa.
 - La sicurezza dipende dalla forza della passphrase: Argon2id rallenta il brute force ma non lo impedisce.
+- Passphrase con caratteri non ASCII (KI-26, KI-30): in cifratura e' sempre normalizzata NFC. In apertura, se
+  l'autenticazione fallisce e la forma digitata e' diversa da quella normalizzata, si prova anche quella, **una volta
+  sola**: al massimo una Argon2id in piu', mai prima dei controlli di firma e policy. Un file vecchio cifrato con una forma
+  non normalizzata si apre solo digitando la stessa forma. NFC unisce solo le
+  scritture equivalenti dello stesso carattere: `ﬁ` e `fi`, o larghezza piena e normale, restano passphrase diverse.
 - L'alfabeto a glifi (anche con chiave) e' una sostituzione monoalfabetica: **non e' cifratura** e si rompe con
   l'analisi delle frequenze. Non affidarvi alcuna riservatezza. Anche l'armatura kg32 e il Sigillo sono solo presentazione.
 - La dimensione del file rivela solo l'ordine di grandezza (padding a bucket in NXS3, Padme in KRG4), non e' protezione
@@ -151,20 +156,14 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
   La CSP e' solo in un `<meta>` (`frame-ancestors`, `X-Frame-Options` e i `Cross-Origin-*` non si possono impostare
   cosi'): se la pagina e' servita da un'origine web, imposta gli header HTTP come in `docs/MANUALE.md` (sez. 8, «Header
   HTTP»; esempi nginx/Caddy). **GitHub Pages non permette header personalizzati** (AUD-15).
-- **Passphrase senza normalizzazione Unicode (KI-26, decisione aperta)**: la passphrase e' codificata in UTF-8 cosi' come
-  e' digitata, senza NFC/NFKC, prima di Argon2id (CLI e Web Terminal). Una passphrase con lettere accentate o simboli
-  puo' dare chiavi diverse su sistemi o tastiere che compongono i caratteri in modo diverso. Con passphrase solo ASCII
-  (o generate con `passgen`) non c'e' differenza. Normalizzare cambierebbe la derivazione delle chiavi e richiede una
-  migrazione con ripiego: non ancora deciso.
-- **Nessun key commitment nelle buste KRG4 multi-destinatario (AUD-10, decisione aperta)**: un mittente malevolo
-  potrebbe in teoria creare una busta che si decifra in modo diverso con due chiavi (ad esempio identita' e recupero).
-  Non dimostrato; impatto basso per un uso personale; aggiungere un impegno sulla DEK richiede un cambio di formato.
 - Estensione VS Code: il testo in chiaro transita brevemente in un file temporaneo privato in `os.tmpdir()`.
 - Il plugin Obsidian non esegue crittografia.
 - `open` e `view` non danno garanzie sul disco: la sovrascrittura dei temporanei non e' garantita su SSD.
 - Le buste KRG4 **PSK+FIDO2** create prima del divieto (AUD-4) si aprono ancora, solo con identita' E passphrase, ma
   per loro il requisito dell'identita' non e' crittografico: un decifratore diverso le apre con passphrase + YubiKey.
   La CLI avvisa; ricifrarle senza `--fido2`.
+- Le buste KRG4 senza impegno sulla chiave (create prima di AUD-10) sono rifiutate. `decrypt --allow-uncommitted` le apre
+  con un avviso, ma senza la garanzia che ogni destinatario veda lo stesso contenuto: ricifrarle.
 - `decrypt --restore-name` scrive il chiaro non ancora verificato in `<out-dir>/.krg4-<16 hex>.partial` (0600). Dopo
   un crash il parziale resta finche' una decifratura successiva nella stessa cartella non lo rimuove (se piu' vecchio di
   un'ora, solo file regolari dell'utente con 0600; su Windows solo nome, tipo ed eta'). Cancellarlo a mano se serve.
