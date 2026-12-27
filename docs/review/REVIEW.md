@@ -23,6 +23,7 @@ Questo documento è il punto d'ingresso per chi non conosce il progetto. Tutto i
 | `QUESTIONS.md` | Domande mirate, ciascuna con file e funzione da guardare |
 | `KNOWN_ISSUES.md` | Limiti e rischi già noti (per non riscoprirli), con stato |
 | `AUDIT_2026-12.md` | Audit interno indipendente (dicembre 2026, commit 484e52c): voti, finding AUD-1..16, verifica dei punti corretti; la tabella iniziale riporta lo stato delle correzioni (tutte unite in `main` tranne AUD-10) |
+| `AUDIT_2026-12_ROUND2.md` | Secondo audit interno indipendente (27 dicembre 2026, commit b71f99c): voti, finding AUD2-1..12, esito delle voci KI «da verificare», piano di miglioramento |
 
 ## Decisioni prese dal proprietario (e già attuate in `main`)
 
