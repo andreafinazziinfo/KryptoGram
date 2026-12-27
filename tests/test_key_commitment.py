@@ -8,6 +8,7 @@ import struct
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -15,6 +16,7 @@ from kryptogram import cli, identity, kem, tools
 from kryptogram import v4 as kv4
 from kryptogram.crypto import AuthenticationError, EnvelopeError, KDFParams, pack_nxs3_envelope
 from kryptogram.fido2 import FakePrfProvider, Fido2EncryptParams
+from kryptogram.passphrase import LEGACY_PASSPHRASE_NOTICE, raw_passphrase_bytes
 
 VECTORS = Path(__file__).resolve().parent / "vectors"
 sys.path.insert(0, str(VECTORS))
@@ -218,13 +220,111 @@ def test_identity_created_before_the_commitment_still_loads(tmp_path: Path, monk
     assert identity.load_identity("pc", PW, directory=tmp_path).public_key() == pk
 
 
-def _uncommitted_passphrase_envelope(secret: bytes, name: str, monkeypatch: pytest.MonkeyPatch) -> bytes:
+def _uncommitted_passphrase_envelope(
+    secret: bytes, name: str, monkeypatch: pytest.MonkeyPatch, passphrase: str = PW
+) -> bytes:
     """Busta a passphrase come la scriveva l'anteprima precedente (``ext_len`` 0)."""
     real_tlv, real_len = kv4._tlv, kv4.KEY_COMMIT_LEN
     with monkeypatch.context() as m:
         m.setattr(kv4, "_tlv", lambda t, v: b"" if t == kv4.TLV_KEY_COMMIT else real_tlv(t, v))
         m.setattr(kv4, "_key_commitment", lambda *_a: b"")
         m.setattr(kv4, "KEY_COMMIT_LEN", -6)  # 6 + (-6) = 0 byte di estensioni
-        env = kv4.pack_krg4(secret, PW, kdf_params=FAST, name=name, min_pad=256)
+        env = kv4.pack_krg4(secret, passphrase, kdf_params=FAST, name=name, min_pad=256)
     assert real_len == 32 and struct.unpack_from(">I", env, 54)[0] == 0
     return env
+
+
+# --------------------------------------------------------------------------------------
+# Interazione con la normalizzazione della passphrase (KI-26)
+# --------------------------------------------------------------------------------------
+NFC, NFD, OTHER_NFD = "perch\u00e9", "perche\u0301", "caffe\u0300"
+
+
+@pytest.fixture
+def kdf_calls(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
+    calls: list[bytes] = []
+    real = kv4._argon2id
+
+    def spy(secret: bytes, salt: bytes, params: KDFParams) -> bytes:
+        calls.append(secret)
+        return real(secret, salt, params)
+
+    monkeypatch.setattr(kv4, "_argon2id", spy)
+    return calls
+
+
+def raw_form() -> Any:
+    """Cifra con la passphrase grezza, come prima di KI-26."""
+    return mock.patch.object(kv4, "passphrase_bytes", raw_passphrase_bytes)
+
+
+def test_committed_envelope_opens_with_both_unicode_forms(kdf_calls: list[bytes]) -> None:
+    for typed in (NFC, NFD):
+        env = kv4.pack_krg4(b"dati", typed, kdf_params=FAST)
+        for pw in (NFC, NFD):
+            kdf_calls.clear()
+            res = kv4.unpack_krg4(env, pw)
+            assert res.payload == b"dati" and not res.legacy_passphrase and kdf_calls == [NFC.encode()]
+
+
+def test_commitment_triggers_the_raw_passphrase_attempt(
+    kdf_calls: list[bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with raw_form():
+        env = kv4.pack_krg4(b"dati", NFD, kdf_params=FAST)
+    kdf_calls.clear()
+
+    def boom(*_a: Any) -> None:
+        raise AssertionError("con l'impegno il primo blocco non serve a scegliere la passphrase")
+
+    monkeypatch.setattr(kv4, "_check_first_block", boom)
+    res = kv4.unpack_krg4(env, NFD)
+    assert res.payload == b"dati" and res.legacy_passphrase and kdf_calls == [NFC.encode(), NFD.encode()]
+
+
+def test_wrong_commitment_is_uniform_after_the_second_attempt(kdf_calls: list[bytes], no_stream: None) -> None:
+    good = kv4.pack_krg4(b"dati", NFC, kdf_params=FAST)
+    bad = bytearray(good)
+    bad[58 + 38 - 1] ^= 1
+    outcomes = set()
+    for env, pw, attempts in ((bytes(bad), NFC, 1), (bytes(bad), NFD, 2), (good, "errata", 1), (good, OTHER_NFD, 2)):
+        kdf_calls.clear()
+        outcomes.add(failure(env, pw))
+        assert len(kdf_calls) == attempts
+    assert outcomes == {(AuthenticationError, kv4._GENERIC_AUTH)}
+
+
+def test_split_dek_with_yubikey_does_not_retry_the_passphrase(kdf_calls: list[bytes]) -> None:
+    """La passphrase e' gia' confermata dall'unwrap: l'impegno sbagliato non e' un errore di passphrase."""
+    prf = FakePrfProvider(b"seed")
+    cred = prf.enroll("kryptogram.local", "a")
+    env = forge.forge([forge.Slot(DEK2, cred=cred)], content_dek=DEK2, commit_to=DEK1, passphrase=NFC, provider=prf)
+    prf.evaluations = 0
+    kdf_calls.clear()
+    assert failure(env, NFD, prf_provider=prf) == (AuthenticationError, kv4._GENERIC_AUTH)
+    assert len(kdf_calls) == 1 and prf.evaluations == 1
+
+
+def test_uncommitted_envelope_with_raw_passphrase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with raw_form():
+        env = _uncommitted_passphrase_envelope(b"dati", "a", monkeypatch, NFD)
+    assert failure(env, NFD) == (EnvelopeError, kv4.UNCOMMITTED_MESSAGE)
+    res = kv4.unpack_krg4(env, NFD, allow_uncommitted=True)
+    assert res.payload == b"dati" and res.legacy_passphrase
+    assert failure(env, OTHER_NFD, allow_uncommitted=True) == (AuthenticationError, kv4._GENERIC_AUTH)
+    src, dst = tmp_path / "old.krg", tmp_path / "out"
+    src.write_bytes(env)
+    assert run_cli(monkeypatch, "decrypt", "--in", str(src), "--out", str(dst), "--passphrase-stdin",
+                   "--allow-uncommitted", stdin=NFD + "\n") == 0
+    err = capsys.readouterr().err
+    assert dst.read_bytes() == b"dati" and "AUD-10" in err and LEGACY_PASSPHRASE_NOTICE in err
+
+
+def test_old_identity_with_raw_passphrase_still_loads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pk = identity.create_identity("pc", PW, kdf_params=FAST, directory=tmp_path)
+    secret = identity.load_identity("pc", PW, directory=tmp_path).to_bytes()
+    with raw_form():
+        (tmp_path / "pc.krgid").write_bytes(_uncommitted_passphrase_envelope(secret, "pc", monkeypatch, NFD))
+    assert identity.load_identity("pc", NFD, directory=tmp_path).public_key() == pk

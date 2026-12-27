@@ -84,6 +84,8 @@ Si **assume** che:
 - **Slot inservibili**: chi crea la busta (anche l'AI cieca) può scrivere uno slot che non si apre. `KEY_COMMIT` esclude
   due contenuti diversi, non garantisce che il recupero funzioni: va provato ogni tanto con `decrypt --recovery`.
 - **Forza della passphrase**: Argon2id rallenta l'attacco ma non lo impedisce.
+- **Costo di una busta ostile** (KI-27): con una passphrase non normalizzata un'apertura fallita costa fino a **due**
+  Argon2id con i parametri della busta (KI-26), mai di più; con passphrase ASCII una sola.
 - **YubiKey registrata dopo la cifratura**, o non collegata: non apre quella busta; se si perdono tutte le chiavette con
   slot (e non c'è altro modo di apertura) la busta è irrecuperabile.
 - **Alfabeto a glifi, armatura kg32, Sigillo**: solo presentazione, non cifratura (sostituzione monoalfabetica).

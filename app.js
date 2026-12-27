@@ -516,6 +516,7 @@
       kdf: res.kdf,
       fido2: !!res.fido2,
       credId: res.credId || null,
+      legacyPassphrase: !!res.legacyPassphrase,
     };
   }
 
@@ -1446,6 +1447,7 @@
           const parts = [document.createTextNode('✓ Busta KRG4 decifrata: integrità autenticata (secretstream XChaCha20-Poly1305, blocco finale verificato).')];
           if (dec.fido2) parts.push(makeBadge('badge-emerald', 'Secondo fattore YubiKey verificato'));
           parts.push(makeBadge(lab.cls, lab.text));
+          if (dec.legacyPassphrase) parts.push(makeBadge('badge-amber', window.KryptoPassphrase.LEGACY_NOTICE));
           if (dec.signed) {
             const pk = document.createElement('div');
             pk.className = 'mono-small';
@@ -1472,6 +1474,7 @@
         if (dec.fido2) {
           parts.push(makeBadge('badge-emerald', `Secondo fattore YubiKey verificato (credenziale ${NXS3.toB64url(dec.credId).slice(0, 12)}…)`));
         }
+        if (dec.legacyPassphrase) parts.push(makeBadge('badge-amber', window.KryptoPassphrase.LEGACY_NOTICE));
         if (dec.signed) {
           const fp = NXS3.fingerprint(dec.signerPk);
           // Ed25519: mai rifiutata, sempre ambra (avviso NSA dic. 2026). signerVerified = firmatario atteso coincidente

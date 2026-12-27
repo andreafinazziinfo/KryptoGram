@@ -106,6 +106,8 @@ Avvia `python -m http.server 8000` nella cartella della repo e apri `http://loca
 `127.0.0.1`). La Web Terminal **verifica** le firme ma non le crea.
 
 - [ ] **Chrome/Edge e Firefox sul PC**: cifra e decifra una frase. Atteso: nessun errore CSP in console (F12).
+- [ ] **Passphrase con accenti** (KI-26): cifra dal PC con `perché così` (CLI) e apri nella pagina su Chrome/Edge, Firefox e
+  Chrome Android; poi al contrario. Atteso: si apre ovunque, senza l'avviso «passphrase non normalizzata».
 - [ ] **YubiKey nel browser**: «Registra YubiKey per questo sito» → PIN e tocco → scarica il descrittore →
   `kryptogram fido2 import <file>` → `kryptogram encrypt --fido2` → decifra nella pagina. Atteso: badge «Secondo
   fattore YubiKey verificato».
@@ -173,6 +175,9 @@ Guida completa: [docs/mcp.md](./docs/mcp.md).
 - [ ] **VS Code**: copia `vscode-kryptogram` in `%USERPROFILE%\.vscode\extensions\kryptogram`, riavvia. Cifra e
   decifra una selezione; nessuna cartella `kryptogram-*` rimasta in `%TEMP%`, anche dopo una passphrase errata. In una
   cartella in modalità Restricted con un falso `kryptogram/cli.py`, lo script non deve essere eseguito.
+- [ ] **VS Code con passphrase accentata su Windows** (KI-31): cifra una selezione con `perché` dall'estensione, poi apri lo
+  stesso file con `kryptogram decrypt` dal terminale. Se è rifiutato, KI-31 è confermato: annota la versione di Python e,
+  fino alla correzione, usa nell'estensione passphrase senza accenti.
 - [ ] **Obsidian**: copia `obsidian-kryptogram` in `<vault>/.obsidian/plugins/kryptogram/`. I blocchi ```` ```kryptogram ````
   mostrano «offuscamento visivo, non cifratura»; i blocchi ```` ```kryptogram-encrypted ```` mostrano la busta e il
   pulsante «Copia busta», senza mai decifrare.
