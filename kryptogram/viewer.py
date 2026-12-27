@@ -41,6 +41,7 @@ from typing import Any
 from . import glyphs as kg
 from . import pq
 from .crypto import MAGIC_LEGACY, MAGIC_NXS2, MAGIC_NXS3, DecryptResult, unpack_envelope
+from .passphrase import LEGACY_PASSPHRASE_NOTICE
 
 MAGIC_KRG4 = b"KRG4"
 FLAG_FIDO2_V4 = 0x02  # byte 5 dell'intestazione KRG4, come NXS3 (docs/spec-krg4.md)
@@ -109,6 +110,7 @@ class Opened:
     signer_pk: bytes | None = None
     signature_label: str | None = None
     fido2: bool = False
+    legacy_passphrase: bool = False  # aperta solo con la passphrase non normalizzata (KI-26)
 
 
 def signature_label(fmt: str, signed: bool) -> str | None:
@@ -146,6 +148,7 @@ def _from_result(res: DecryptResult) -> Opened:
         signer_pk=res.signer_pk,
         signature_label=signature_label(res.format, res.signed),
         fido2=res.fido2_cred_id is not None,
+        legacy_passphrase=res.legacy_passphrase,
     )
 
 
@@ -195,6 +198,7 @@ def _normalize_v4(res: Any) -> Opened:
         signer_pk=getattr(res, "signer_pk", None),
         signature_label=getattr(res, "signature_label", None),
         fido2=getattr(res, "fido2_cred_id", None) is not None,
+        legacy_passphrase=bool(getattr(res, "legacy_passphrase", False)),
     )
 
 
@@ -271,6 +275,8 @@ def _unlock(args: argparse.Namespace) -> Opened:
         require_signature=bool(args.require_signature),
         provider=provider,
     )
+    if opened.legacy_passphrase:
+        print(LEGACY_PASSPHRASE_NOTICE, file=sys.stderr)
     info = f"Formato {opened.format}" + (", YubiKey verificata" if opened.fido2 else "")
     print(f"{info}. {signature_summary(opened)}", file=sys.stderr)
     return opened

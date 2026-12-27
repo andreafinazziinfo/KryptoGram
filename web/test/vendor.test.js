@@ -57,6 +57,7 @@ test('caricamento browser-like (script classici in contesto senza require/module
   for (const f of ['libsodium-sumo.js', 'libsodium-wrappers.js', 'hashwasm-argon2.umd.min.js']) {
     vm.runInContext(fs.readFileSync(path.join(dir, 'vendor', f), 'utf8'), ctx, { filename: f });
   }
+  vm.runInContext(fs.readFileSync(path.join(dir, 'passphrase.js'), 'utf8'), ctx, { filename: 'passphrase.js' });
   vm.runInContext(fs.readFileSync(path.join(dir, 'nxs3.js'), 'utf8'), ctx, { filename: 'nxs3.js' });
   assert.ok(ctx.NXS3 && ctx.sodium && ctx.hashwasm, 'global NXS3/sodium/hashwasm attesi');
   await ctx.NXS3.ready();
@@ -115,6 +116,7 @@ test('KRG4 in contesto browser-like (script classici: libsodium, hash-wasm, nobl
   for (const f of ['libsodium-sumo.js', 'libsodium-wrappers.js', 'hashwasm-argon2.umd.min.js', 'noble-pq.min.js']) {
     vm.runInContext(fs.readFileSync(path.join(dir, 'vendor', f), 'utf8'), ctx, { filename: f });
   }
+  vm.runInContext(fs.readFileSync(path.join(dir, 'passphrase.js'), 'utf8'), ctx, { filename: 'passphrase.js' });
   vm.runInContext(fs.readFileSync(path.join(dir, 'krg4.js'), 'utf8'), ctx, { filename: 'krg4.js' });
   assert.ok(ctx.KRG4 && ctx.NoblePQ, 'global KRG4/NoblePQ attesi');
   await ctx.KRG4.ready();
@@ -133,6 +135,7 @@ test('KRG4 in contesto browser-like (script classici: libsodium, hash-wasm, nobl
   for (const f of ['libsodium-sumo.js', 'libsodium-wrappers.js', 'hashwasm-argon2.umd.min.js', 'noble-pq.min.js']) {
     vm.runInContext(fs.readFileSync(path.join(dir, 'vendor', f), 'utf8'), ctx2, { filename: f });
   }
+  vm.runInContext(fs.readFileSync(path.join(dir, 'passphrase.js'), 'utf8'), ctx2, { filename: 'passphrase.js' });
   vm.runInContext(fs.readFileSync(path.join(dir, 'krg4.js'), 'utf8'), ctx2, { filename: 'krg4.js' });
   await ctx2.KRG4.ready();
   await assert.rejects(ctx2.KRG4.decrypt(Uint8Array.from(Buffer.from(c.envelope_b64url, 'base64url')), c.passphrase, {}), (e) => e.code === 'E_SIG_BACKEND' && /WebCrypto/.test(e.message));

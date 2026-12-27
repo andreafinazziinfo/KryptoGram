@@ -92,6 +92,7 @@ from .fido2 import (
     origin_for_rp_id,
     parse_credential_descriptor,
 )
+from .passphrase import LEGACY_PASSPHRASE_NOTICE
 from .tools import (
     BITS_PER_WORD,
     DEFAULT_WORDS,
@@ -491,6 +492,8 @@ def cmd_decrypt(args: argparse.Namespace) -> int:
         provider = _get_provider()
     result = unpack_envelope(envelope, passphrase, expected_signer=expected,
                              require_signature=args.require_signature, prf_provider=provider)
+    if result.legacy_passphrase:
+        print(LEGACY_PASSPHRASE_NOTICE, file=sys.stderr)
     orig = result.metadata.get("orig")
     if isinstance(orig, str):
         final = orig.encode("utf-8")
@@ -835,6 +838,8 @@ def _run_decrypt_v4(
         src, target, passphrase, overwrite=args.force, partial_dir=partial_dir, finalize=finalize,
         expected_signer=expected, require_signature=args.require_signature, prf_provider=provider,
         identities=identities or (), verified=verified)
+    if result.legacy_passphrase:
+        print(LEGACY_PASSPHRASE_NOTICE, file=sys.stderr)
     info = "formato KRG4 (anteprima)"
     if result.signed and result.signer_pk is not None:
         fingerprint = pq.CompositePublicKey.from_bytes(result.signer_pk).fingerprint().hex()

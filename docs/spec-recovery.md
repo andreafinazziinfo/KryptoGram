@@ -87,6 +87,8 @@ una riga che mescola glifi e ASCII nei dati e' rifiutata.
   cornice, perche' la chiave pubblica derivata (senza KDF lenta) consentirebbe un attacco a dizionario offline sulla
   passphrase (`spec-krg4-recipients.md`, «Destinatario di recupero»). Per il destinatario di recupero usare
   `recovery new` (segreto casuale).
+- La passphrase nella cornice **non e' normalizzata** (KI-26): `combine` restituisce la forma esatta che era stata divisa,
+  cosi' si riaprono anche i file cifrati in passato con una forma non normalizzata (`spec-krg4.md`, «Passphrase»).
 - Passphrase piu' lunghe di 61 byte: usare una passphrase generata (`kryptogram passgen`) o dividere un segreto casuale
   e conservare la passphrase cifrata altrove.
 

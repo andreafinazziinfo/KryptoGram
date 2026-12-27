@@ -133,6 +133,7 @@ jobs:
       - run: python tests/vectors/make_krg4_vectors.py --check
       - run: python tests/vectors/make_krg4_recipients_vectors.py --check
       - run: python tests/vectors/make_sigil_vectors.py --check
+      - run: python tests/vectors/make_passphrase_unicode_vectors.py --check
       - run: python scripts/make_wordlist.py --check
       - run: pytest -q -k vectors
       # ...e verificati dall'implementazione web.
