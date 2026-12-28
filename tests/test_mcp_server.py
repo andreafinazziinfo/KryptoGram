@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import os
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -631,7 +632,7 @@ def test_entries_skip_simulated_junction(env: dict[str, Any], monkeypatch: pytes
     # caso 1: la voce dichiara l'attributo reparse point
     real_is_reparse = policy._is_reparse
     monkeypatch.setattr(policy, "_is_reparse",
-                        lambda st: real_is_reparse(st) or st.st_ino == os.lstat(junction).st_ino)
+                        lambda st: real_is_reparse(st) or stat.S_ISDIR(st.st_mode))  # unica cartella = la giunzione
     names = {e["path"] for e in policy.list_files(".", recursive=True)["files"]}
     assert names == {"ok.txt"}
     monkeypatch.undo()
