@@ -15,6 +15,33 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - **AUD2-5**: `mcp` entra nell'extra `dev`; nel job `test-matrix` `CI_REQUIRE_MCP=1` fa fallire (invece di saltare) i quattro
   test sugli strumenti registrati se l'SDK manca. I lockfile contenevano gia' `mcp`: non rigenerati.
 
+### Secondo audit: segreti e CLI (AUD2-2, AUD2-3, AUD2-6, AUD2-10, AUD2-11)
+- **AUD2-2**: nuovo comando `kryptogram identity rewrap --name NOME [--backup]`. Ricifra un `.krgid` nel formato attuale
+  (impegno sulla chiave, passphrase normalizzata NFC) con la **stessa** passphrase, senza mai scrivere la chiave segreta in
+  chiaro: busta nuova riaperta e confrontata in memoria, poi sostituzione atomica. Chiave pubblica e `rid` non cambiano; a
+  ogni errore il file resta intatto. Con YubiKey ricrea gli slot delle stesse chiavette e rinuncia se ne manca una
+  (`--fido2-name` per sceglierle). `--backup` tiene la busta precedente, cifrata, in `NOME.krgid.bak`.
+- Per i `.krgid` senza impegno `scan` indica `identity rewrap` e non piu' `decrypt --allow-uncommitted`, che scriveva la
+  chiave segreta in chiaro su disco. `decrypt --identity` avvisa se l'identita' e' da aggiornare; `decrypt` di un `.krgid`
+  avvisa che scrivera' la chiave in chiaro.
+- **AUD2-3**: `recovery check` non calcola ne' stampa piu' l'impronta se il segreto e' una passphrase
+  (`recovery split --passphrase`): 32 bit di SHA-256 permettevano di provare un dizionario offline. Resta per i segreti
+  casuali. API: `CheckResult.fingerprint` puo' essere `None`. **Se hai annotato o condiviso una di quelle impronte,
+  distruggila**; se la passphrase non e' lunga e casuale, cambiala.
+- **AUD2-6**: `decrypt --force` di NXS3/NXS2/NEXA1, e gli altri file scritti dalla CLI con 0600 (`encrypt` NXS3, `migrate`,
+  `keygen`, `fido2 export`), usano la stessa scrittura atomica di KRG4: mai chiaro in un file con i vecchi permessi, un
+  symlink di destinazione viene sostituito e non seguito, un'interruzione lascia il file esistente. Una destinazione che non
+  e' un file regolare (`/dev/stdout`, pipe, cartella) e' ora rifiutata.
+- **AUD2-10**: `repr` di `Recovered`, `Share`, `DecryptResult`, `V4Result` e `viewer.Opened` non mostra piu' segreti,
+  chiaro e metadati; gli errori sui metadati non portano piu' il JSON decifrato in `__cause__` ne' in `__context__`.
+- **AUD2-11**: metadati NXS3 anomali (`"p": []`, JSON molto annidato) danno `EnvelopeError` e non piu'
+  `TypeError`/`RecursionError`; stessa correzione per NXS2 (metadati non oggetto, `h` non ASCII). I metadati validi sono
+  accettati come prima.
+- Nessun cambio di formato, vettori invariati. Test: `tests/test_audit2_cli_secrets.py`.
+
+### Impostazioni GitHub in un comando
+- Nuovo `scripts/apply_github_settings.sh` (con `--dry-run`): protezione di `main` (PR obbligatoria, controlli lint/mypy/security/web/interop e test Linux e Windows su Python 3.10 e 3.13, niente force push; macOS non obbligatorio), regola sui tag `v*`, ambiente `pypi` con revisore obbligatorio, Dependabot alerts e security updates, segnalazione privata, permessi del workflow in sola lettura. Da eseguire dal PC del proprietario (servono permessi di amministratore).
+
 ### KRG4: impegno sulla chiave obbligatorio (AUD-10, cambio di formato dell'anteprima) (PR #52)
 - Ogni busta KRG4 porta il nuovo TLV `KEY_COMMIT` (0x0005): `HKDF-SHA512(DEK, salt, "KRG4 key commitment v1\0" || header, 32)`,
   o sulla chiave della passphrase se non ci sono slot. Chi apre lo verifica a tempo costante dopo aver ottenuto la chiave e

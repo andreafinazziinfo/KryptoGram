@@ -4,7 +4,7 @@ Un'identita' ``NOME`` vive nella cartella di configurazione (``<config>/identiti
 
 - ``NOME.krgid``: la chiave segreta (``0x01 || seed_PQ || scalare P-384``, 113 byte) cifrata come busta KRG4 ordinaria
   con passphrase ed eventuale YubiKey (``meta.name`` = nome dell'identita'), permessi 0600. La chiave segreta non
-  esiste mai in chiaro su disco;
+  esiste mai in chiaro su disco (:func:`rewrap_identity` la ricifra passando solo dalla memoria);
 - ``NOME.krgpub``: la chiave pubblica (1666 byte, binaria; condivisibile anche come armatura kg32 con HRP ``kgpk``).
 
 Il destinatario di recupero non ha file: si deriva in memoria dal segreto codex32 (:func:`public_from_recovery`,
@@ -19,6 +19,7 @@ import contextlib
 import io
 import os
 import re
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -26,18 +27,21 @@ from . import glyphs, kem
 from . import recovery as krecovery
 from . import v4 as kv4
 from ._memory import MemoryReader, wipe, wipe_bytesio
-from .crypto import KDFParams, KDFProfile
-from .fido2 import Fido2EncryptParams, PrfProvider, config_dir
+from .crypto import KDF_PARAMS, KDFParams, KDFProfile
+from .fido2 import Credential, Fido2EncryptParams, Fido2NoDeviceError, PrfProvider, config_dir
 
 __all__ = [
     "IdentityError",
     "IdentityInfo",
     "KRGID_SUFFIX",
     "KRGPUB_SUFFIX",
+    "RewrapResult",
     "identities_dir",
     "check_identity_name",
     "create_identity",
     "load_identity",
+    "rewrap_identity",
+    "identity_credentials",
     "load_public",
     "list_identities",
     "export_public",
@@ -230,35 +234,26 @@ def load_public(name: str, *, directory: str | os.PathLike[str] | None = None) -
     return read_public_file(krgpub)
 
 
-def load_identity(
-    name: str,
-    passphrase: str,
-    prf_provider: PrfProvider | None = None,
-    *,
-    directory: str | os.PathLike[str] | None = None,
-) -> kem.RecipientSecretKey:
-    """Decifra ``NOME.krgid`` e restituisce la chiave segreta (solo in memoria).
-
-    Passphrase errata o file alterato: ``AuthenticationError`` generico. Un file con ``meta.name`` diverso dal nome
-    richiesto, o con chiave pubblica incoerente con il ``.krgpub``, e' rifiutato.
-    """
-    krgid, krgpub = _paths(name, directory)
-    if not krgid.is_file():
-        raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
+def _open_identity(
+    raw: bytes, name: str, krgpub: Path, passphrase: str, prf_provider: PrfProvider | None
+) -> tuple[kem.RecipientSecretKey, bool, bool]:
+    """Apre in memoria la busta ``raw`` di un ``.krgid``: ``(chiave segreta, ha l'impegno, passphrase grezza)``."""
+    krgid_name = f"{name}{KRGID_SUFFIX}"
     out = io.BytesIO()
     try:
         # I .krgid creati prima di AUD-10 non hanno KEY_COMMIT: rifiutarli renderebbe illeggibile ogni file cifrato
         # verso l'identita'. Il file e' locale e la chiave e' confrontata con il .krgpub, se presente. Un impegno
         # presente e' comunque verificato.
-        result = kv4.decrypt_stream(krgid, out, passphrase, prf_provider=prf_provider, allow_uncommitted=True)
+        result = kv4.decrypt_stream(io.BytesIO(raw), out, passphrase, prf_provider=prf_provider,
+                                    allow_uncommitted=True)
         if result.meta.get("name") != name:
-            raise IdentityError(f"il file {krgid.name} contiene l'identita' '{result.meta.get('name')}', non "
+            raise IdentityError(f"il file {krgid_name} contiene l'identita' '{result.meta.get('name')}', non "
                                 f"'{name}' (file rinominato o scambiato)")
         try:
             with out.getbuffer() as view:  # vista sul buffer, non la copia ``bytes`` di getvalue()
                 sk = kem.RecipientSecretKey.from_bytes(view)
         except kem.KemError as exc:
-            raise IdentityError(f"il file {krgid.name} non contiene una chiave segreta valida: {exc}") from exc
+            raise IdentityError(f"il file {krgid_name} non contiene una chiave segreta valida: {exc}") from exc
     finally:
         wipe_bytesio(out)  # il testo in chiaro della chiave segreta non resta nel buffer
     if krgpub.is_file():
@@ -270,8 +265,191 @@ def load_identity(
         if mismatch:
             sk.wipe()
             raise IdentityError(f"la chiave pubblica {krgpub.name} non corrisponde alla chiave segreta di "
-                                f"{krgid.name}")
+                                f"{krgid_name}")
+    return sk, _header_info(raw).key_commit is not None, result.legacy_passphrase
+
+
+def _rewrap_notice(name: str, committed: bool, legacy_passphrase: bool) -> str | None:
+    reasons = ([] if committed else ["e' senza impegno sulla chiave (AUD-10)"]) + (
+        ["usa la passphrase non normalizzata (KI-26)"] if legacy_passphrase else [])
+    if not reasons:
+        return None
+    return (f"Avviso: l'identita' '{name}' e' stata creata da una versione precedente: {' e '.join(reasons)}. Si apre "
+            f"ancora; aggiornala con 'kryptogram identity rewrap --name {name}' (la chiave pubblica non cambia).")
+
+
+def load_identity(
+    name: str,
+    passphrase: str,
+    prf_provider: PrfProvider | None = None,
+    *,
+    directory: str | os.PathLike[str] | None = None,
+    notice: Callable[[str], None] | None = None,
+) -> kem.RecipientSecretKey:
+    """Decifra ``NOME.krgid`` e restituisce la chiave segreta (solo in memoria).
+
+    Passphrase errata o file alterato: ``AuthenticationError`` generico. Un file con ``meta.name`` diverso dal nome
+    richiesto, o con chiave pubblica incoerente con il ``.krgpub``, e' rifiutato. ``notice`` riceve un avviso per
+    l'utente se il file e' di una versione precedente e conviene :func:`rewrap_identity` (AUD2-2).
+    """
+    krgid, krgpub = _paths(name, directory)
+    if not krgid.is_file():
+        raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
+    sk, committed, legacy = _open_identity(krgid.read_bytes(), name, krgpub, passphrase, prf_provider)
+    text = _rewrap_notice(name, committed, legacy)
+    if notice is not None and text is not None:
+        notice(text)
     return sk
+
+
+@dataclass(frozen=True)
+class RewrapResult:
+    """Esito di :func:`rewrap_identity`: solo dati non segreti."""
+
+    public_key: kem.RecipientPublicKey  # identica a prima
+    had_commitment: bool  # il file vecchio aveva gia' l'impegno sulla chiave (AUD-10)
+    legacy_passphrase: bool  # il file vecchio si apriva solo con la passphrase non normalizzata (KI-26)
+    backup: Path | None  # copia della busta cifrata precedente
+
+
+class _RecordingProvider(PrfProvider):
+    """Ricorda gli output PRF della cifratura, per verificare la busta nuova senza chiedere altri PIN e tocchi."""
+
+    def __init__(self, inner: PrfProvider) -> None:
+        self._inner: PrfProvider | None = inner
+        self._seen: dict[tuple[str, bytes, bytes], bytes] = {}
+
+    def replay_only(self) -> None:
+        self._inner = None
+
+    def enroll(self, rp_id: str, name: str) -> Credential:
+        raise NotImplementedError
+
+    def evaluate(
+        self, rp_id: str, cred_ids: Sequence[bytes], prf_inputs: Mapping[bytes, bytes]
+    ) -> tuple[bytes, bytes]:
+        if self._inner is not None:
+            used, out = self._inner.evaluate(rp_id, cred_ids, prf_inputs)
+            if used in prf_inputs:
+                self._seen[(rp_id, used, prf_inputs[used])] = out
+            return used, out
+        for cid in cred_ids:
+            known = self._seen.get((rp_id, cid, prf_inputs[cid]))
+            if known is not None:
+                return cid, known
+        raise Fido2NoDeviceError("nessuno slot della busta nuova corrisponde alle YubiKey usate")
+
+
+def identity_credentials(
+    name: str, known: Sequence[Credential] = (), *, directory: str | os.PathLike[str] | None = None
+) -> list[Credential]:
+    """Credenziali FIDO2 che aprono ``NOME.krgid``, dall'intestazione (nessuna passphrase; vuota = nessuna YubiKey).
+
+    ``known``: credenziali registrate, per dare un nome alle chiavette (altrimenti un nome generico).
+    """
+    krgid, _ = _paths(name, directory)
+    if not krgid.is_file():
+        raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
+    return _slot_credentials(_header_info(krgid.read_bytes()), known)
+
+
+def _slot_credentials(info: kv4.V4Info, known: Sequence[Credential] = ()) -> list[Credential]:
+    by_id = {(c.rp_id, c.cred_id): c for c in known}
+    out: list[Credential] = []
+    for n, slot in enumerate(info.slots, start=1):
+        rp_id = slot.rp_id.decode("ascii")
+        out.append(by_id.get((rp_id, slot.cred_id)) or Credential(rp_id, slot.cred_id, f"slot {n}", ""))
+    return out
+
+
+def rewrap_identity(
+    name: str,
+    passphrase: str,
+    prf_provider: PrfProvider | None = None,
+    fido2_params: Fido2EncryptParams | None = None,
+    *,
+    profile: KDFProfile | None = None,
+    kdf_params: KDFParams | None = None,
+    backup: bool = False,
+    directory: str | os.PathLike[str] | None = None,
+) -> RewrapResult:
+    """Ricifra ``NOME.krgid`` nel formato attuale con la **stessa** passphrase e la stessa coppia di chiavi (AUD2-2).
+
+    La busta nuova ha l'impegno sulla chiave (AUD-10) e la passphrase normalizzata NFC (KI-26). La chiave segreta passa
+    solo dalla memoria (buffer azzerati), mai dal disco. La busta nuova e' riaperta e confrontata **prima** di
+    sostituire il file, con una rinomina atomica: a ogni errore il file precedente resta intatto.
+
+    Senza ``profile``/``kdf_params`` restano i parametri Argon2id del file. Un'identita' con YubiKey la mantiene: senza
+    ``fido2_params`` si ricreano gli slot delle stesse credenziali; se una credenziale richiesta resta senza slot
+    (chiavetta assente) si rinuncia, per non perdere in silenzio la chiave di riserva. ``backup``: conserva la busta
+    precedente, cifrata, in ``NOME.krgid.bak`` (0600, mai sovrascritto).
+    """
+    krgid, krgpub = _paths(name, directory)
+    if krgid.is_symlink():
+        raise IdentityError(f"{krgid.name} e' un collegamento simbolico: la sostituzione atomica toccherebbe solo il "
+                            "collegamento. Esegui il comando sulla cartella che contiene il file vero")
+    if not krgid.is_file():
+        raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
+    backup_path = krgid.with_name(krgid.name + ".bak") if backup else None
+    if backup_path is not None and os.path.lexists(backup_path):
+        raise IdentityError(f"{backup_path.name} esiste gia' (non si sovrascrive): spostalo e riprova")
+    raw = krgid.read_bytes()
+    info = _header_info(raw)
+    if info.slots and prf_provider is None:
+        raise IdentityError(f"l'identita' '{name}' richiede la YubiKey")
+    if fido2_params is None and info.slots and prf_provider is not None:
+        fido2_params = Fido2EncryptParams(prf_provider, _slot_credentials(info))
+    if profile is None and kdf_params is None:
+        profile = next((p for p, params in KDF_PARAMS.items() if params == info.params), None)
+        kdf_params = info.params if profile is None else None
+
+    recorder: _RecordingProvider | None = None
+    envelope = io.BytesIO()
+    sk, had_commitment, legacy = _open_identity(raw, name, krgpub, passphrase, prf_provider)
+    try:
+        pk = sk.public_key()
+        new_params: Fido2EncryptParams | None = None
+        if fido2_params is not None:
+            recorder = _RecordingProvider(fido2_params.provider)
+            new_params = Fido2EncryptParams(recorder, fido2_params.credentials, confirm=fido2_params.confirm)
+        secret = sk._to_bytearray()
+        try:
+            kv4.encrypt_stream(MemoryReader(memoryview(secret)), len(secret), envelope,  # type: ignore[arg-type]
+                               passphrase, profile=profile or KDFProfile.DESKTOP_VAULT, kdf_params=kdf_params,
+                               min_pad=256, name=name, fido2=new_params)
+        finally:
+            wipe(secret)
+    finally:
+        sk.wipe()
+    if new_params is not None and new_params.skipped:
+        missing = ", ".join(f"'{c.name}'" for c in new_params.skipped)
+        raise IdentityError(f"YubiKey senza slot: {missing}. L'identita' NON e' stata modificata: collega tutte le "
+                            "chiavette, oppure scegli quelle da tenere con --fido2-name")
+    new_raw = envelope.getvalue()
+    if recorder is not None:
+        recorder.replay_only()
+    check, committed, check_legacy = _open_identity(new_raw, name, krgpub, passphrase, recorder)
+    try:
+        if check.public_key() != pk or not committed or check_legacy:  # pragma: no cover - difesa in profondita'
+            raise IdentityError("verifica della busta nuova fallita: l'identita' NON e' stata modificata")
+    finally:
+        check.wipe()
+    if krgid.is_symlink() or krgid.read_bytes() != raw:
+        raise IdentityError(f"{krgid.name} e' cambiato durante l'operazione: non e' stato sostituito, riprova")
+    if backup_path is not None:
+        try:
+            _write_new(backup_path, raw, 0o600)
+        except FileExistsError:
+            raise IdentityError(f"{backup_path.name} esiste gia' (non si sovrascrive)") from None
+    try:
+        with kv4.atomic_write(krgid, overwrite=True) as out:
+            out.write(new_raw)
+    except BaseException:
+        if backup_path is not None:  # il file originale e' intatto: la copia non serve
+            with contextlib.suppress(OSError):
+                backup_path.unlink()
+        raise
+    return RewrapResult(pk, had_commitment, legacy, backup_path)
 
 
 def list_identities(directory: str | os.PathLike[str] | None = None) -> list[IdentityInfo]:
@@ -300,6 +478,12 @@ def identity_uses_fido2(name: str, *, directory: str | os.PathLike[str] | None =
     if not krgid.is_file():
         raise IdentityError(f"identita' '{name}' non trovata: vedi 'kryptogram identity list'")
     return _header_has_fido2(krgid)
+
+
+def _header_info(raw: bytes) -> kv4.V4Info:
+    """Intestazione di una busta gia' in memoria (struttura, nessuna crittografia). ``EnvelopeError`` se non valida."""
+    end = kv4.FIXED_HEADER_LEN + min(int.from_bytes(raw[54:58], "big"), kv4.EXT_MAX)
+    return kv4.inspect_header(raw[:end])
 
 
 def _header_has_fido2(path: Path) -> bool:

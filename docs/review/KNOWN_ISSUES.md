@@ -59,7 +59,8 @@ Se ritenete che uno stato o una gravità sia sbagliato, scrivetelo nel rapporto:
 
 - **AUD-10** (nessun impegno sulla chiave nelle buste multi-destinatario): corretto in questa PR (#52) con il TLV `KEY_COMMIT`.
   Residui accettati: un cifratore malevolo può ancora scrivere uno slot inservibile (non rilevabile da chi apre con un
-  altro slot); `--allow-uncommitted` e i `.krgid` vecchi si aprono senza questa garanzia; NXS3 (slot FIDO2) non ha
+  altro slot); `--allow-uncommitted` e i `.krgid` vecchi si aprono senza questa garanzia (i `.krgid` si aggiornano con
+  `identity rewrap`, AUD2-2: finché l'utente non lo esegue la CLI avvisa a ogni apertura); NXS3 (slot FIDO2) non ha
   impegno e non cambia, perché il formato è congelato.
 
 ## 3. Rischi residui trovati leggendo il codice per questo pacchetto

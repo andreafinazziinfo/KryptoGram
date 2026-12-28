@@ -30,7 +30,7 @@ import secrets
 import stat
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -211,7 +211,7 @@ class Share:
     threshold: int
     identifier: str
     index: str
-    payload: tuple[int, ...]  # simboli a 5 bit del payload (senza checksum)
+    payload: tuple[int, ...] = field(repr=False)  # simboli a 5 bit (senza checksum); segreto: mai in repr (AUD2-10)
 
     @property
     def data(self) -> list[int]:
@@ -390,7 +390,7 @@ def split_secret(
 
 @dataclass(frozen=True)
 class Recovered:
-    seed: bytes
+    seed: bytes = field(repr=False)  # il segreto ricostruito: mai in repr (AUD2-10)
     identifier: str
     threshold: int
     used: tuple[str, ...]  # indici delle quote usate
@@ -468,7 +468,9 @@ class CheckResult:
     threshold: int
     n_shares: int
     subsets_checked: int
-    fingerprint: str  # primi 8 esadecimali di SHA-256 del segreto (mai il segreto)
+    # Primi 8 esadecimali di SHA-256 del segreto casuale. None per un segreto-passphrase (AUD2-3): 32 bit di un hash
+    # veloce bastano a provare un dizionario offline, senza Argon2id.
+    fingerprint: str | None
 
 
 def check_shares(texts: list[str]) -> CheckResult:
@@ -500,7 +502,8 @@ def check_shares(texts: list[str]) -> CheckResult:
         checked += 1
     if fingerprints != {base.seed}:
         raise RecoveryError("sottoinsiemi diversi ricostruiscono segreti diversi: le quote non sono coerenti")
-    digest = hashlib.sha256(base.seed).hexdigest()[:8]
+    is_passphrase = decode_passphrase_secret(base.seed) is not None
+    digest = None if is_passphrase else hashlib.sha256(base.seed).hexdigest()[:8]
     return CheckResult(base.identifier, k, len(shares), checked, digest)
 
 
@@ -837,7 +840,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     result = check_shares(_collect_shares_check(args))
     print(f"OK: quote coerenti (identificatore {result.identifier}, soglia {result.threshold}, "
           f"{result.n_shares} quote)")
-    print(f"Impronta del segreto (fingerprint, primi 8 esadecimali di SHA-256): {result.fingerprint}")
+    if result.fingerprint is None:
+        print("Impronta non mostrata: il segreto e' una passphrase e l'impronta permetterebbe di indovinarla offline.")
+    else:
+        print(f"Impronta del segreto (fingerprint, primi 8 esadecimali di SHA-256): {result.fingerprint}")
     print(f"Verificati {result.subsets_checked} sottoinsiemi di {result.threshold} quote: tutti ricostruiscono "
           "lo stesso segreto. Il segreto non viene mostrato.")
     print(f"Promemoria: ripeti questo controllo (e una prova di recupero con 'recovery combine') ogni "

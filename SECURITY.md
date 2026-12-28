@@ -107,7 +107,7 @@ un crash dump. Si azzerano solo i `bytearray` posseduti da KryptoGram.
 - la chiave segreta di identita' (`RecipientSecretKey`): dalla CLI alla fine della decifratura, in `identity new` prima
   di cifrarla, in `identity from-recovery` appena ricavata la chiave pubblica. Chi usa l'API Python deve chiamare
   `wipe()` (o usare `with`);
-- la sua codifica in chiaro durante `identity new` e il buffer in cui viene decifrato il file `.krgid`;
+- la sua codifica in chiaro durante `identity new` e `identity rewrap` e il buffer in cui viene decifrato il file `.krgid`;
 - il segreto di recupero ricomposto dalle quote, nella copia `bytearray` tenuta dalla CLI;
 - il materiale concatenato in ingresso a HKDF per slot YubiKey e destinatari;
 - la copia di lavoro del chiaro nella migrazione a KRG4, il buffer dei blocchi in cifratura KRG4 e quello dei metadati in
@@ -163,7 +163,10 @@ Conseguenza: chi puo' leggere la memoria del processo o un suo dump va considera
   per loro il requisito dell'identita' non e' crittografico: un decifratore diverso le apre con passphrase + YubiKey.
   La CLI avvisa; ricifrarle senza `--fido2`.
 - Le buste KRG4 senza impegno sulla chiave (create prima di AUD-10) sono rifiutate. `decrypt --allow-uncommitted` le apre
-  con un avviso, ma senza la garanzia che ogni destinatario veda lo stesso contenuto: ricifrarle.
+  con un avviso, ma senza la garanzia che ogni destinatario veda lo stesso contenuto: ricifrarle. Per i `.krgid` usare **solo** `identity rewrap`: `decrypt` su un file di
+  identita' scrive la chiave segreta in chiaro su disco (la CLI avvisa).
+- Un'impronta di `recovery check` stampata da una versione precedente per una passphrase divisa in quote permette un
+  dizionario offline (AUD2-3): distruggerla e, se la passphrase non e' lunga e casuale, cambiarla.
 - `decrypt --restore-name` scrive il chiaro non ancora verificato in `<out-dir>/.krg4-<16 hex>.partial` (0600). Dopo
   un crash il parziale resta finche' una decifratura successiva nella stessa cartella non lo rimuove (se piu' vecchio di
   un'ora, solo file regolari dell'utente con 0600; su Windows solo nome, tipo ed eta'). Cancellarlo a mano se serve.
