@@ -178,8 +178,8 @@ class SignatureError(EnvelopeError):
 class DecryptResult:
     """Esito della decifratura di una busta."""
 
-    payload: bytes
-    metadata: dict[str, Any] = field(default_factory=dict)
+    payload: bytes = field(repr=False)  # chiaro: mai in repr (log e traceback, AUD2-10)
+    metadata: dict[str, Any] = field(default_factory=dict, repr=False)  # ``orig`` e ``name`` sono chiaro
     format: str = "NXS3"
     signed: bool = False
     signer_pk: bytes | None = None
@@ -648,6 +648,19 @@ def _enforce_signer_policy(
         raise SignatureError("Firma richiesta ma la busta non e' firmata")
 
 
+def load_json_metadata(raw: bytes | bytearray, error: str, **json_kw: Any) -> Any:
+    """``json.loads`` dei metadati decifrati; ogni errore (sintassi, UTF-8, annidamento) e' ``EnvelopeError(error)``.
+
+    L'eccezione nasce fuori dall'``except``: ``JSONDecodeError.doc`` e ``UnicodeDecodeError.object`` contengono i
+    metadati in chiaro e non devono restare agganciati in ``__cause__`` o ``__context__`` (AUD2-10, AUD2-11).
+    """
+    try:
+        return json.loads(raw.decode("utf-8"), **json_kw)
+    except (ValueError, RecursionError):  # UnicodeDecodeError e JSONDecodeError sono ValueError
+        pass
+    raise EnvelopeError(error)
+
+
 def _parse_plaintext(plaintext: bytes) -> tuple[bytes, dict[str, Any]]:
     if len(plaintext) < 8:
         raise EnvelopeError("Plaintext interno corrotto")
@@ -657,10 +670,7 @@ def _parse_plaintext(plaintext: bytes) -> tuple[bytes, dict[str, Any]]:
         raise EnvelopeError("Plaintext interno corrotto: lunghezze incoerenti")
     if any(plaintext[end:]):
         raise EnvelopeError("Padding non valido")
-    try:
-        meta = json.loads(plaintext[8 : 8 + meta_len].decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise EnvelopeError("Metadata non validi") from exc
+    meta = load_json_metadata(plaintext[8 : 8 + meta_len], "Metadata non validi")
     _validate_meta(meta)
     return plaintext[8 + meta_len : end], meta
 
@@ -674,7 +684,7 @@ def _validate_meta(meta: Any) -> None:
     ts = meta.get("ts")
     if "ts" in meta and (isinstance(ts, bool) or not isinstance(ts, int) or abs(ts) > META_TS_MAX):
         raise EnvelopeError("Metadata non validi: ts")
-    if "p" in meta and meta["p"] not in _ALLOWED_PROFILES:
+    if "p" in meta and (not isinstance(meta["p"], str) or meta["p"] not in _ALLOWED_PROFILES):
         raise EnvelopeError("Metadata non validi: p")
     if "orig" in meta and not isinstance(meta["orig"], str):
         raise EnvelopeError("Metadata non validi: orig")
@@ -777,6 +787,8 @@ def _unpack_nexa1(envelope: bytes, passphrase: str) -> DecryptResult:
 
 
 def _nxs2_hash_matches(expected_hex: str, payload: bytes) -> bool:
+    if not expected_hex.isascii():  # compare_digest solleva TypeError sulle stringhe non ASCII
+        return False
     if hmac.compare_digest(expected_hex, hash_blake2b(payload).hex()):
         return True
     return BLAKE3_AVAILABLE and hmac.compare_digest(expected_hex, hash_blake3(payload).hex())
@@ -822,12 +834,11 @@ def _unpack_nxs2(
     if len(inner) < 2:
         raise EnvelopeError("Bundle NXS2 troppo corto")
     meta_len = struct.unpack(">H", inner[:2])[0]
-    try:
-        meta = json.loads(inner[2 : 2 + meta_len].decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise EnvelopeError("Metadata NXS2 non validi") from exc
+    meta = load_json_metadata(inner[2 : 2 + meta_len], "Metadata NXS2 non validi")
+    if not isinstance(meta, dict):
+        raise EnvelopeError("Metadata NXS2 non validi")
     payload = inner[2 + meta_len :]
-    h = meta.get("h") if isinstance(meta, dict) else None
+    h = meta.get("h")
     if isinstance(h, str) and not _nxs2_hash_matches(h, payload):
         raise EnvelopeError("Integrita' NXS2: hash interno non corrispondente (BLAKE3/BLAKE2b)")
     return DecryptResult(payload, meta, "NXS2", signed, signer_pk, legacy_passphrase=legacy)

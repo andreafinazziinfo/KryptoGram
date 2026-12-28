@@ -112,6 +112,9 @@ kryptogram recovery check [--shares-file FILE]     # controlla le quote senza mo
   se ogni singola checksum e' corretta).
 - `combine` stampa il segreto **solo se stdout e' un terminale** (`--allow-non-tty` per forzare, sconsigliato) e avvisa
   di schermo, scrollback e appunti.
+- `check` stampa un'impronta (primi 8 esadecimali di SHA-256) **solo** per un segreto casuale. Se il segreto e' la cornice
+  di `split --passphrase` non la calcola: 32 bit di un hash veloce permettono di filtrare un dizionario offline senza
+  Argon2id (AUD2-3). Nella libreria `CheckResult.fingerprint` e' `None`.
 - `--print DIR` scrive una pagina di testo per quota (`quota-<id>-<NN>-<indice>.txt`, cartella 0700, file 0600, mai
   sovrascritti): stringa ASCII a gruppi di 4, riga in glifi, istruzioni in italiano e nota sul checksum.
 

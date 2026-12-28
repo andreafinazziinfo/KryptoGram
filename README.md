@@ -207,6 +207,7 @@ Il KEM è ibrido **ML-KEM-1024 + ECDH P-384** (livello CNSA 2.0; nessun algoritm
 kryptogram identity new --name pc
 kryptogram identity list                                     # nome, rid (SHA3-256) e se serve la YubiKey
 kryptogram identity export --name pc --out pc.krgpub         # chiave pubblica da condividere (--armor per testo kg32)
+kryptogram identity rewrap --name pc --backup                # aggiorna un'identità di una versione precedente (stessa passphrase e rid)
 
 # 2. Destinatario di recupero: dalle quote codex32 si ricava SOLO la chiave pubblica (il segreto non si salva)
 kryptogram recovery new --threshold 2 --shares 3 --print ./quote
@@ -321,7 +322,8 @@ due credenziali diverse); la CLI può usarle tutte. Dettagli: `docs/spec-nxs3-fi
 - La Web Terminal non è ancora stata provata in browser reali (solo test automatici con jsdom).
 - La passphrase è normalizzata NFC in cifratura e i file esistenti si aprono con un ripiego (KI-26); i limiti (KI-30, KI-31)
   sono in `SECURITY.md`. Le buste KRG4 portano un impegno sulla chiave (AUD-10): quelle dell'anteprima precedente si
-  recuperano con `decrypt --allow-uncommitted` e si ricifrano.
+  recuperano con `decrypt --allow-uncommitted` e si ricifrano. Le identità (`.krgid`) si aggiornano solo con
+  `identity rewrap`: `decrypt` ne scriverebbe la chiave segreta in chiaro.
 - Un dispositivo compromesso (malware, keylogger) annulla ogni protezione.
 
 ## Componenti
