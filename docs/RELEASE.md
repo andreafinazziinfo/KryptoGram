@@ -154,7 +154,7 @@ python3.12 -m venv .rb && .rb/bin/pip install build
 sha256sum dist/*          # confrontare con SHA256SUMS della release
 ```
 
-Gli hash di wheel e sdist devono coincidere con quelli in `SHA256SUMS`. Se differiscono, controllare nell'ordine: stessa versione di Python (la CI usa 3.12), stessa versione di `build`/`setuptools` (vedere il log del job `build`: versioni stampate), checkout pulito (nessun file non tracciato, perche' sdist li includerebbe), stesso `SOURCE_DATE_EPOCH`. L'SBOM **non** e' riproducibile bit a bit (contiene timestamp e numero di serie) ed e' attestato separatamente.
+Gli hash di wheel e sdist devono coincidere con quelli in `SHA256SUMS`. Se differiscono, controllare nell'ordine: stessa versione di Python (la CI usa 3.12), stessa versione di `build`/`setuptools` (vedere il log del job `build`: versioni stampate), checkout pulito (nessun file non tracciato, perche' sdist li includerebbe), stesso `SOURCE_DATE_EPOCH`. La **sdist** (`.tar.gz`) invece **non** e' riproducibile bit a bit: il contenuto estratto e' identico, ma l'intestazione gzip scritta da setuptools contiene l'ora di creazione (differisce di pochi secondi tra due build; `SOURCE_DATE_EPOCH` non la fissa). Per la sdist confronta quindi il contenuto estratto (`tar xzf` e `diff -r`), non l'hash; l'hash che conta e' quello in `SHA256SUMS`, calcolato dopo il build. L'SBOM **non** e' riproducibile bit a bit (contiene timestamp e numero di serie) ed e' attestato separatamente.
 
 ## 5. Abilitare la pubblicazione su PyPI (opzionale, disattivata di default)
 
