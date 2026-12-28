@@ -4,6 +4,17 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Server MCP: impronta del recupero, voci verificate una per una, test MCP obbligatori in CI (AUD2-1, AUD2-7, AUD2-5)
+- **AUD2-1**: nuovo campo opzionale `recovery_rid` in `mcp.toml` (64 esadecimali, confronto a tempo costante). Se il
+  `recupero.krgpub` e' stato sostituito il server non parte; senza `recovery` il campo e' un errore. Se `recovery` e'
+  configurata senza `recovery_rid` il server avvisa su stderr. Impronta: `kryptogram identity from-recovery`. `docs/mcp.md` e
+  `docs/MANUALE.md` aggiornati; tolta la frase che lasciava il controllo al solo `--check`.
+- **AUD2-7**: `scan` e `list_files` verificano **ogni** voce, non solo la radice: niente symlink, giunzioni NTFS o reparse
+  point, `realpath` dentro `allowed_roots`; i metadati si leggono dal descrittore aperto con `O_NOFOLLOW`, ricontrollando
+  tipo e identita' del file (meno TOCTOU). Test con symlink reali e giunzione simulata.
+- **AUD2-5**: `mcp` entra nell'extra `dev`; nel job `test-matrix` `CI_REQUIRE_MCP=1` fa fallire (invece di saltare) i quattro
+  test sugli strumenti registrati se l'SDK manca. I lockfile contenevano gia' `mcp`: non rigenerati.
+
 ### KRG4: impegno sulla chiave obbligatorio (AUD-10, cambio di formato dell'anteprima) (PR #52)
 - Ogni busta KRG4 porta il nuovo TLV `KEY_COMMIT` (0x0005): `HKDF-SHA512(DEK, salt, "KRG4 key commitment v1\0" || header, 32)`,
   o sulla chiave della passphrase se non ci sono slot. Chi apre lo verifica a tempo costante dopo aver ottenuto la chiave e
