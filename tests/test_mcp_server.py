@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import os
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,17 @@ from kryptogram import v4 as kv4
 from kryptogram.crypto import KDFParams
 
 FAST = KDFParams(8192, 1, 1)
+
+
+def _require_mcp() -> None:
+    """SDK ``mcp`` per i test sugli strumenti registrati. In CI (``CI_REQUIRE_MCP=1``) la sua assenza e' un errore,
+    non uno skip silenzioso (AUD2-5)."""
+    try:
+        import mcp  # noqa: F401
+    except ImportError:
+        if os.environ.get("CI_REQUIRE_MCP"):
+            pytest.fail("CI_REQUIRE_MCP impostata ma il pacchetto 'mcp' manca (pip install -e .[dev])")
+        pytest.skip("pacchetto 'mcp' non installato")
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -121,7 +133,7 @@ def test_aud1_cannot_replace_existing_envelope(env: dict[str, Any]) -> None:
 
 def test_aud1_wrapper_ignores_or_rejects_extra_overwrite(env: dict[str, Any]) -> None:
     """Via SDK MCP, anche passando ``overwrite=true`` la busta esistente resta intatta."""
-    pytest.importorskip("mcp")
+    _require_mcp()
     server = ms.build_server(env["policy"])
     root = env["root"]
     (root / "tesoro.txt").write_bytes(b"CHIAVE")
@@ -350,7 +362,7 @@ def test_no_decrypt_surface() -> None:
 
 
 def test_wrapper_lists_only_allowed_tools(env: dict[str, Any]) -> None:
-    pytest.importorskip("mcp")
+    _require_mcp()
     server = ms.build_server(env["policy"])
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert names == set(ms.TOOL_NAMES)
@@ -359,7 +371,7 @@ def test_wrapper_lists_only_allowed_tools(env: dict[str, Any]) -> None:
 def test_registered_tools_cannot_decrypt_or_read_contents(env: dict[str, Any]) -> None:
     """AUD-16: oltre al grep sul sorgente, enumera gli strumenti REALMENTE registrati nel server (via SDK):
     nessun nome/parametro ammette segreti o decifratura e nessuna risposta contiene il contenuto dei file."""
-    pytest.importorskip("mcp")
+    _require_mcp()
     server = ms.build_server(env["policy"])
     tools = asyncio.run(server.list_tools())
     assert {t.name for t in tools} == set(ms.TOOL_NAMES)
@@ -398,7 +410,7 @@ def test_registered_tools_cannot_decrypt_or_read_contents(env: dict[str, Any]) -
 
 
 def test_wrapper_call_encrypts_and_errors_are_italian(env: dict[str, Any]) -> None:
-    pytest.importorskip("mcp")
+    _require_mcp()
     server = ms.build_server(env["policy"])
     (env["root"] / "w.txt").write_bytes(b"via mcp")
 
@@ -549,3 +561,91 @@ def test_recipient_replaced_keypub_refuses_start(env: dict[str, Any], capsys: py
     (env["tmp"] / "main.krgpub").write_bytes(env["keys"][1][1].to_bytes())  # sostituzione del file
     assert ms.main(["--config", str(env["cfg_path"]), "--check"]) == 2
     assert "rid atteso" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------------------
+# AUD2-1: impronta della chiave di recupero
+# --------------------------------------------------------------------------------------
+def test_recovery_rid_ok_wrong_and_malformed(env: dict[str, Any]) -> None:
+    tmp, cfg = env["tmp"], env["cfg"]
+    rid = env["keys"][1][1].rid.hex()
+
+    def load(**extra: Any) -> ms.McpConfig:
+        p = tmp / "rrid.json"
+        p.write_text(json.dumps({**cfg, **extra}))
+        return ms.load_config(p)
+
+    assert not load().recovery_pinned  # retrocompatibile: senza campo
+    ok = load(recovery_rid=rid)
+    assert ok.recovery is not None and ok.recovery.rid.hex() == rid and ok.recovery_pinned
+    assert load(recovery_rid=rid.upper()).recovery_pinned
+    for bad in (env["keys"][0][1].rid.hex(), "0" * 64):
+        with pytest.raises(ms.ConfigError, match="rid atteso"):
+            load(recovery_rid=bad)
+    for malformed in (rid[:16], rid + "00", "zz" * 32, 12, True, ["x"], ""):
+        with pytest.raises(ms.ConfigError, match="recovery_rid"):
+            load(recovery_rid=malformed)
+    no_rec = {k: v for k, v in cfg.items() if k != "recovery"}
+    (tmp / "norec.json").write_text(json.dumps({**no_rec, "recovery_rid": rid}))
+    with pytest.raises(ms.ConfigError, match="manca 'recovery'"):
+        ms.load_config(tmp / "norec.json")
+
+
+def test_recovery_replaced_krgpub_refuses_start(env: dict[str, Any], capsys: pytest.CaptureFixture[str]) -> None:
+    cfg = dict(env["cfg"], recipient_rid=env["keys"][0][1].rid.hex(), recovery_rid=env["keys"][1][1].rid.hex())
+    env["cfg_path"].write_text(json.dumps(cfg))
+    assert ms.main(["--config", str(env["cfg_path"]), "--check"]) == 0
+    capsys.readouterr()
+    (env["tmp"] / "rec.krgpub").write_bytes(kem.generate()[1].to_bytes())  # l'attaccante sostituisce il recupero
+    assert ms.main(["--config", str(env["cfg_path"]), "--check"]) == 2
+    assert "rid atteso" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------------------
+# AUD2-7: ogni voce elencata deve restare dentro le radici (giunzioni, symlink)
+# --------------------------------------------------------------------------------------
+def test_entries_skip_symlinked_dir_and_file_outside(env: dict[str, Any]) -> None:
+    root, outside = env["root"], env["outside"]
+    (outside / "segreto.txt").write_bytes(b"x" * 10)
+    (root / "ok.txt").write_bytes(b"ciao")
+    try:
+        (root / "dirlink").symlink_to(outside, target_is_directory=True)
+        (root / "filelink.txt").symlink_to(outside / "segreto.txt")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink non consentiti su questo sistema")
+    pol = env["policy"]
+    assert {e["path"] for e in pol.list_files(".", recursive=True)["files"]} == {"ok.txt"}
+    assert {e["path"] for e in pol.scan(".", recursive=True)["entries"]} == {"ok.txt"}
+
+
+def test_entries_skip_simulated_junction(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Giunzione NTFS simulata: ``is_symlink()`` falso, ma attributo reparse point attivo (o ``realpath`` fuori)."""
+    root, outside = env["root"], env["outside"]
+    (outside / "segreto.txt").write_bytes(b"x" * 10)
+    (root / "ok.txt").write_bytes(b"ciao")
+    (root / "giunzione").mkdir()
+    (root / "giunzione" / "dentro.txt").write_bytes(b"d")
+    policy = env["policy"]
+    real_realpath = os.path.realpath
+    junction = str(root / "giunzione")
+
+    # caso 1: la voce dichiara l'attributo reparse point
+    real_is_reparse = policy._is_reparse
+    monkeypatch.setattr(policy, "_is_reparse",
+                        lambda st: real_is_reparse(st) or stat.S_ISDIR(st.st_mode))  # unica cartella = la giunzione
+    names = {e["path"] for e in policy.list_files(".", recursive=True)["files"]}
+    assert names == {"ok.txt"}
+    monkeypatch.undo()
+
+    # caso 2: nessun attributo, ma il realpath della cartella esce dalle radici (la giunzione punta fuori)
+    (outside / "dentro.txt").write_bytes(b"f")
+
+    def fake_realpath(p: Any, *a: Any, **k: Any) -> str:
+        s = os.fspath(p)
+        if s == junction or s.startswith(junction + os.sep):
+            return str(outside / os.path.basename(s)) if s != junction else str(outside)
+        return real_realpath(p, *a, **k)
+
+    monkeypatch.setattr(os.path, "realpath", fake_realpath)
+    names = {e["path"] for e in policy.scan(".", recursive=True)["entries"]}
+    assert names == {"ok.txt"}

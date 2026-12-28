@@ -79,14 +79,21 @@ allowed_roots = ["/srv/krg/inbox"]
 max_file_size_mib = 256                           # facoltativo (predefinito 512)
 # signer_public_key = "/etc/krg-mcp/firma.pub"    # facoltativo: chiave pubblica di firma (esadecimale)
 recipient_rid = "<64 caratteri esadecimali>"      # consigliato: impronta attesa del destinatario (AUD-14)
+recovery_rid  = "<64 caratteri esadecimali>"      # consigliato se c'e' 'recovery': impronta attesa del recupero (AUD2-1)
 ```
 
 **Impronta del destinatario (`recipient_rid`).** Senza questo campo chi puo' sostituire il file `.krgpub` (fuori dagli
 strumenti MCP) redirige la cifratura al riavvio. Con il campo il server **non parte** se il `rid` (SHA3-256) della chiave
 caricata e' diverso. Il valore va preso dal tuo PC, non dal server: `kryptogram identity list --full` mostra il `rid`
 completo (64 esadecimali; senza `--full` e' troncato e non e' accettato), oppure `kryptogram identity new` lo stampa alla
-creazione. Servono tutti i 64 caratteri (niente prefissi). Per `recovery` il controllo analogo e' lasciato al
-confronto con `--check`/`public_identity` (il campo vale solo per `recipient`). Senza il campo il comportamento e' invariato.
+creazione. Servono tutti i 64 caratteri (niente prefissi). Senza il campo il comportamento e' invariato.
+
+**Impronta del recupero (`recovery_rid`, AUD2-1).** Stesse regole per la chiave di recupero: se `recupero.krgpub` viene
+sostituito, l'attaccante avrebbe uno slot in ogni nuovo file e tu continueresti ad aprirli senza accorgertene (peggio del
+caso del destinatario). Con `recovery_rid` il server **non parte** se il `rid` e' diverso o il valore non e' di 64
+esadecimali; il campo senza `recovery` e' un errore. Il valore lo ottieni dal PC con `kryptogram identity from-recovery`
+(chiede le quote e stampa su stderr `rid (SHA3-256): ...`, completo), oppure dall'impronta mostrata alla creazione della
+chiave pubblica di recupero. Se `recovery` e' configurata senza `recovery_rid`, all'avvio compare un avviso su stderr.
 
 Controllo: `sudo -u krgmcp /opt/krg-mcp/venv/bin/python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check`
 stampa le impronte ed esce. In alternativa alla riga di comando: variabile `KRYPTOGRAM_MCP_CONFIG`.

@@ -93,7 +93,10 @@ jobs:
           cache: pip
       - run: python -m pip install --upgrade pip
       - run: pip install -e .[dev]
+      # Con CI_REQUIRE_MCP=1 i test sugli strumenti MCP registrati falliscono invece di essere saltati (AUD2-5).
       - run: pytest -q --cov --cov-report=term
+        env:
+          CI_REQUIRE_MCP: "1"
 
   web:
     name: Web Terminal (node 22)

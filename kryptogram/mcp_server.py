@@ -50,7 +50,8 @@ ENV_CONFIG = "KRYPTOGRAM_MCP_CONFIG"
 DEFAULT_MAX_MIB = 512
 MAX_LIST_ENTRIES = 1000
 TOOL_NAMES = ("encrypt_file", "list_files", "scan", "verify_file", "public_identity")
-_CONFIG_KEYS = {"recipient", "recovery", "allowed_roots", "max_file_size_mib", "signer_public_key", "recipient_rid"}
+_CONFIG_KEYS = {"recipient", "recovery", "allowed_roots", "max_file_size_mib", "signer_public_key", "recipient_rid",
+                "recovery_rid"}
 # Nomi dei file sensibili (AUD-12). I nomi reali prodotti da KryptoGram: identita' ``NOME.krgid``; quote codex32
 # ``quota-<id>-<NN>-<indice>.txt`` (``recovery split --print``), ``*.shares`` negli esempi, stringhe che iniziano con
 # ``ms1``. Il confronto e' per PAROLE (spezzando su tutto cio' che non e' lettera/cifra), non per sottostringa:
@@ -60,6 +61,7 @@ _WORD_SPLIT = re.compile(r"[^0-9a-z]+")
 _WORD_NUMBERED = re.compile(r"^(?:quota|quote|shares)[0-9]+$")  # es. «quota1.txt»
 _WINDOWS_RESERVED = frozenset({"con", "prn", "aux", "nul", "conin$", "conout$",
                                *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))})
+_REPARSE_FLAG = 0x400  # FILE_ATTRIBUTE_REPARSE_POINT (Windows)
 _RID_HEX = re.compile(r"[0-9a-fA-F]{64}")
 _SHORT_ALIAS = re.compile(r"~[0-9]")  # alias 8.3 di Windows (es. QUOTA-~1.TXT): non verificabili, si rifiutano
 _PATH_LIMIT = 4096
@@ -91,6 +93,7 @@ class McpConfig:
     roots: tuple[Path, ...]  # gia' risolte con realpath
     max_bytes: int
     signer_pk: pq.CompositePublicKey | None = None
+    recovery_pinned: bool = False  # AUD2-1: 'recovery_rid' presente e verificato
 
 
 def _normalize_name(name: str) -> str:
@@ -155,18 +158,22 @@ def _load_public(path: Path, what: str) -> kem.RecipientPublicKey:
         raise ConfigError(f"configurazione: chiave pubblica '{what}' non valida: {exc}") from exc
 
 
-def _check_recipient_rid(expected: Any, recipient: kem.RecipientPublicKey) -> None:
-    """AUD-14: se la configurazione fissa l'impronta attesa del destinatario, il ``.krgpub`` caricato deve coincidere
-    (chi sostituisce il file non puo' piu' redirigere la cifratura senza che il server rifiuti di partire).
-    Servono tutti i 64 caratteri esadecimali del ``rid`` (SHA3-256): niente prefissi."""
+def _check_rid(field: str, what: str, expected: Any, key: kem.RecipientPublicKey) -> None:
+    """AUD-14 / AUD2-1: se la configurazione fissa l'impronta attesa di una chiave (``recipient_rid``/``recovery_rid``),
+    il ``.krgpub`` caricato deve coincidere (chi sostituisce il file non puo' piu' redirigere la cifratura senza che il
+    server rifiuti di partire). Servono tutti i 64 caratteri esadecimali del ``rid`` (SHA3-256): niente prefissi."""
     if expected is None:
         return
     if not isinstance(expected, str) or not _RID_HEX.fullmatch(expected.strip()):
-        raise ConfigError("configurazione: 'recipient_rid' deve essere il rid completo (64 caratteri esadecimali, "
-                          "da 'kryptogram identity list --full')")
-    if not hmac.compare_digest(bytes.fromhex(expected.strip()), recipient.rid):
-        raise ConfigError("configurazione: la chiave pubblica 'recipient' NON ha il rid atteso ('recipient_rid'): "
+        raise ConfigError(f"configurazione: '{field}' deve essere il rid completo (64 caratteri esadecimali, "
+                          "da 'kryptogram identity list --full' o 'identity from-recovery')")
+    if not hmac.compare_digest(bytes.fromhex(expected.strip()), key.rid):
+        raise ConfigError(f"configurazione: la chiave pubblica '{what}' NON ha il rid atteso ('{field}'): "
                           "il file e' stato sostituito o la configurazione e' sbagliata. Il server non parte")
+
+
+def _check_recipient_rid(expected: Any, recipient: kem.RecipientPublicKey) -> None:
+    _check_rid("recipient_rid", "recipient", expected, recipient)
 
 
 def load_config(path: str | os.PathLike[str]) -> McpConfig:
@@ -182,8 +189,12 @@ def load_config(path: str | os.PathLike[str]) -> McpConfig:
     recipient = _load_public(_config_path(data["recipient"], "recipient", base), "recipient")
     _check_recipient_rid(data.get("recipient_rid"), recipient)
     recovery: kem.RecipientPublicKey | None = None
-    if data.get("recovery") is not None:
+    if data.get("recovery") is None:
+        if data.get("recovery_rid") is not None:
+            raise ConfigError("configurazione: 'recovery_rid' presente ma manca 'recovery'")
+    else:
         recovery = _load_public(_config_path(data["recovery"], "recovery", base), "recovery")
+        _check_rid("recovery_rid", "recovery", data.get("recovery_rid"), recovery)
         if recovery.rid == recipient.rid:
             raise ConfigError("configurazione: 'recovery' coincide con 'recipient'")
     roots_raw = data.get("allowed_roots")
@@ -204,7 +215,8 @@ def load_config(path: str | os.PathLike[str]) -> McpConfig:
     signer: pq.CompositePublicKey | None = None
     if data.get("signer_public_key") is not None:
         signer = _load_signer(_config_path(data["signer_public_key"], "signer_public_key", base))
-    return McpConfig(recipient, recovery, tuple(roots), max_mib * 1024 * 1024, signer)
+    return McpConfig(recipient, recovery, tuple(roots), max_mib * 1024 * 1024, signer,
+                     recovery_pinned=data.get("recovery_rid") is not None)
 
 
 def _load_signer(path: Path) -> pq.CompositePublicKey:
@@ -359,29 +371,79 @@ class BlindPolicy:
                 "sizes_rounded": "potenza di 2 per eccesso (minimo 1 KiB)", "format": "KRG4",
                 "recipients": len(self.recipients), "original_kept": True, "anonymized": bool(anonymize)}
 
+    def _is_reparse(self, st: os.stat_result) -> bool:
+        """Windows: giunzioni e altri reparse point (``is_symlink()`` non vede le giunzioni NTFS)."""
+        return bool(getattr(st, "st_file_attributes", 0) & _REPARSE_FLAG)
+
+    def _safe_entry(self, e: os.DirEntry[str]) -> str | None:
+        """``'file'``/``'dir'`` se la voce e' ammessa, altrimenti ``None`` (AUD2-7: controllo su OGNI voce, non solo
+        sulla radice): niente symlink, giunzioni o reparse point, e il ``realpath`` deve restare nelle radici."""
+        try:
+            if e.is_symlink() or getattr(e, "is_junction", lambda: False)():
+                return None
+            st = e.stat(follow_symlinks=False)
+            if self._is_reparse(st):
+                return None
+            real = Path(os.path.realpath(e.path))
+        except OSError:
+            return None
+        if not self._inside(real):
+            return None
+        if stat.S_ISDIR(st.st_mode):
+            return "dir"
+        return "file" if stat.S_ISREG(st.st_mode) else None
+
+    def _scan_entry(self, path: Path) -> tools.ScanEntry:
+        """Metadati di un file gia' verificato, letti tramite descrittore (riduce il TOCTOU: dopo l'apertura si
+        ricontrolla che sia un file regolare e che sia lo stesso della verifica)."""
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_CLOEXEC", 0)
+        flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            before = os.lstat(path)
+            fd = os.open(path, flags)
+        except OSError as exc:
+            return tools.ScanEntry(str(path), 0, tools.KIND_ERROR, "raw", None, exc.strerror or "errore")
+        try:
+            st = os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or self._is_reparse(st)
+                    or (before.st_ino and (st.st_ino, st.st_dev) != (before.st_ino, before.st_dev))
+                    or not self._inside(Path(os.path.realpath(path)))):
+                return tools.ScanEntry(str(path), 0, tools.KIND_ERROR, "raw", None, "non ammesso")
+            with os.fdopen(fd, "rb", closefd=False) as fh:
+                head = fh.read(tools.SCAN_READ_LIMIT)
+            entry = tools.classify_head(head, st.st_size, False)
+            entry.path = str(path)
+            return entry
+        finally:
+            os.close(fd)
+
     def _entries(self, directory: str, recursive: bool) -> tuple[list[tools.ScanEntry], bool]:
         root = self._resolve(directory)
         if not root.is_dir():
             raise McpError("non e' una cartella")
         files: list[Path] = []
-        if recursive:
-            for f in tools.iter_files([root]):
-                if not _is_forbidden_name(f.name):
-                    files.append(f)
+        stack = [root]
+        while stack and len(files) <= MAX_LIST_ENTRIES:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as it:
+                    items = sorted(it, key=lambda x: x.name)
+            except OSError:
+                continue
+            subdirs: list[Path] = []
+            for e in items:
+                kind = self._safe_entry(e)
+                if kind == "file" and not _is_forbidden_name(e.name):
+                    files.append(Path(e.path))
+                elif kind == "dir" and recursive and e.name != ".git":
+                    subdirs.append(Path(e.path))
                 if len(files) > MAX_LIST_ENTRIES:
                     break
-        else:
-            with os.scandir(root) as it:
-                for e in sorted(it, key=lambda x: x.name):
-                    if (e.is_file(follow_symlinks=False) and not e.is_symlink()
-                            and not _is_forbidden_name(e.name)):
-                        files.append(Path(e.path))
-                    if len(files) > MAX_LIST_ENTRIES:
-                        break
+            stack.extend(reversed(subdirs))
         truncated = len(files) > MAX_LIST_ENTRIES
         entries = []
         for f in files[:MAX_LIST_ENTRIES]:
-            entry = tools.scan_file(f, show_glyph_ratio=False)
+            entry = self._scan_entry(f)
             entry.path = str(f.relative_to(root))
             entries.append(entry)
         return entries, truncated
@@ -547,6 +609,9 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Errore: {exc}", file=sys.stderr)
         return 2
+    if policy.config.recovery is not None and not policy.config.recovery_pinned:
+        log.warning("'recovery' non e' fissata da 'recovery_rid': chi sostituisce quel file legge i nuovi file senza "
+                    "che tu te ne accorga. Aggiungi 'recovery_rid' (AUD2-1)")
     log.info("avvio: %d destinatari, %d cartelle autorizzate", len(policy.recipients), len(policy.config.roots))
     with contextlib.suppress(KeyboardInterrupt):
         server.run("stdio")

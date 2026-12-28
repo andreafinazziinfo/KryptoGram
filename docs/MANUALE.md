@@ -385,6 +385,9 @@ dedicato, configurazione del client e modello di minaccia: **[mcp.md](./mcp.md)*
 Consigliato: fissa nella configurazione l'impronta del destinatario, così il server non parte se qualcuno sostituisce il
 `.krgpub`. Dal PC dove hai creato l'identità: `kryptogram identity list --full` (rid completo, 64 esadecimali) e poi
 `recipient_rid = "<rid>"` in `mcp.toml`. Verifica con `--check`.
+Se usi anche la chiave di recupero, fissa pure quella: `kryptogram identity from-recovery` (chiede le quote, stampa il `rid`
+completo su stderr) e poi `recovery_rid = "<rid>"`. Senza, chi sostituisce `recupero.krgpub` legge ogni nuovo file senza che
+te ne accorga; il server avvisa all'avvio se manca.
 
 ```bash
 python -m kryptogram.mcp_server --config /etc/krg-mcp/mcp.toml --check     # stampa le impronte ed esce
@@ -526,6 +529,6 @@ release resta offline e non va mai in CI o su GitHub.
 | «WebCrypto non disponibile» nella Web Terminal | Apri la pagina da `https` o `http://localhost`, non da `file://`. |
 | WebAuthn/YubiKey non funziona nel browser | Serve https o `localhost`; la credenziale vale solo per quel sito. Usa `localhost`, non `127.0.0.1`. |
 | `recovery combine` segnala una quota sbagliata | Ricopia la quota: il programma indica quota e posizione sospetta (mai la quota corretta); controlla di usare quote dello stesso set (stesso identificativo). |
-| Il server MCP non parte | Esegui `--check`: la configurazione è rifiutata se manca la chiave, punta a un `.krgid`, o una cartella non esiste. Con `recipient_rid` il server non parte nemmeno se il `.krgpub` caricato ha un `rid` diverso o se il valore non è di 64 esadecimali (usa `identity list --full`). |
+| Il server MCP non parte | Esegui `--check`: la configurazione è rifiutata se manca la chiave, punta a un `.krgid`, o una cartella non esiste. Con `recipient_rid` (o `recovery_rid` per il recupero) il server non parte nemmeno se il `.krgpub` caricato ha un `rid` diverso o se il valore non è di 64 esadecimali (usa `identity list --full`, o `identity from-recovery` per il recupero). |
 | Su Python 3.10 `mcp.toml` non funziona | Per Python 3.10 la configurazione deve essere `.json` (TOML richiede 3.11+). |
 | Altro | Ripeti il comando con `--help`; in caso di dubbio non cancellare gli originali e annota il messaggio esatto. |
