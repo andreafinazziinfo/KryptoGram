@@ -27,6 +27,10 @@ CLI rifiuta di proseguire con un errore. Non metterla mai nel profilo della shel
 Tutte le PR di codice e di documentazione fino alla #50 (tranne quelle di Dependabot chiuse e sostituite) sono già **unite in `main`**;
 qui restano solo le impostazioni del repository che puoi cambiare tu.
 
+- [ ] **Tutto in un comando** dal tuo PC (`gh auth login` prima): `scripts/apply_github_settings.sh --dry-run`, poi
+  `scripts/apply_github_settings.sh`. Applica le quattro voci seguenti (protezione di `main`, regola sui tag `v*`, ambiente
+  `pypi`, Dependabot, segnalazione privata, permessi del workflow). L'AI non puo' farlo: il suo accesso a GitHub non
+  include le impostazioni del repository. Le voci a mano sotto servono solo se preferisci l'interfaccia web.
 - [ ] Settings → Branches: **protezione di `main`** (PR obbligatoria, controlli obbligatori: lint, type-check, security,
   test-matrix, web, interop).
 - [ ] Per i futuri PR di Dependabot: unisci solo con CI verde; se toccano `web/` controlla che le copie in
