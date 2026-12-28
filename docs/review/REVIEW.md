@@ -201,37 +201,37 @@ Note:
 
 ### 5.1 Risultati alla preparazione
 
-I numeri esatti riportati qui sono quelli osservati su `main` al commit `9c7cb97` (dopo le PR #52 e #53, 27 dicembre 2026) in un
+I numeri esatti riportati qui sono quelli osservati su `main` al commit `9ebc506` (dopo le PR #52, #53, #55, #56 e #58, 28 dicembre 2026) in un
 ambiente Linux con Python 3.13, `cryptography` 51.0.0 e Node 22, senza liboqs; il revisore deve poterli riprodurre. Eventuali differenze vanno segnalate.
 
 | Controllo | Esito osservato |
 | --- | --- |
-| `python -m pytest -q` | 1206 passati, 13 saltati (1219 test). Saltati: liboqs nativa assente (9 test di `test_release.py` per SLH-DSA e 1 di `test_pq.py`), `blake3` e `tkinter` assenti, test dei permessi eseguito come root: vedi `pytest -rs`. Il confronto con noble non è saltato perché `web/node_modules` esiste (`npm ci`) |
+| `python -m pytest -q` | 1261 passati, 13 saltati (1274 test). Saltati: liboqs nativa assente (9 test di `test_release.py` per SLH-DSA e 1 di `test_pq.py`), `blake3` e `tkinter` assenti, test dei permessi eseguito come root: vedi `pytest -rs`. Il confronto con noble non è saltato perché `web/node_modules` esiste (`npm ci`) |
 | `ruff check .` | nessun problema |
 | `mypy --config-file mypy.ini -p kryptogram` | nessun problema (22 file sorgente) |
 | `bandit -q -ll -r kryptogram` | nessuna segnalazione |
 | `tests/vectors/*.py --check`, `make_wordlist.py --check` | OK |
-| `cd web && npm ci && npm test` | 144 test passati, 0 falliti; `npm ci`: 0 vulnerabilità segnalate |
+| `cd web && npm ci && npm test` | 152 test passati, 0 falliti; `npm ci`: 0 vulnerabilità segnalate |
 | `python run_ci.py` | «Tutti gli stage superati» (7 stage) |
 
 ## 6. Mappa dei file critici per la sicurezza
 
-Righe di codice al commit `9c7cb97` (`main` dopo le PR #52 e #53) (`wc -l`; la tabella invecchia a ogni modifica: per il commit consegnato fanno fede `COMMIT.txt` e `wc -l` sul sorgente). Ordine di lettura consigliato: specifiche, poi `v4.py`, `kem.py`,
+Righe di codice al commit `9ebc506` (`main` dopo le PR #52, #53, #55, #56 e #58) (`wc -l`; la tabella invecchia a ogni modifica: per il commit consegnato fanno fede `COMMIT.txt` e `wc -l` sul sorgente). Ordine di lettura consigliato: specifiche, poi `v4.py`, `kem.py`,
 `pq.py`, `identity.py`, `recovery.py`, `mcp_server.py`, `web/krg4.js`.
 
 | File | Righe | Perché è critico |
 | --- | ---: | --- |
 | `kryptogram/v4.py` | 1578 | **Cuore di KRG4**: intestazione e TLV (`_parse_fixed_header`, `_parse_tlvs`), derivazioni (`_content_key`, `_slot_key`, `_recipient_key`, `_pass_slot_key`, `hkdf_sha512`), flusso a blocchi (`encrypt_stream`, `decrypt_stream`), metadati (`_parse_meta`), padding (`padme`), apertura delle buste con destinatari (`_try_identities`, `_open_recipients_envelope`), firma prima della KDF (`verify_envelope_signature`, `_verify_signed_envelope`), scrittura atomica (`atomic_write`, `_commit`) |
-| `kryptogram/crypto.py` | 941 | NXS3 e legacy: `pack_nxs3_envelope`, `_parse_nxs3`, `_unpack_nxs3`, Argon2id (`_argon2id`, `KDF_PARAMS`, `validate_kdf_params`), `hkdf_sha256`, Ed25519, slot FIDO2 di NXS3, lettura legacy NXS2/NEXA1 |
+| `kryptogram/crypto.py` | 952 | NXS3 e legacy: `pack_nxs3_envelope`, `_parse_nxs3`, `_unpack_nxs3`, Argon2id (`_argon2id`, `KDF_PARAMS`, `validate_kdf_params`), `hkdf_sha256`, Ed25519, slot FIDO2 di NXS3, lettura legacy NXS2/NEXA1 |
 | `kryptogram/kem.py` | 351 | KEM ibrido ML-KEM-1024 + ECDH P-384: `_combine`, `encapsulate`, `decapsulate`, `validate_ciphertext`, `point_on_curve`, derivazione del destinatario di recupero (`recovery_keypair`), `RecipientSecretKey` (azzeramento) |
-| `kryptogram/identity.py` | 320 | File `.krgid` (chiave segreta cifrata come KRG4) e `.krgpub`: `create_identity`, `load_identity`, `parse_public`, `public_from_recovery` |
+| `kryptogram/identity.py` | 504 | File `.krgid` (chiave segreta cifrata come KRG4) e `.krgpub`: `create_identity`, `load_identity`, `parse_public`, `public_from_recovery` |
 | `kryptogram/pq.py` | 461 | Firma ibrida: `signed_message`, `sign`, `verify`, `_p384_sign`, `_p384_verify`, scelta del backend (`cryptography` o liboqs), `classify_signature` |
-| `kryptogram/recovery.py` | 895 | codex32/BIP-93 (checksum, interpolazione GF(32): `ms32_*`, `bech32_*`), `split_secret`, `recover_secret`, `parse_share`, lettura dei segreti da terminale/file |
+| `kryptogram/recovery.py` | 901 | codex32/BIP-93 (checksum, interpolazione GF(32): `ms32_*`, `bech32_*`), `split_secret`, `recover_secret`, `parse_share`, lettura dei segreti da terminale/file |
 | `kryptogram/fido2.py` | 687 | `YubikeyPrfProvider` (hmac-secret/PRF), `FakePrfProvider` (solo test), `CredentialStore`, descrittori delle credenziali |
-| `kryptogram/mcp_server.py` | 557 | Server MCP: `BlindPolicy` (`_resolve`, `_open_source`, `_output_path`, `_resolve_loose`, `encrypt_file`, `verify_file`), `load_config`, `build_server` |
+| `kryptogram/mcp_server.py` | 622 | Server MCP: `BlindPolicy` (`_resolve`, `_open_source`, `_output_path`, `_resolve_loose`, `encrypt_file`, `verify_file`), `load_config`, `build_server` |
 | `kryptogram/viewer.py` | 579 | `view`/`open`: chiaro temporaneo (`default_tmp_base`, `_wipe_file`, `wipe_directory`), `sanitize_for_terminal`, `sanitize_filename` |
-| `kryptogram/tools.py` | 738 | `scan` (classificazione di buste), `migrate_to_v4_stream` (chiaro solo in RAM), generatore di passphrase |
-| `kryptogram/cli.py` | 1602 | Ordine delle operazioni (`_cmd_decrypt_v4`: firma → segreti → decifratura), lettura delle passphrase (`read_passphrase`, `_read_secret_line`), ganci di test (`_kdf_for_encrypt`, `_get_provider`), `cmd_migrate`, `cmd_identity` |
+| `kryptogram/tools.py` | 757 | `scan` (classificazione di buste), `migrate_to_v4_stream` (chiaro solo in RAM), generatore di passphrase |
+| `kryptogram/cli.py` | 1660 | Ordine delle operazioni (`_cmd_decrypt_v4`: firma → segreti → decifratura), lettura delle passphrase (`read_passphrase`, `_read_secret_line`), ganci di test (`_kdf_for_encrypt`, `_get_provider`), `cmd_migrate`, `cmd_identity` |
 | `kryptogram/passphrase.py`, `web/passphrase.js` | 65, 72 | Passphrase → byte (NFC) e secondo tentativo con la forma grezza (KI-26): unico punto per tutti i percorsi |
 | `web/krg4.js` | 861 | KRG4 nel browser (sola apertura e verifica): `hkdfSha512`/`hmacSha512` costruiti su SHA-512 di libsodium, `parse`, `parseTlvs`, `parseMeta`, `signedMessage`, firma ibrida (ML-DSA con noble, ECDSA P-384 con WebCrypto), `decrypt` |
 | `web/nxs3.js` | 660 | NXS3 nel browser (cifra e decifra, verifica Ed25519), slot FIDO2 |

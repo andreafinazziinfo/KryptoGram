@@ -4,6 +4,9 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Documentazione: chiusura del secondo audit
+- Stato di AUD2-1..12 con i numeri di PR (#55, #56, #58; AUD2-8 e AUD2-9 informativi, accettati), `KNOWN_ISSUES.md` (KI-25, KI-21), numeri di `REVIEW.md` ricalcolati su `main` (1274 test Python, 152 web), `CONTINUA.md` e prove in `LOCAL_TODO.md` (rewrap con YubiKey, giunzioni su Windows, identità vecchie, impronte di `recovery check`). Nessun cambio di codice.
+
 ### Server MCP: impronta del recupero, voci verificate una per una, test MCP obbligatori in CI (AUD2-1, AUD2-7, AUD2-5)
 - **AUD2-1**: nuovo campo opzionale `recovery_rid` in `mcp.toml` (64 esadecimali, confronto a tempo costante). Se il
   `recupero.krgpub` e' stato sostituito il server non parte; senza `recovery` il campo e' un errore. Se `recovery` e'

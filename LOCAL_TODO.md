@@ -58,6 +58,13 @@ qui restano solo le impostazioni del repository che puoi cambiare tu.
   protetti solo dai glifi sono segnati **esposto**: considera esposte anche le credenziali che contenevano e cambiale.
 - [ ] `kryptogram migrate <cartella> --out-dir <nuova>` su una **copia**. Atteso: file nuovi, verifica superata,
   originali intatti. Apri a mano qualche file nuovo prima di eliminare i vecchi. Con `--to v4` ottieni il formato KRG4.
+- [ ] **Identità `.krgid` vecchie** (senza impegno sulla chiave o con passphrase non normalizzata; AUD2-2): `kryptogram scan
+  <cartella delle identità>` le segnala; per ciascuna `kryptogram identity rewrap --name NOME --backup` (stessa
+  passphrase, chiave pubblica e `rid` invariati). Apri poi l'identità con `decrypt --identity` su una busta di prova e,
+  solo dopo, elimina `NOME.krgid.bak`. Non usare `decrypt` sul `.krgid` (scriverebbe la chiave segreta in chiaro).
+- [ ] **Impronte vecchie di `recovery check` per passphrase divise in quote** (AUD2-3): distruggi ogni impronta annotata,
+  fotografata o finita in un log (con 32 bit si prova un dizionario offline); se la passphrase non è lunga e casuale,
+  **cambiala** (nuova passphrase, nuove quote). Dopo l'aggiornamento il comando non stampa più l'impronta per questi segreti.
 - [ ] Le buste della **vecchia Web Terminal** (AES-GCM/PBKDF2) non sono leggibili dalla nuova versione: aprile con la
   versione precedente (commit `46243a7`) e ricifrale.
 - [ ] Se in un `.env` reale o nello storico git sono mai finiti valori veri, considerali compromessi e sostituiscili
@@ -81,6 +88,12 @@ Specifiche: `docs/spec-nxs3-fido2.md`. Tutto è testato con una chiavetta simula
 - [ ] Casi negativi: passphrase errata, nessuna chiavetta, chiavetta non registrata, tocco non dato. Atteso: errore
   chiaro, nessun traceback, nessun PIN o chiave stampati. Un PIN errato **una sola volta**, poi controlla i tentativi
   residui.
+
+- [ ] **`identity rewrap` con una YubiKey vera** (AUD2-2: finora provato solo con la chiavetta simulata). Su un'identità
+  di prova protetta anche da YubiKey: `kryptogram identity rewrap --name PROVA --backup` con la chiavetta collegata (PIN +
+  tocco). Atteso: slot ricreati per le stesse chiavette, `rid` invariato, file riaperto con la passphrase e la chiavetta;
+  con una chiavetta mancante il comando rinuncia e il file resta intatto (`--fido2-name` sceglie le chiavette). Prova poi la
+  copia `PROVA.krgid.bak`.
 
 ### Mini PC Proxmox
 
@@ -171,6 +184,11 @@ Guida completa: [docs/mcp.md](./docs/mcp.md).
   `public_identity`.
 - [ ] Fai cifrare un file di prova nella cartella autorizzata; copia il `.krg` sul PC e aprilo con
   `kryptogram decrypt --identity` (e con `--recovery --shares-file` se hai configurato il recupero).
+- [ ] **Giunzioni (junction) NTFS su Windows** (AUD2-7: finora solo simulate): con il server in esecuzione su Windows,
+  crea con `mklink /J` una giunzione dentro la cartella autorizzata che punta fuori (es. `C:\Windows`). `scan` e
+  `list_files` non devono elencare nulla di ciò che sta dietro la giunzione (né nomi né tipo né dimensione); lo stesso con
+  una giunzione a un livello più profondo e con un symlink (se i privilegi lo permettono). Un file normale accanto va
+  elencato come prima.
 - [ ] Percorsi vietati (`/etc/passwd`, `../`, un symlink verso fuori, un `.krgid`, una destinazione non `.krg`): tutti
   rifiutati con messaggio in italiano, senza percorsi esterni nel testo. Nomi vietati (AUD-12): `x.krgid`, `quota-1.txt`,
   `ms1abc.txt`, `CON.txt`, un nome con `:`; mentre `aliquota.pdf` e `quotazioni.xlsx` si cifrano.
