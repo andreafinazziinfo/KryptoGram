@@ -30,9 +30,9 @@ Interi big-endian.
 | --- | --- | --- | --- |
 | 0 | 4 | magic | `KRG4` |
 | 4 | 1 | version | 0x04 |
-| 5 | 1 | flags | bit 0 = SIGNED; bit 1 = FIDO2; bit 2..7 = 0 |
+| 5 | 1 | flags | bit 0 = SIGNED; bit 1 = FIDO2; bit 2 = RECIPIENTS; bit 3 = PSK; bit 4..7 = 0 (`spec-krg4-recipients.md`) |
 | 6 | 2 | suite | 0x0001 |
-| 8 | 1 | kdf_id | 0x01 = Argon2id |
+| 8 | 1 | kdf_id | 0x01 = Argon2id; 0x00 = nessuna KDF (solo destinatari a chiave pubblica, `m`, `t`, `p` = 0; `spec-krg4-recipients.md`) |
 | 9 | 1 | parallelism | 1..16 |
 | 10 | 4 | m_cost_kib | 8192..1048576 |
 | 14 | 4 | t_cost | 1..10 |
@@ -280,4 +280,3 @@ la firma ML-DSA non è deterministica, il vettore ne contiene una valida). Per l
 
 - Revisione indipendente della costruzione `content_key` / `chunk_ad`.
 - Allineamento della firma composita con RFC 10073 (suite futura 0x03).
-- Supporto nella Web Terminal (solo decifratura e verifica).

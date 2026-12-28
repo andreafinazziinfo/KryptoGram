@@ -16,10 +16,10 @@ Il modulo **non cifra nulla** e non sostituisce NXS3/KRG4: serve a non avere un 
 - **Oggi** il segreto di recupero puo' proteggere una **passphrase principale**: la passphrase che apre i file
   (o la chiave di firma) si divide con `recovery split --passphrase`; se la memoria o il gestore di password vanno
   persi, k quote la restituiscono.
-- **In "Fase C"** il segreto di recupero diventera' un **destinatario di ogni file**: ogni busta conterra' anche uno
-  slot apribile con il segreto di recupero, cosi' che k quote riaprano *qualunque* file anche senza passphrase.
-  Oggi questo NON esiste: le buste NXS3 e KRG4 non hanno uno slot di recupero (il TLV `recipients` di KRG4 e'
-  riservato e rifiutato). Le quote che si creano oggi con `recovery new` resteranno valide per quella fase.
+- **Con la Fase C (implementata, anteprima)** il segreto di recupero e' un **destinatario di ogni file**: una busta KRG4 con
+  destinatari contiene anche uno slot apribile con il segreto di recupero, cosi' che k quote riaprano *qualunque* file anche
+  senza passphrase (`kryptogram decrypt --recovery`; derivazione in `spec-krg4-recipients.md`, «Destinatario di recupero»).
+  Le buste NXS3 non hanno uno slot di recupero. Le quote create con `recovery new` sono quelle usate per questo scopo.
 
 ## 2. Formato (BIP-93, versione corrente)
 
