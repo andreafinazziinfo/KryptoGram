@@ -103,9 +103,9 @@ def load_envelope(raw: bytes) -> bytes:
 class Opened:
     """Esito della decifratura, indipendente dal formato."""
 
-    payload: bytes
+    payload: bytes = field(repr=False)  # chiaro: mai in repr (AUD2-10)
     format: str
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict, repr=False)
     signed: bool = False
     signer_pk: bytes | None = None
     signature_label: str | None = None

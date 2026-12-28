@@ -137,7 +137,8 @@ Durante la decifratura con `--restore-name` il contenuto viene scritto in un fil
 chiusura forzata, spegnimento) quel file può restare e contenere testo in chiaro non verificato: la decifratura
 successiva nella stessa cartella lo cancella se ha più di un'ora (solo i file con quel nome esatto, file regolari tuoi
 con permessi 0600; mai link né file di altri). Puoi anche cancellarlo a mano.
-`--force` sovrascrive un file di destinazione esistente.
+`--force` sovrascrive un file di destinazione esistente, in modo atomico; se la destinazione è un collegamento simbolico viene
+sostituito il collegamento, non il file a cui punta.
 
 **Buste KRG4 create con una versione precedente.** Dal dicembre 2026 ogni busta KRG4 contiene un impegno sulla chiave: garantisce
 che si apra con lo stesso contenuto per tutti i destinatari. Le buste più vecchie non ce l'hanno e sono rifiutate con
@@ -149,7 +150,8 @@ kryptogram decrypt --in vecchio.krg --out archivio.zip --allow-uncommitted   # c
 kryptogram encrypt --v4 --in archivio.zip --out nuovo.krg                    # stesse opzioni di prima (--to, --fido2...)
 ```
 
-Le identità (`.krgid`) già create continuano a funzionare. I file NXS3 non sono interessati.
+Le identità (`.krgid`) già create continuano a funzionare, ma **non** usare `decrypt` su di loro: scriverebbe la chiave
+segreta in chiaro. Si aggiornano con `identity rewrap` ([sezione 6](#aggiornare-unidentità-creata-con-una-versione-precedente)). I file NXS3 non sono interessati.
 
 ### Firma ibrida (KRG4) e firma Ed25519 (NXS3)
 
@@ -282,6 +284,9 @@ kryptogram recovery check                                                      #
 - `combine` e `check` chiedono le quote una alla volta (nascoste); con `--shares-file FILE` leggono un file con una quota
   per riga (permessi 0600), da cancellare subito dopo. Se hai sbagliato un carattere, il programma indica la quota e la posizione sospetta («carattere 11 sospetto»),
   ma non ristampa mai la quota né la sua correzione: confronta la posizione con l'originale su carta.
+- `check` mostra un'impronta di 8 cifre solo per i segreti casuali di `recovery new`. Per una passphrase non la mostra:
+  basterebbe a indovinarla offline. Se ne hai annotata una con una versione precedente, distruggila; se la passphrase non
+  è lunga e casuale, cambiala.
 - Per il destinatario di recupero (sezione 6) usa `recovery new`: le quote di `split --passphrase` non sono accettate
   da `identity from-recovery`.
 - **Prova ogni 3 mesi**: `kryptogram recovery check` con un sottoinsieme diverso di K quote, controllando a vista che ogni
@@ -304,6 +309,24 @@ kryptogram identity export --name pc --out pc.krgpub    # chiave pubblica (--arm
 
 La chiave segreta è il file `pc.krgid` (cifrato, in `<config>\identities`). **Fanne una copia fuori dal PC** e non copiarla
 mai su un server.
+
+### Aggiornare un'identità creata con una versione precedente
+
+Se `scan` o `decrypt --identity` segnalano un'identità senza impegno sulla chiave o con passphrase non normalizzata:
+
+```bash
+kryptogram identity rewrap --name pc --backup        # chiede la passphrase, che resta la stessa
+kryptogram decrypt --in prova.krg --out prova.txt --identity pc      # prova che apra un tuo file
+```
+
+- La chiave segreta passa solo dalla memoria, mai in chiaro su disco. Il file nuovo è verificato prima di sostituire il
+  vecchio; se qualcosa va storto quello vecchio resta com'era.
+- La chiave pubblica e il `rid` **non cambiano**: `.krgpub`, server MCP e file già cifrati restano validi.
+- `--backup` tiene il file precedente, sempre cifrato, in `pc.krgid.bak`. Dopo la prova cancellalo e sostituisci anche la
+  copia che tieni fuori dal PC.
+- Con la YubiKey servono un tocco per aprire e uno per ogni chiavetta: tienile tutte a portata. Se una manca il comando si
+  ferma senza modifiche; se l'hai persa, scegli quelle rimaste con `--fido2-name NOME`.
+- I parametri Argon2id restano quelli del file; per cambiarli usa `--profile NOME`.
 
 ### Destinatario di recupero
 
@@ -494,6 +517,7 @@ release resta offline e non va mai in CI o su GitHub.
 | `Questa busta si apre solo con un'identità o con il recupero` | Busta creata con `--no-passphrase`: usa `decrypt --identity NOME` o `--recovery`; `view`/`open` non la aprono. |
 | Errore su KRG4, firma ibrida o `identity` per libreria mancante | Installa l'extra: `python -m pip install ".[pq]"`. |
 | `busta KRG4 senza impegno sulla chiave: ricifra` | Busta KRG4 di una versione precedente: aprila con `decrypt --allow-uncommitted` e ricifrala (sezione «Cifrare e decifrare in KRG4»). |
+| `scan` dice «identita' senza impegno sulla chiave» | `kryptogram identity rewrap --name NOME` (sezione 6). Non usare `decrypt` sul file `.krgid`. |
 | `fido2` non trovato | Installa l'extra: `python -m pip install ".[yubikey]"`. |
 | La YubiKey non apre una busta | Non era collegata e registrata durante la cifratura; ricifra con tutte le chiavi collegate. |
 | Il file di output esiste già | Aggiungi `--force` (sovrascrive) oppure scegli un altro nome. |

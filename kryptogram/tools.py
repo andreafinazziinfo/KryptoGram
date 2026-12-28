@@ -179,6 +179,23 @@ def _classify_nxs3(data: bytes, container: str, size: int) -> ScanEntry:
                      {"m_cost_kib": m_cost, "t_cost": t_cost, "parallelism": par})
 
 
+_NOTE_UNCOMMITTED = "senza impegno sulla chiave: ricifra (decrypt --allow-uncommitted, poi encrypt --v4)"
+_KRGID_NAME_RE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,63}?)\.krgid(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def is_identity_file_name(name: str) -> bool:
+    """True per ``NOME.krgid`` e le sue copie (``NOME.krgid.bak``): ``decrypt`` ne scriverebbe la chiave in chiaro."""
+    return _KRGID_NAME_RE.search(name) is not None
+
+
+def _identity_note(name: str) -> str:
+    """Nota di ``scan`` per un ``.krgid`` senza impegno (AUD2-2): mai ``decrypt``, che scrive su disco la chiave."""
+    match = _KRGID_NAME_RE.match(name)
+    who = match.group(1) if match else "NOME"
+    return (f"identita' senza impegno sulla chiave: 'kryptogram identity rewrap --name {who}' (NON usare 'decrypt': "
+            "scriverebbe la chiave segreta in chiaro)")
+
+
 def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
     """KRG4: valida intestazione, TLV e (per il binario) la coerenza della dimensione. Nessuna crittografia."""
 
@@ -232,7 +249,7 @@ def _classify_krg4(data: bytes, container: str, size: int) -> ScanEntry:
     risk = RISK_OK
     if info is not None and info.key_commit is None:  # AUD-10: la decifratura la rifiuta senza --allow-uncommitted
         risk = RISK_MIGRATE
-        notes.append("senza impegno sulla chiave: ricifra (decrypt --allow-uncommitted, poi encrypt --v4)")
+        notes.append(_NOTE_UNCOMMITTED)
     kdf_info: dict[str, int] | str = "none" if no_kdf else {
         "m_cost_kib": params.m_cost_kib, "t_cost": params.t_cost, "parallelism": params.parallelism}
     entry = ScanEntry("", size, KIND_KRG4, container, risk, "; ".join(notes), signed, fido2, kdf_info, chunk_size)
@@ -336,6 +353,8 @@ def scan_file(path: Path, show_glyph_ratio: bool = True) -> ScanEntry:
     except OSError as exc:
         return ScanEntry(str(path), 0, KIND_ERROR, "raw", None, exc.strerror or str(exc))
     entry = classify_head(head, size, show_glyph_ratio)
+    if is_identity_file_name(path.name):
+        entry.note = entry.note.replace(_NOTE_UNCOMMITTED, _identity_note(path.name))
     entry.path = str(path)
     return entry
 

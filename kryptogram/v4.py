@@ -70,6 +70,7 @@ from .crypto import (
     _Slot,
     decrypt_xchacha20,
     encrypt_xchacha20,
+    load_json_metadata,
     validate_kdf_params,
 )
 from .fido2 import (
@@ -225,7 +226,7 @@ def _check_min_pad(min_pad: int) -> None:
 class V4Result:
     """Esito della decifratura KRG4 in streaming."""
 
-    meta: dict[str, Any]
+    meta: dict[str, Any] = field(repr=False)  # ``name`` e ``orig`` sono chiaro (AUD2-10)
     signed: bool = False
     signer_pk: bytes | None = None
     fido2_cred_id: bytes | None = None
@@ -485,8 +486,10 @@ def _check_text(value: Any, what: str) -> None:
         raise EnvelopeError(f"Metadata non validi: {what}")
     try:
         value.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise EnvelopeError(f"Metadata non validi: {what}") from exc
+        return
+    except UnicodeEncodeError:
+        pass
+    raise EnvelopeError(f"Metadata non validi: {what}")  # fuori dall'except: ``.object`` contiene il chiaro (AUD2-10)
 
 
 def _reject_constant(_: str) -> Any:
@@ -494,10 +497,7 @@ def _reject_constant(_: str) -> Any:
 
 
 def _parse_meta(raw: bytes | bytearray) -> dict[str, Any]:
-    try:
-        parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=_Pairs, parse_constant=_reject_constant)
-    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        raise EnvelopeError("Metadata non validi") from exc
+    parsed = load_json_metadata(raw, "Metadata non validi", object_pairs_hook=_Pairs, parse_constant=_reject_constant)
     if not isinstance(parsed, _Pairs):
         raise EnvelopeError("Metadata non validi")
     keys = [k for k, _ in parsed]

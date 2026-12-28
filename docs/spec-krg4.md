@@ -143,7 +143,8 @@ un cifratore malevolo di omettere l'impegno. Per non perdere dati esistono due e
   contenuto e ricifrarlo. Un impegno presente è comunque verificato, e toglierlo da una busta nuova non serve
   (`content_key` cambia);
 - i file di identità `.krgid` già esistenti si aprono ancora: rifiutarli renderebbe illeggibile ogni file cifrato verso
-  quell'identità. Sono file locali e la chiave è confrontata con il `.krgpub`, se presente.
+  quell'identità. Sono file locali e la chiave è confrontata con il `.krgpub`, se presente. `identity rewrap` li riscrive
+  con l'impegno e la passphrase normalizzata, stessa coppia di chiavi, senza passare dal disco in chiaro (AUD2-2).
 
 `scan` segnala le buste vecchie con rischio «migrare». NXS3, NXS2 e NEXA1 non cambiano.
 

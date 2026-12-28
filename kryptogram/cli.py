@@ -6,7 +6,7 @@ Comandi:
   ``encrypt --v4`` (anteprima) scrive il formato KRG4 a blocchi (``docs/spec-krg4.md``): file di qualsiasi
   dimensione in streaming, padding Padme, nome cifrato, firma ibrida ML-DSA-87 + ECDSA P-384; ``decrypt``
   riconosce da solo NXS3, legacy e KRG4 (binario, Base64url o armatura kg32)
-- ``identity new|list|export|from-recovery``: identita' a chiave pubblica (KEM ibrido ML-KEM-1024 + P-384, file
+- ``identity new|list|export|rewrap|from-recovery``: identita' a chiave pubblica (KEM ibrido ML-KEM-1024 + P-384, file
   ``.krgid`` cifrato + ``.krgpub``); ``encrypt --v4 --to PUBFILE`` cifra verso uno o piu' destinatari senza segreti
   (``--no-passphrase``: modalita' "AI cieca"); ``decrypt --identity NOME`` / ``--recovery`` (quote codex32)
   aprono la busta (``docs/spec-krg4-recipients.md``)
@@ -112,6 +112,7 @@ from .tools import (
     format_scan_table,
     generate_words,
     glyph_view,
+    is_identity_file_name,
     iter_files,
     migrate_envelope,
     migrate_to_v4_stream,
@@ -249,20 +250,21 @@ def _parse_size(text: str) -> int:
 
 
 def _write_private(path: Path, data: bytes, force: bool) -> None:
-    """Scrive ``data`` con permessi 0600; rifiuta di sovrascrivere senza ``force``."""
-    flags = os.O_WRONLY | os.O_CREAT | (os.O_TRUNC if force else os.O_EXCL)
+    """Scrive ``data`` in modo atomico con permessi 0600; rifiuta di sovrascrivere senza ``force`` (AUD2-6).
+
+    Passa da ``<path>.partial`` nella stessa cartella (creato in esclusiva, 0600) come KRG4: ``data`` non finisce mai in
+    un file con i vecchi permessi, un'interruzione lascia intatto quello esistente e un collegamento simbolico viene
+    sostituito, mai seguito. Dispositivi, pipe e cartelle sono rifiutati (la rinomina li sostituirebbe).
+    """
+    if path.exists() and not path.is_file():
+        raise CliError(f"'{path}' non e' un file regolare: scegliere un'altra destinazione")
     try:
-        fd = os.open(path, flags, 0o600)
+        with kryptogram_v4.atomic_write(path, overwrite=force) as out:
+            out.write(data)
     except FileExistsError as exc:
         raise CliError(f"'{path}' esiste gia': usare --force per sovrascrivere") from exc
     except OSError as exc:
         raise CliError(f"Impossibile scrivere '{path}': {exc.strerror or exc}") from exc
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass  # es. Windows / filesystem senza permessi POSIX
 
 
 def decode_envelope_bytes(raw: bytes) -> bytes:
@@ -733,6 +735,10 @@ def _cmd_decrypt_v4(args: argparse.Namespace, in_path: Path, container: str, env
     if out_path is not None and out_path.exists() and not args.force:
         raise CliError(f"'{out_path}' esiste gia': usare --force per sovrascrivere")
     expected = _read_pq_public(args.verify_key) if args.verify_key else None
+    if is_identity_file_name(in_path.name):
+        print("ATTENZIONE: questo e' il file di un'identita': decifrarlo scrive su disco la chiave segreta IN CHIARO. "
+              "Per aggiornarlo usare 'kryptogram identity rewrap --name NOME'; per aprire un file cifrato verso "
+              "l'identita' usare 'decrypt --identity NOME'.", file=sys.stderr)
 
     tmp_file: BinaryIO | None = None
     try:
@@ -922,6 +928,10 @@ def _collect_recovery_secret(args: argparse.Namespace) -> bytearray:
         raise CliError(str(exc)) from exc
 
 
+def _print_notice(text: str) -> None:
+    print(text, file=sys.stderr)
+
+
 def _collect_decrypt_secrets(
     args: argparse.Namespace, info: kryptogram_v4.V4Info
 ) -> tuple[str | None, list[kem.RecipientSecretKey], list[str]]:
@@ -954,7 +964,7 @@ def _collect_decrypt_secrets(
             provider = _get_provider() if uses_fido2 else None
             if uses_fido2:
                 print("Questa identita' richiede la YubiKey (PIN + tocco).", file=sys.stderr)
-            identities.append(kryptogram_identity.load_identity(name, id_pass, provider))
+            identities.append(kryptogram_identity.load_identity(name, id_pass, provider, notice=_print_notice))
             labels.append(f"identita' '{name}'")
         if use_recovery:
             secret = _collect_recovery_secret(args)
@@ -998,6 +1008,40 @@ def _public_output(pk: kem.RecipientPublicKey, args: argparse.Namespace) -> None
         raise CliError("--out e' obbligatorio per il binario (oppure usare --armor kg32 per stampare il testo)")
 
 
+def _cmd_identity_rewrap(args: argparse.Namespace) -> int:
+    """Ricifra un ``.krgid`` nel formato attuale, tutto in memoria (AUD2-2)."""
+    name = kryptogram_identity.check_identity_name(args.name)
+    current = kryptogram_identity.identity_credentials(name, CredentialStore().load())
+    fido2_params, _ = _fido2_encrypt_params(args)
+    provider = fido2_params.provider if fido2_params is not None else (_get_provider() if current else None)
+    if fido2_params is None and current and provider is not None:  # stesse YubiKey di prima
+        fido2_params = Fido2EncryptParams(provider, current, confirm=_confirm_insert if len(current) > 1 else None)
+    if current:
+        print("Questa identita' richiede la YubiKey (PIN + tocco): una volta per aprirla e una per ogni chiavetta da "
+              "mantenere.", file=sys.stderr)
+    profile, kdf_params = _kdf_selection(args.profile) if args.profile else (None, None)
+    passphrase = _read_secret_line(f"Passphrase dell'identita' '{name}' (resta la stessa): ",
+                                   bool(args.passphrase_stdin))
+    if not passphrase:
+        raise CliError("Passphrase vuota non ammessa")
+    result = kryptogram_identity.rewrap_identity(name, passphrase, provider if current else None, fido2_params,
+                                                 profile=profile, kdf_params=kdf_params, backup=args.backup)
+    before = "gia' presente" if result.had_commitment else "aggiunto"
+    form = ", passphrase ora in forma normalizzata NFC" if result.legacy_passphrase else ""
+    print(f"Identita' '{name}' ricifrata e verificata (impegno sulla chiave: {before}{form}).")
+    print(f"  chiave pubblica invariata, rid (SHA3-256): {result.public_key.rid.hex()}")
+    if fido2_params is not None:
+        kept = {(c.rp_id, c.cred_id) for c in fido2_params.credentials}
+        for cred in current:
+            if (cred.rp_id, cred.cred_id) not in kept:
+                print(f"Avviso: la YubiKey '{cred.name}' NON apre piu' questa identita'.", file=sys.stderr)
+    if result.backup is not None:
+        print(f"  busta precedente (cifrata): {result.backup.name}")
+    print("Avviso: le copie vecchie del file .krgid (altri dischi, backup) si aprono ancora: sostituiscile con quella "
+          "nuova dopo aver provato 'decrypt --identity'.", file=sys.stderr)
+    return 0
+
+
 def cmd_identity(args: argparse.Namespace) -> int:
     sub = args.identity_cmd
     if sub == "new":
@@ -1031,6 +1075,8 @@ def cmd_identity(args: argparse.Namespace) -> int:
         pk = kryptogram_identity.load_public(args.name)
         _public_output(pk, args)
         return 0
+    if sub == "rewrap":
+        return _cmd_identity_rewrap(args)
     if sub == "from-recovery":
         secret = _collect_recovery_secret(args)
         try:
@@ -1481,6 +1527,18 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Testo kg32 (HRP kgpk) anziche' binario; senza --out va su stdout")
     iex.add_argument("--out", dest="outp", default=None, help="File di destinazione")
     iex.add_argument("--force", action="store_true", help="Sovrascrive il file se esiste")
+    irw = isub.add_parser("rewrap", help="Ricifra NOME.krgid nel formato attuale (impegno sulla chiave, passphrase "
+                                         "normalizzata) senza mai scrivere la chiave segreta in chiaro")
+    irw.add_argument("--name", required=True, help="Nome dell'identita'")
+    irw.add_argument("--backup", action="store_true",
+                     help="Conserva la busta precedente, sempre cifrata, in NOME.krgid.bak")
+    irw.add_argument("--profile", default=None, metavar="NOME",
+                     help="Profilo KDF Argon2id (default: gli stessi parametri del file)")
+    irw.add_argument("--fido2", action="store_true",
+                     help="Slot per tutte le YubiKey registrate (default: le stesse che la aprono ora)")
+    irw.add_argument("--fido2-name", action="append", default=[], metavar="NAME",
+                     help="Solo questa YubiKey registrata (ripetibile; implica --fido2)")
+    _add_stdin_arg(irw)
     ifr = isub.add_parser("from-recovery", help="Ricava dalle quote codex32 la chiave PUBBLICA di recupero "
                                                 "(il segreto non viene mai stampato ne' salvato)")
     ifr.add_argument("--shares-file", default=None, metavar="FILE", help="Legge le quote da un file")
