@@ -22,7 +22,7 @@ Questo documento è il punto d'ingresso per chi non conosce il progetto. Tutto i
 | `THREAT_MODEL.md` | Avversari, risorse, ipotesi di fiducia, cosa non è protetto |
 | `QUESTIONS.md` | Domande mirate, ciascuna con file e funzione da guardare |
 | `KNOWN_ISSUES.md` | Limiti e rischi già noti (per non riscoprirli), con stato |
-| `AUDIT_2026-12.md` | Audit interno indipendente (dicembre 2026, commit 484e52c): voti, finding AUD-1..16, verifica dei punti corretti; la tabella iniziale riporta lo stato delle correzioni (tutte unite in `main` tranne AUD-10) |
+| `AUDIT_2026-12.md` | Audit interno indipendente (dicembre 2026, commit 484e52c): voti, finding AUD-1..16, verifica dei punti corretti; la tabella iniziale riporta lo stato delle correzioni (tutte unite in `main`, AUD-10 compreso: PR #52) |
 | `AUDIT_2026-12_ROUND2.md` | Secondo audit interno indipendente (27 dicembre 2026, commit b71f99c): voti, finding AUD2-1..12, esito delle voci KI «da verificare», piano di miglioramento |
 
 ## Decisioni prese dal proprietario (e già attuate in `main`)
@@ -36,7 +36,7 @@ destinatari avvolgono la DEK con XChaCha20-Poly1305 e il flusso è un `secretstr
 «committing»; un mittente malevolo (ad esempio l'AI, che può cifrare verso le chiavi dell'utente) avrebbe potuto in teoria
 costruire una busta che si decifra in modo diverso con identità e chiave di recupero. Non era stato costruito un
 attacco e l'impatto era basso. Scelta: ogni busta KRG4 porta il TLV obbligatorio `KEY_COMMIT` (0x0005), un valore
-HKDF-SHA-512 derivato dalla chiave del contenuto e dall'intestazione, verificato a tempo costante prima di decifrare
+HKDF-SHA-512 derivato dalla DEK (o, senza slot, dalla chiave della passphrase) e dall'intestazione, verificato a tempo costante prima di decifrare
 qualsiasi blocco. Costo: cambio di formato dell'anteprima: le buste KRG4 precedenti sono rifiutate salvo
 `decrypt --allow-uncommitted` e vanno ricifrate; PC, server MCP e Web Terminal vanno aggiornati insieme. Alternativa
 scartata: lasciare il limite documentato. Dettagli: `docs/spec-krg4.md` («Impegno sulla chiave»).
