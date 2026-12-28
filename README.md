@@ -248,7 +248,7 @@ minaccia: [docs/mcp.md](./docs/mcp.md).
 ## Recupero con quote Shamir
 
 `kryptogram recovery` divide un segreto in **K di N** quote con lo standard **codex32 (BIP-93)**: con meno di K quote
-non si ricava nulla. Ogni quota ha un checksum che individua gli errori di copiatura e propone la correzione.
+non si ricava nulla. Ogni quota ha un checksum che individua gli errori di copiatura e ne indica la posizione (senza mostrare la correzione).
 
 ```bash
 kryptogram recovery new --threshold 2 --shares 3 --glyphs --print ./quote    # nuovo segreto di recupero, quote stampabili

@@ -4,6 +4,19 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 
 ## [Unreleased]
 
+### Release: catena di build tutta con hash; documentazione allineata; vettori RFC 4231 nel web (AUD2-4, AUD2-12, KI-25)
+- **AUD2-4**: nel job `build` di `release.yml` i test non installano piu' `pip --upgrade` ne' `setuptools`/`wheel` senza hash:
+  si installano `requirements-dev.lock` (contiene `pip` con hash) e `requirements-release.lock`, poi `pip install --no-deps
+  --no-build-isolation -e .`. Il build resta con `--no-isolation` da `requirements-release.lock`. Provato in locale (due
+  build con lo stesso `SOURCE_DATE_EPOCH` danno la stessa wheel); il workflow gira solo sui tag, la prova su un tag di
+  test e' in `LOCAL_TODO.md` (sezione 9). Aggiornato `docs/RELEASE.md`.
+- **AUD2-12**: allineati sette testi al codice: `docs/spec-recovery.md` (slot di recupero ora implementato), `README.md` e
+  testo stampato sulle quote (`combine` indica la posizione, non la correzione), `docs/spec-krg4.md` (flag bit 2 e 3,
+  `kdf_id` 0, Web Terminal gia' fatta), `docs/review/REVIEW.md` (AUD-10 unito, impegno derivato dalla DEK o da `pw_key`),
+  `kryptogram/kem.py` (`cryptography` >= 48).
+- **KI-25**: nuovi test `web/test/rfc4231.test.js` con i casi 1-7 di RFC 4231 (HMAC-SHA-512) e gli ingressi di RFC 5869
+  App. A per HKDF-SHA-512. Solo test, nessun cambio di codice produttivo.
+
 ### KRG4: impegno sulla chiave obbligatorio (AUD-10, cambio di formato dell'anteprima) (PR #52)
 - Ogni busta KRG4 porta il nuovo TLV `KEY_COMMIT` (0x0005): `HKDF-SHA512(DEK, salt, "KRG4 key commitment v1\0" || header, 32)`,
   o sulla chiave della passphrase se non ci sono slot. Chi apre lo verifica a tempo costante dopo aver ottenuto la chiave e

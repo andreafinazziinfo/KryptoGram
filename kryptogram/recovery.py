@@ -583,8 +583,8 @@ def render_page(share: Share, position: int, total: int) -> str:
         "  delle altre quote. Non fotografarla e non caricarla su cloud, e-mail o messaggistica.\n"
         "- Per ricostruire il segreto: 'kryptogram recovery combine' e digita (o incolla) le quote richieste.\n"
         "- La stringa ha una checksum (13 caratteri; 15 per i segreti da 64 byte) che rileva errori di copia:\n"
-        "  se una quota e' illeggibile o sbagliata, 'combine' indica quale e propone la correzione di un\n"
-        "  carattere. Ricopia sempre dall'originale e rileggi la stringa due volte.\n"
+        "  se una quota e' illeggibile o sbagliata, 'combine' indica quale e la posizione del carattere sospetto\n"
+        "  (non mostra la correzione). Ricopia sempre dall'originale e rileggi la stringa due volte.\n"
         "- Ogni 3 mesi esegui la prova di recupero descritta in docs/spec-recovery.md.\n"
     )
 

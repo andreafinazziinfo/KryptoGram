@@ -202,6 +202,10 @@ Procedura completa: `docs/RELEASE.md`.
   recupero) e pubblica l'impronta in README e SECURITY.
 - [ ] GitHub: ambiente `pypi` con revisori obbligatori, regola che protegge i tag `v*` (le azioni sono già fissate a SHA
   nei workflow; per aggiornarle a mano vedi `docs/RELEASE.md` sez. 1.6); prova una release su un tag di test.
+- [ ] Prima release: **prova `release.yml` su un tag di test** (es. `v0.0.0-test` su un ramo, poi cancellalo) e controlla che il
+  job `build` passi con la catena di build tutta a hash (AUD2-4: `pip install --require-hashes` di `requirements-dev.lock` e
+  `requirements-release.lock`, `--no-build-isolation`). Il workflow gira solo sui tag e non e' provabile dal cloud: la build
+  e' stata provata solo in locale (wheel identica tra due build con `SOURCE_DATE_EPOCH`).
 - [ ] PyPI, solo quando vuoi pubblicare: Trusted Publisher per `release.yml` e variabile `KRYPTOGRAM_PUBLISH_PYPI=true`.
 
 ## 10. Decisioni e revisione esterna
