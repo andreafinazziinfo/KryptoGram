@@ -17,6 +17,9 @@ Formato ispirato a [Keep a Changelog](https://keepachangelog.com/it/1.1.0/).
 - **KI-25**: nuovi test `web/test/rfc4231.test.js` con i casi 1-7 di RFC 4231 (HMAC-SHA-512) e gli ingressi di RFC 5869
   App. A per HKDF-SHA-512. Solo test, nessun cambio di codice produttivo.
 
+### Impostazioni GitHub in un comando
+- Nuovo `scripts/apply_github_settings.sh` (con `--dry-run`): protezione di `main` (PR obbligatoria, controlli lint/mypy/security/web/interop e test Linux e Windows su Python 3.10 e 3.13, niente force push; macOS non obbligatorio), regola sui tag `v*`, ambiente `pypi` con revisore obbligatorio, Dependabot alerts e security updates, segnalazione privata, permessi del workflow in sola lettura. Da eseguire dal PC del proprietario (servono permessi di amministratore).
+
 ### KRG4: impegno sulla chiave obbligatorio (AUD-10, cambio di formato dell'anteprima) (PR #52)
 - Ogni busta KRG4 porta il nuovo TLV `KEY_COMMIT` (0x0005): `HKDF-SHA512(DEK, salt, "KRG4 key commitment v1\0" || header, 32)`,
   o sulla chiave della passphrase se non ci sono slot. Chi apre lo verifica a tempo costante dopo aver ottenuto la chiave e
