@@ -1,6 +1,6 @@
 # Audit indipendente KryptoGram, secondo giro (dicembre 2026)
 
-> Fotografia del commit `b71f99c`. Lo stato delle correzioni successive va cercato in `KNOWN_ISSUES.md` e nel `CHANGELOG.md`.
+> Fotografia del commit `b71f99c`. Lo stato delle correzioni è nella tabella «Stato delle correzioni» qui sotto (sezione 1); il dettaglio è in `KNOWN_ISSUES.md` e nel `CHANGELOG.md`. Il testo dei finding (sezioni 1-8) resta quello originale.
 
 Revisore: agente AI indipendente, senza contesto precedente (non sostituisce una revisione umana esterna). Data: 2026-12-27.
 Oggetto: `https://github.com/andreafinazziinfo/KryptoGram`, `main` @ `b71f99c` (clone locale, codice non modificato).
@@ -24,6 +24,27 @@ che si noti, né per far decifrare qualcosa all'AI collegata via MCP.
   (AUD2-2), l'impronta di `recovery check` è un oracolo sulle passphrase (AUD2-3), la CI salta i test MCP reali (AUD2-5).
 
 Totale: 1 MEDIA, 6 BASSE, 5 INFORMATIVE.
+
+### Stato delle correzioni
+
+Aggiornato dopo l'unione delle PR #55, #56 e #58 (tutte in `main`). I lavori in sospeso sono in `CONTINUA.md` e `LOCAL_TODO.md`.
+
+| Finding | Gravità | Stato | PR | Nota |
+| --- | --- | --- | --- | --- |
+| AUD2-1 | MEDIA | **corretto** | #56 | campo `recovery_rid`; con `recovery` e senza impronta il server avvisa su stderr, con impronta diversa non parte |
+| AUD2-2 | BASSA | **corretto** | #58 | `identity rewrap --name NOME [--backup]`; nota di `scan` corretta; avvisi su `decrypt --identity` e su `decrypt` di un `.krgid`. Resta da eseguire sulle identità vecchie (`LOCAL_TODO.md`) e da provare con una YubiKey vera |
+| AUD2-3 | BASSA | **corretto** | #58 | `recovery check` non stampa più l'impronta dei segreti-passphrase; le impronte già annotate vanno distrutte (`LOCAL_TODO.md`) |
+| AUD2-4 | BASSA | **corretto** | #55 | `release.yml` installa solo da lockfile con hash e usa `--no-build-isolation`; il workflow gira solo sui tag, prova su un tag di test in `LOCAL_TODO.md` sez. 9 |
+| AUD2-5 | BASSA | **corretto** | #56 | `mcp` nell'extra `dev`; `CI_REQUIRE_MCP=1` nel job `test-matrix` trasforma lo skip in errore |
+| AUD2-6 | BASSA | **corretto** | #58 | scrittura atomica anche per NXS3/NXS2/NEXA1 e per gli altri file 0600 della CLI; resta `glyphs._write_private` (vedi `CONTINUA.md`) |
+| AUD2-7 | BASSA | **corretto, prova su Windows in sospeso** | #56 | ogni voce di `scan`/`list_files` è verificata (symlink, giunzioni, reparse point, `realpath`); giunzione provata solo simulata (`LOCAL_TODO.md`) |
+| AUD2-8 | INFORMATIVA | **accettato, documentato** | — | informativo: nessuna correzione al codice. Il canale temporale (numero di derivazioni Argon2id con passphrase non NFC) resta come descritto nel finding e nella specifica («Passphrase», punto 6); irrilevante nell'uso previsto |
+| AUD2-9 | INFORMATIVA | **accettato, documentato** | — | informativo: nessuna correzione al codice. NXS3 non impegna sulla chiave e il formato è congelato (come per gli slot FIDO2, KI-10/AUD-10); un motivo in più per la revisione esterna prima di rendere KRG4 predefinito |
+| AUD2-10 | INFORMATIVA | **corretto** | #58 | `repr` senza segreti, errori sui metadati senza JSON in `__cause__`/`__context__` |
+| AUD2-11 | INFORMATIVA | **corretto** | #58 | metadati NXS3/NXS2 anomali danno `EnvelopeError` |
+| AUD2-12 | INFORMATIVA | **corretto** | #55 | sette testi allineati al codice |
+
+Voci KI collegate: KI-25 corretto (#55, vettori RFC 4231 nel web); KI-21 e KI-23 restano «da verificare» (la lettura dal descrittore di #56 riduce il TOCTOU ma non è stata ancora riesaminata, né è cambiato `_open_partial`).
 
 ## 2. Voti (1-10)
 

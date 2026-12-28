@@ -1,6 +1,6 @@
 # Continuazione dei lavori in cloud
 
-Stato al 27 dicembre 2026 (PR #1–#53 unite, tranne la PR di documentazione #51 se ancora aperta). Serve a riprendere il lavoro in una **nuova chat cloud** senza perdere il filo.
+Stato al 28 dicembre 2026 (PR #1–#58 unite; ogni PR fino alla #58 è in `main`). Serve a riprendere il lavoro in una **nuova chat cloud** senza perdere il filo.
 Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
 
 ## Dove siamo
@@ -30,6 +30,12 @@ Le cose da fare per forza sul tuo PC sono in [`LOCAL_TODO.md`](./LOCAL_TODO.md).
   possibile (KI-5). PR #48: `cryptography>=48`. PR #49-#50: CI macOS (`macos-15`, solo Python 3.10, non bloccante;
   interoperabilità indipendente dalla matrice). PR #52: AUD-10, impegno sulla chiave in KRG4. PR #53: KI-26, passphrase
   NFC. PR #51: allineamento della documentazione.
+- PR #54: secondo audit indipendente (`docs/review/AUDIT_2026-12_ROUND2.md`, AUD2-1..12). PR #55: release con hash,
+  documentazione allineata, vettori RFC 4231 nel web (AUD2-4, AUD2-12, KI-25). PR #56: server MCP (`recovery_rid`, voci
+  verificate una per una, test MCP obbligatori in CI: AUD2-1, AUD2-5, AUD2-7). PR #57: script per le impostazioni di
+  sicurezza di GitHub (`scripts/apply_github_settings.sh`, da eseguire dal PC). PR #58: `identity rewrap`, scrittura atomica
+  NXS3, niente segreti in `repr`, niente impronta per i segreti-passphrase (AUD2-2, 3, 6, 10, 11). Il secondo audit è
+  chiuso: AUD2-8 e AUD2-9 sono informativi e restano accettati. Stato per finding in `AUDIT_2026-12_ROUND2.md`.
 
 Il piano di correzione dell'audit in cloud è completato. Le due decisioni sono prese e attuate: **AUD-10** (impegno sulla
 chiave `KEY_COMMIT` obbligatorio in KRG4, `decrypt --allow-uncommitted` per le buste dell'anteprima) in PR #52, e **KI-26**
@@ -41,24 +47,37 @@ Proxmox, browser) e le voci qui sotto. PC, server MCP e Web Terminal vanno aggio
 
 ## Cosa resta (cloud)
 
-1. Quando esce lo standard HQC (FIPS 207, atteso nel 2027): valutare la suite KEM di riserva prevista dal piano.
-2. **Revisione esterna indipendente** prima di rendere KRG4 il formato predefinito e togliere l'etichetta «anteprima».
-   Il pacchetto per il revisore è pronto in [`docs/review/`](./docs/review/REVIEW.md) (`REVIEW.md`, `PRIMITIVES.md`,
-   `THREAT_MODEL.md`, `QUESTIONS.md`, `KNOWN_ISSUES.md`) e si genera con `python scripts/make_review_bundle.py` da un
-   commit di `main`. I passi che spettano a te (scegliere il revisore, consegnare il pacchetto, confermare la finestra
-   di divulgazione di 90 giorni, ricevere il rapporto) sono in `LOCAL_TODO.md`, sezione 10. Quando arriva il rapporto: una
-   PR dedicata per ogni segnalazione. **Rigenera il pacchetto** da un commit di `main` che contenga #51, #52 e #53 (il formato KRG4 è
-   cambiato dopo l'ultima consegna possibile): `scripts/make_review_bundle.py --commit <hash>` impacchetta solo il commit
-   indicato.
-3. **Nuovo audit completo con un agente indipendente**: fatto a dicembre 2026 (`docs/review/AUDIT_2026-12.md`); da ripetere
-   dopo le correzioni più grandi o prima di una release, partendo da `docs/review/` e dal codice di `main`; ogni punto trovato diventa un lavoro
-   dedicato. È un controllo in più, non sostituisce la revisione esterna umana del punto 2. Un **nuovo audit indipendente**
-   ha senso ora, dopo il cambio di formato di #52 e la derivazione di #53, o prima della prima release.
-4. **Da verificare** (voci «da verificare» di `docs/review/KNOWN_ISSUES.md`, ancora da lavorare): KI-1 (testo
-   della bozza CFRG del combinatore KEM), KI-8 (browser reali, in locale), KI-14 (Padmé non controllato in lettura),
-   KI-21 (TOCTOU MCP in sola lettura), KI-23 (`_open_partial`), KI-25 (HKDF/HMAC: vettori ufficiali per HMAC-SHA-512 nel
-   browser), KI-27 (parametri KDF ostili: tetto più basso nel browser), KI-29 (misure di temporizzazione). KI-30 e KI-31 sono
-   documentate. Si possono affidare a un lavoro dedicato (una PR per voce) o lasciare al revisore.
+Voci «da verificare» di `docs/review/KNOWN_ISSUES.md` ancora aperte per il lavoro in cloud: **KI-1** (combinatore del KEM
+ibrido: il secondo audit lo ritiene corrispondente alle bozze CFRG, ma il testo va riletto sull'originale; la firma
+composita non segue RFC 10073), **KI-8** (browser reali: in locale), **KI-21** (TOCTOU MCP: resta `verify_file`, che riapre
+il percorso per nome), **KI-23** (`_open_partial` cancella un `.partial` altrui), **KI-29** (misure di temporizzazione:
+file di molti GiB non provati) e **KI-31** (`--passphrase-stdin` su Windows: da provare in locale). KI-14 e KI-27 sono
+accettabili secondo il secondo audit (decisione da prendere); KI-25 è corretto (PR #55). Una PR dedicata per voce.
+
+Difetti residui noti, senza voce KI, da correggere con PR dedicate:
+
+1. **`glyphs._write_private`** (`kryptogram/glyphs.py`) segue i symlink e non scrive in modo atomico: è la stessa classe di
+   AUD2-6, rimasta fuori da PR #58. Correzione: `v4.atomic_write`.
+2. **`decrypt --force` di KRG4 verso file speciali** (pipe, `/dev/*`, cartelle): da riesaminare con la scrittura atomica
+   (PR #58 rifiuta le destinazioni non regolari per i formati vecchi e per i file 0600 della CLI).
+3. **Divergenza `web/nxs3.js` e Python con `ts` < 0**: il browser e Python non trattano allo stesso modo un `meta.ts`
+   negativo (KI-16 copre solo `|ts| > 2^53-1`). Allineare e aggiungere un vettore.
+
+Altro:
+
+4. **HQC** (KEM di riserva): quando esce lo standard (FIPS 207, atteso nel 2027), valutare la suite di riserva prevista
+   dal piano (KI-17).
+5. **Revisione esterna umana indipendente** prima di rendere KRG4 il formato predefinito e togliere l'etichetta «anteprima»
+   (rafforzata da AUD2-9: NXS3, il predefinito, non impegna sulla chiave). Il pacchetto per il revisore è in
+   [`docs/review/`](./docs/review/REVIEW.md) e si genera con `python scripts/make_review_bundle.py --commit <hash>` da un
+   commit di `main`: **rigeneralo** da un commit che contenga le PR #52–#58. I passi che spettano a te sono in `LOCAL_TODO.md`,
+   sezione 10. Quando arriva il rapporto: una PR dedicata per ogni segnalazione.
+6. **Audit interni**: due giri fatti (`AUDIT_2026-12.md`, `AUDIT_2026-12_ROUND2.md`). Dopo le correzioni del secondo giro basta
+   una verifica mirata; un nuovo audit completo ha senso prima di una release. Non sostituisce la revisione umana del punto 5.
+
+Prove che spettano a te (PC, YubiKey, Windows, browser, Proxmox, GitHub): `LOCAL_TODO.md`, compresi `identity rewrap` con una
+YubiKey vera, le giunzioni NTFS in `scan`/`list_files`, l'aggiornamento delle identità `.krgid` vecchie e la distruzione delle
+vecchie impronte di `recovery check`.
 
 ## Regole da rispettare (non negoziabili)
 
